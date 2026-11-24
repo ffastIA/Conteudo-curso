@@ -4912,6 +4912,9 @@ app.post('/api/carregar-projeto', (req, res) => {
     sess.geracoesExternas = p.geracoesExternas || {};
     sess.custoProjetoUsd = p.custoProjetoUsd || 0;
     sess.uso = null; // não herda o gasto/perfil de outro projeto da mesma sessão
+    // Corrige pastaProjeto ANTES de carregarUso — que chama courseScrDir e
+    // precisa do caminho atual, não do caminho gravado em outro ambiente.
+    sess.config.pastaProjeto = baseDir;
     governanca.carregarUso(sess);
     recalcularCustoHeygen(sess);
     stages = p.stages || {};
