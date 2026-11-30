@@ -149,13 +149,21 @@
             <input type="number" id="duracao" min="15" max="480" placeholder="60" required />
           </div>
           <div class="form-group">
-            <label for="nivel">Nível *</label>
-            <select id="nivel" required>
-              <option value="">Selecione...</option>
-              <option value="Básico">Básico</option>
-              <option value="Intermediário">Intermediário</option>
-              <option value="Avançado">Avançado</option>
-            </select>
+            <label>Nível *</label>
+            <div style="display:flex;gap:16px;flex-wrap:wrap;padding:6px 0">
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+                <input type="checkbox" class="nivel-check" value="Básico"> Básico
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+                <input type="checkbox" class="nivel-check" value="Intermediário"> Intermediário
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+                <input type="checkbox" class="nivel-check" value="Avançado"> Avançado
+              </label>
+            </div>
+            <span class="field-hint" id="nivelHint" style="display:none;color:#c0392b">
+              Selecione ao menos um nível.
+            </span>
           </div>
           <div class="form-group">
             <label for="modalidade">Modalidade *</label>

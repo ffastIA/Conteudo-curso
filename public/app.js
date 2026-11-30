@@ -394,7 +394,7 @@ async function salvarConfigEGerarMetodologia(triggerBtn) {
     publico: document.getElementById('publico').value.trim(),
     carga: document.getElementById('carga').value,
     duracao: document.getElementById('duracao').value,
-    nivel: document.getElementById('nivel').value,
+    nivel: Array.from(document.querySelectorAll('.nivel-check:checked')).map(cb => cb.value).join(','),
     objetivos: document.getElementById('objetivos').value.trim(),
     modalidade: document.getElementById('modalidade').value,
     // Campos condicionais por modalidade — só enviados quando a modalidade os exibe
@@ -406,6 +406,12 @@ async function salvarConfigEGerarMetodologia(triggerBtn) {
     preRequisitos: document.getElementById('preRequisitos').value.trim(),
     pastaProjeto: document.getElementById('pastaProjeto').value.trim()
   };
+
+  if (!document.querySelectorAll('.nivel-check:checked').length) {
+    document.getElementById('nivelHint').style.display = '';
+    return;
+  }
+  document.getElementById('nivelHint').style.display = 'none';
 
   const originalLabel = triggerBtn.textContent;
   triggerBtn.disabled = true;
@@ -2094,10 +2100,16 @@ async function carregarProjetoPorPasta(pasta) {
     // Repopula campos do formulário da Etapa 1
     if (data.config) {
       const c = data.config;
-      ['nome','publico','carga','duracao','nivel','objetivos','modalidade','distribuicaoHibrida','cargaSincronaPorAula','proporcaoTeoricoPratico','preRequisitos','pastaProjeto'].forEach(id => {
+      ['nome','publico','carga','duracao','objetivos','modalidade','distribuicaoHibrida','cargaSincronaPorAula','proporcaoTeoricoPratico','preRequisitos','pastaProjeto'].forEach(id => {
         const el = document.getElementById(id);
         if (el && c[id] != null) el.value = c[id];
       });
+      if (c.nivel) {
+        const selecionados = c.nivel.split(',').map(n => n.trim());
+        document.querySelectorAll('.nivel-check').forEach(cb => {
+          cb.checked = selecionados.includes(cb.value);
+        });
+      }
       atualizarCamposModalidade();
     }
 

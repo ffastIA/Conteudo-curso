@@ -170,12 +170,31 @@ const NIVEL_DIRETRIZES = {
 // Bloco de diretrizes de nível (vazio para nível ausente/desconhecido —
 // projetos legados não quebram). Reusa a normalização de caixa/acentos.
 function nivelBlock(nivel, tipo = 'geral') {
-  const d = NIVEL_DIRETRIZES[normalizeModalidade(nivel)];
-  if (!d) return '';
-  if (tipo === 'pesquisa') {
-    return `Direcionamento da pesquisa pelo nível (${nivel}): ${d.pesquisa}\n`;
+  const niveis = String(nivel || '').split(',').map(n => n.trim()).filter(Boolean);
+  if (!niveis.length) return '';
+
+  if (niveis.length === 1) {
+    const d = NIVEL_DIRETRIZES[normalizeModalidade(niveis[0])];
+    if (!d) return '';
+    if (tipo === 'pesquisa') return `Direcionamento da pesquisa pelo nível (${niveis[0]}): ${d.pesquisa}\n`;
+    return `\n\n## Diretrizes de Nível — ${niveis[0]}\n${d.geral}`;
   }
-  return `\n\n## Diretrizes de Nível — ${nivel}\n${d.geral}`;
+
+  const label = niveis.join(' e ');
+  if (tipo === 'pesquisa') {
+    const dirs = niveis.flatMap(n => {
+      const d = NIVEL_DIRETRIZES[normalizeModalidade(n)];
+      return d ? [`${n}: ${d.pesquisa}`] : [];
+    });
+    if (!dirs.length) return '';
+    return `Direcionamento da pesquisa pelos níveis (${label}):\n${dirs.map(d => `- ${d}`).join('\n')}\n`;
+  }
+  const blocks = niveis.flatMap(n => {
+    const d = NIVEL_DIRETRIZES[normalizeModalidade(n)];
+    return d ? [`### ${n}\n${d.geral}`] : [];
+  });
+  if (!blocks.length) return '';
+  return `\n\n## Diretrizes de Nível — ${label}\n${blocks.join('\n\n')}`;
 }
 
 // Declaração de peso do nível para o prompt `system` das skills geradoras
@@ -193,6 +212,9 @@ const NIVEL_PESO_ALTO =
 // ativa — referências educacionais). O ano vem do relógio, nunca fixo no texto.
 function planejarConsultasPesquisa({ nome, nivel, publico, topicos, bnccAtivo = false, ano = new Date().getFullYear() }) {
   const extra = topicos && String(topicos).trim() ? ` Tópicos extras a cobrir: ${String(topicos).trim()}.` : '';
+  const nivelLabel = String(nivel || '').includes(',')
+    ? String(nivel).split(',').map(n => n.trim()).join(' e ')
+    : (nivel || 'não especificado');
   const consultas = [
     {
       id: 'c1',
@@ -204,13 +226,13 @@ function planejarConsultasPesquisa({ nome, nivel, publico, topicos, bnccAtivo = 
       id: 'c2',
       titulo: 'Ferramentas, versões e documentação oficial',
       foco: `Ferramentas, linguagens e versões atuais (${ano}) usadas em "${nome}", com links para a documentação ` +
-        `oficial e guias de início adequados ao nível ${nivel}.`
+        `oficial e guias de início adequados ao nível ${nivelLabel}.`
     },
     {
       id: 'c3',
       titulo: 'Referências didáticas',
       foco: `Livros, cursos de instituições reconhecidas e materiais didáticos de referência para ensinar "${nome}" ` +
-        `a ${publico} (nível ${nivel}).`
+        `a ${publico} (nível ${nivelLabel}).`
     },
     {
       id: 'c4',
