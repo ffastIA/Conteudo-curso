@@ -1295,33 +1295,43 @@ const extrairTopicosSkill = ({ pesquisa_id, conteudo_pesquisa, nome, nivel }) =>
     `Responda com JSON: { "pesquisa_id": "${pesquisa_id}", "topicos": [...] }`
 });
 
-const consolidarCatalogoSkill = ({ topicos_por_pesquisa, nome, nivel }) => ({
-  model: modeloPesquisa(),
-  response_format: {
-    type: 'json_schema',
-    json_schema: { name: 'catalogo', strict: false, schema: SCHEMA_CATALOGO }
-  },
-  system:
-    'Você é especialista em design instrucional e curadoria de conteúdo educacional. ' +
-    'Consolide tópicos de múltiplas fontes em um catálogo de temas canônico, ' +
-    'identificando sinônimos e agrupando conceitos relacionados. Responda SOMENTE com JSON válido.',
-  user:
-    `Consolide os tópicos extraídos de ${topicos_por_pesquisa.length} consultas de pesquisa ` +
-    `em um catálogo de temas para o curso "${nome}" (nível: ${nivel || 'não especificado'}).\n\n` +
-    `Para cada tema no catálogo:\n` +
-    `- id: identificador único (ex: "T01", "T02")\n` +
-    `- tema: nome canônico do tema\n` +
-    `- sinonimos: outros nomes encontrados para o mesmo conceito\n` +
-    `- fontes: lista de pesquisa_ids onde apareceu\n` +
-    `- frequencia: fração de consultas em que apareceu (0.0 a 1.0)\n` +
-    `- nivel: "basico", "intermediario" ou "avancado"\n` +
-    `- sugerido: true se frequencia >= 0.4 ou for conceito fundamental\n` +
-    `- justificativa: por que este tema é relevante para o curso (1-2 frases)\n` +
-    `- origem: "pesquisa"\n` +
-    `- selecionado: copiar de sugerido (será ajustado pelo usuário)\n\n` +
-    `Total de consultas: ${topicos_por_pesquisa.length}\n` +
-    `Tópicos por consulta:\n${JSON.stringify(topicos_por_pesquisa, null, 2)}`
-});
+const consolidarCatalogoSkill = ({ topicos_por_pesquisa, nome, nivel, niveis_selecionados }) => {
+  const niveis = (niveis_selecionados && niveis_selecionados.length > 0)
+    ? niveis_selecionados
+    : ['basico'];
+  const niveisStr = niveis.join(', ');
+  return {
+    model: modeloPesquisa(),
+    response_format: {
+      type: 'json_schema',
+      json_schema: { name: 'catalogo', strict: false, schema: SCHEMA_CATALOGO }
+    },
+    system:
+      'Você é especialista em design instrucional e curadoria de conteúdo educacional. ' +
+      'Consolide tópicos de múltiplas fontes em um catálogo de temas canônico, ' +
+      'identificando sinônimos e agrupando conceitos relacionados. Responda SOMENTE com JSON válido.',
+    user:
+      `Consolide os tópicos extraídos de ${topicos_por_pesquisa.length} consultas de pesquisa ` +
+      `em um catálogo de temas para o curso "${nome}" (nível do curso: ${nivel || 'não especificado'}).\n\n` +
+      `IMPORTANTE: O usuário quer incluir tópicos dos seguintes níveis de dificuldade: ${niveisStr}. ` +
+      `Inclua no catálogo todos os tópicos relevantes para esses níveis, mesmo que o nível do curso seja diferente. ` +
+      `Se o objetivo do curso mencionar um tema de nível superior (ex: APIs REST em um curso básico), ` +
+      `inclua-o e classifique-o corretamente com o nível que melhor o descreve.\n\n` +
+      `Para cada tema no catálogo:\n` +
+      `- id: identificador único (ex: "T01", "T02")\n` +
+      `- tema: nome canônico do tema\n` +
+      `- sinonimos: outros nomes encontrados para o mesmo conceito\n` +
+      `- fontes: lista de pesquisa_ids onde apareceu\n` +
+      `- frequencia: fração de consultas em que apareceu (0.0 a 1.0)\n` +
+      `- nivel: "basico", "intermediario" ou "avancado" — classifique pelo nível intrínseco do tema\n` +
+      `- sugerido: true se frequencia >= 0.4 ou for conceito fundamental para os objetivos do curso\n` +
+      `- justificativa: por que este tema é relevante para o curso (1-2 frases)\n` +
+      `- origem: "pesquisa"\n` +
+      `- selecionado: copiar de sugerido (será ajustado pelo usuário)\n\n` +
+      `Total de consultas: ${topicos_por_pesquisa.length}\n` +
+      `Tópicos por consulta:\n${JSON.stringify(topicos_por_pesquisa, null, 2)}`
+  };
+};
 
 module.exports = {
   MODEL_RESEARCH,

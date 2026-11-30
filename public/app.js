@@ -533,51 +533,43 @@ document.getElementById('btnSearch').addEventListener('click', () => executarPes
 // ── STEP 2.5 — Curadoria de Temas ────────────────────────────────────────────
 let catalogoLocal = {}; // id → { selecionado, nivel }
 
-// task 10.1 — extração SSE
-function executarExtracao() {
-  const btn = document.getElementById('btnExtrairTopicos');
-  const logEl = document.getElementById('logCuradoria');
-  logEl.style.display = 'block';
-  const logPanel = initLog('logCuradoria');
-  btn.disabled = true;
-  document.getElementById('btnConsolidarCatalogo').disabled = true;
+function getNiveisSelecionados() {
+  return ['basico', 'intermediario', 'avancado']
+    .filter(n => {
+      const id = 'nivel' + n.charAt(0).toUpperCase() + n.slice(1);
+      return document.getElementById(id)?.checked;
+    });
+}
 
+// extração SSE — ao concluir, encadeia consolidação automaticamente
+function executarExtracao(logPanel, btnGerar) {
   const es = new EventSource('/api/curadoria/extrair');
   es.onmessage = e => {
     const msg = JSON.parse(e.data);
     if (msg.type === 'progress') {
       addLog(logPanel, msg.message);
     } else if (msg.type === 'done') {
-      finishLog(logPanel, `Extração concluída — ${msg.totalTopicos || 0} tópico(s).`);
+      addLog(logPanel, `Extração concluída — ${msg.totalTopicos || 0} tópico(s). Gerando catálogo...`);
       es.close();
-      btn.disabled = false;
-      document.getElementById('btnConsolidarCatalogo').disabled = false;
       refreshTokenCounter();
+      executarConsolidacao(getNiveisSelecionados(), logPanel, btnGerar);
     } else if (msg.type === 'error') {
       errLog(logPanel, msg.message);
       es.close();
-      btn.disabled = false;
-      document.getElementById('btnConsolidarCatalogo').disabled = false;
+      btnGerar.disabled = false;
     }
   };
   es.onerror = () => {
     errLog(logPanel, 'Erro de conexão ao extrair tópicos.');
     es.close();
-    btn.disabled = false;
-    document.getElementById('btnConsolidarCatalogo').disabled = false;
+    btnGerar.disabled = false;
   };
 }
 
-// task 10.2 — consolidação SSE; renderiza tabela ao done
-function executarConsolidacao() {
-  const btn = document.getElementById('btnConsolidarCatalogo');
-  const logEl = document.getElementById('logCuradoria');
-  logEl.style.display = 'block';
-  const logPanel = initLog('logCuradoria');
-  btn.disabled = true;
-  document.getElementById('btnExtrairTopicos').disabled = true;
-
-  const es = new EventSource('/api/curadoria/consolidar');
+// consolidação SSE; renderiza tabela ao done
+function executarConsolidacao(niveis, logPanel, btnAtivo) {
+  const niveisQuery = encodeURIComponent((niveis && niveis.length ? niveis : ['basico']).join(','));
+  const es = new EventSource(`/api/curadoria/consolidar?niveis=${niveisQuery}`);
   es.onmessage = e => {
     const msg = JSON.parse(e.data);
     if (msg.type === 'progress') {
@@ -585,22 +577,20 @@ function executarConsolidacao() {
     } else if (msg.type === 'done') {
       finishLog(logPanel, `Catálogo gerado com ${msg.totalTemas || 0} tema(s).`);
       es.close();
-      btn.disabled = false;
-      document.getElementById('btnExtrairTopicos').disabled = false;
+      if (btnAtivo) btnAtivo.disabled = false;
+      document.getElementById('btnRegenerarCatalogo').style.display = '';
       refreshTokenCounter();
       if (msg.catalogo?.temas) renderizarCatalogo(msg.catalogo);
     } else if (msg.type === 'error') {
       errLog(logPanel, msg.message);
       es.close();
-      btn.disabled = false;
-      document.getElementById('btnExtrairTopicos').disabled = false;
+      if (btnAtivo) btnAtivo.disabled = false;
     }
   };
   es.onerror = () => {
     errLog(logPanel, 'Erro de conexão ao consolidar catálogo.');
     es.close();
-    btn.disabled = false;
-    document.getElementById('btnExtrairTopicos').disabled = false;
+    if (btnAtivo) btnAtivo.disabled = false;
   };
 }
 
@@ -790,8 +780,25 @@ async function adicionarTemaComplementar() {
   };
 }
 
-document.getElementById('btnExtrairTopicos').addEventListener('click', executarExtracao);
-document.getElementById('btnConsolidarCatalogo').addEventListener('click', executarConsolidacao);
+document.getElementById('btnGerarCatalogo').addEventListener('click', () => {
+  const btn = document.getElementById('btnGerarCatalogo');
+  const logEl = document.getElementById('logCuradoria');
+  logEl.style.display = 'block';
+  const logPanel = initLog('logCuradoria');
+  btn.disabled = true;
+  document.getElementById('btnRegenerarCatalogo').disabled = true;
+  executarExtracao(logPanel, btn);
+});
+
+document.getElementById('btnRegenerarCatalogo').addEventListener('click', () => {
+  const btn = document.getElementById('btnRegenerarCatalogo');
+  const logEl = document.getElementById('logCuradoria');
+  logEl.style.display = 'block';
+  const logPanel = initLog('logCuradoria');
+  btn.disabled = true;
+  executarConsolidacao(getNiveisSelecionados(), logPanel, btn);
+});
+
 document.getElementById('btnConfirmarTemas').addEventListener('click', confirmarTemas);
 document.getElementById('btnAdicionarTema').addEventListener('click', adicionarTemaComplementar);
 
@@ -2171,6 +2178,14 @@ async function carregarProjetoPorPasta(pasta) {
 
     // Restaura catálogo de curadoria (Etapa 2.5) se presente no projeto
     if (data.catalogoTemas?.temas?.length) {
+      // restaura checkboxes de níveis se gravados
+      if (data.catalogoTemas.niveis_selecionados?.length) {
+        ['basico', 'intermediario', 'avancado'].forEach(n => {
+          const el = document.getElementById('nivel' + n.charAt(0).toUpperCase() + n.slice(1));
+          if (el) el.checked = data.catalogoTemas.niveis_selecionados.includes(n);
+        });
+        document.getElementById('btnRegenerarCatalogo').style.display = '';
+      }
       renderizarCatalogo(data.catalogoTemas);
       markDone(25);
       if (maxStep < 25 && data.etapasCarregadas.includes('plano_de_ensino')) maxStep = Math.max(maxStep, 3);

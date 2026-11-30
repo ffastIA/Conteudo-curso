@@ -3527,6 +3527,10 @@ app.get('/api/curadoria/consolidar', async (req, res) => {
     return res.status(400).json({ error: 'Tópicos extraídos não encontrados. Execute a extração antes de consolidar.' });
   }
 
+  // lê níveis selecionados pelo usuário; padrão: apenas basico
+  const niveisParam = req.query.niveis || 'basico';
+  const niveis_selecionados = niveisParam.split(',').map(n => n.trim()).filter(Boolean);
+
   sseHeaders(res);
   const client = clientAbort(res);
   const { nome, nivel } = sess.config;
@@ -3537,7 +3541,7 @@ app.get('/api/curadoria/consolidar', async (req, res) => {
     const topicosPorPesquisa = JSON.parse(fs.readFileSync(topicosPath, 'utf-8'));
 
     // task 3.2 — consolidar
-    const sk = skills.consolidarCatalogoSkill({ topicos_por_pesquisa: topicosPorPesquisa, nome, nivel });
+    const sk = skills.consolidarCatalogoSkill({ topicos_por_pesquisa: topicosPorPesquisa, nome, nivel, niveis_selecionados });
     const completion = await chamarOpenAI('chat', {
       model: sk.model,
       response_format: sk.response_format,
@@ -3552,10 +3556,13 @@ app.get('/api/curadoria/consolidar', async (req, res) => {
 
     const catalogo = JSON.parse(completion.choices[0].message.content);
 
-    // task 3.3 — selecionado segue sugerido por padrão
+    // task 3.3 — selecionado: sugerido E nível dentro dos marcados pelo usuário
     for (const tema of (catalogo.temas || [])) {
-      tema.selecionado = !!tema.sugerido;
+      tema.selecionado = !!tema.sugerido && niveis_selecionados.includes(tema.nivel);
     }
+
+    // persiste quais níveis foram usados nesta geração
+    catalogo.niveis_selecionados = niveis_selecionados;
 
     // task 3.4 — gravar catalogo_temas.json
     fs.writeFileSync(

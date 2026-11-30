@@ -261,13 +261,22 @@
   <section class="step-section" id="step25">
     <div class="card">
       <h2>Curadoria de Temas</h2>
-      <p class="field-hint">
-        Extraia os tópicos identificados na pesquisa, consolide-os em um catálogo
-        e confirme quais vão guiar o plano de ensino.
-      </p>
+      <p class="field-hint">Selecione os níveis de tópicos que devem aparecer no catálogo:</p>
+      <div style="display:flex;gap:20px;margin-bottom:12px;flex-wrap:wrap">
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+          <input type="checkbox" id="nivelBasico" value="basico" checked> Básico
+        </label>
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+          <input type="checkbox" id="nivelIntermediario" value="intermediario"> Intermediário
+        </label>
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+          <input type="checkbox" id="nivelAvancado" value="avancado"> Avançado
+        </label>
+      </div>
+      <p class="field-hint">Extrai os tópicos da pesquisa e gera o catálogo automaticamente.</p>
       <div class="btn-row">
-        <button id="btnExtrairTopicos" class="btn btn-secondary">🔎 Extrair Tópicos</button>
-        <button id="btnConsolidarCatalogo" class="btn btn-secondary">🗂 Consolidar Catálogo</button>
+        <button id="btnGerarCatalogo" class="btn btn-secondary">▶ Gerar Catálogo</button>
+        <button id="btnRegenerarCatalogo" class="btn btn-ghost btn-sm" style="display:none">↺ Regenerar com estes níveis</button>
       </div>
       <div id="logCuradoria" class="log-panel" style="display:none"></div>
     </div>
