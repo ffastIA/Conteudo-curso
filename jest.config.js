@@ -4,7 +4,7 @@ module.exports = {
   testEnvironment: 'node',
   // Testes de integração fazem várias requisições SSE; 5 s (padrão) estoura sob carga.
   testTimeout: 30000,
-  testMatch: ['**/tests/**/*.test.js'],
+  testMatch: ['<rootDir>/tests/**/*.test.js'],
   setupFiles: ['<rootDir>/tests/setup-env.js'],
   coverageThreshold: {
     global: { lines: 70 }

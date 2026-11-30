@@ -2268,9 +2268,9 @@ app.post('/api/bncc/pular', (req, res) => {
 app.get('/api/metodologia', async (req, res) => {
   const sess = getSession(req, res);
   const client = clientAbort(res);
-  const { nome, publico, carga, nivel, proporcaoTeoricoPratico, modalidade } = sess.config;
+  const { nome, publico, carga, duracao, nivel, proporcaoTeoricoPratico, modalidade, objetivos, preRequisitos } = sess.config;
   try {
-    const skill = skills.metodologiaSkill({ nome, publico, carga, nivel, proporcaoTeoricoPratico, modalidade });
+    const skill = skills.metodologiaSkill({ nome, publico, carga, duracao, nivel, proporcaoTeoricoPratico, modalidade, objetivos, preRequisitos, bnccContext: buildPedagogicalContext(sess) });
     const completion = await chamarOpenAI('chat', {
       model: skill.model,
       messages: [
@@ -2304,6 +2304,7 @@ app.post('/api/metodologia/confirmar', async (req, res) => {
       const { nome, publico, carga, duracao, nivel, objetivos, modalidade } = sess.config;
       const skill = skills.ementaSkill({
         nome, publico, carga, duracao, nivel, objetivos, modalidade,
+        proporcaoTeoricoPratico: sess.config.proporcaoTeoricoPratico,
         metodologia: getMetodologia(sess),
         preRequisitos: sess.config.preRequisitos,
         bnccContext: buildPedagogicalContext(sess)
@@ -3280,13 +3281,13 @@ app.get('/api/search', async (req, res) => {
   const semWeb = semBusca === '1';
   sess.inputs.topicos = topicos;
   sess.inputs.limite = Number(limite);
-  const { nome, nivel, publico, modalidade } = sess.config;
+  const { nome, nivel, publico, modalidade, objetivos, preRequisitos } = sess.config;
 
   send(res, { type: 'progress', message: 'Iniciando pesquisa...' });
 
   // Skill de pesquisa na internet — usa o modelo com capacidade de busca web
   // (Responses API + web_search) e referencia a ementa já gerada para manter o foco.
-  const skillArgs = { nome, nivel, publico, modalidade, topicos, ementa: sess.ementa, metodologia: getMetodologia(sess), bnccContext: buildPedagogicalContext(sess) };
+  const skillArgs = { nome, nivel, publico, modalidade, topicos, ementa: sess.ementa, objetivos, preRequisitos, metodologia: getMetodologia(sess), bnccContext: buildPedagogicalContext(sess) };
 
   // Falha de pesquisa: nada é gravado; a UI oferece "tentar novamente" e
   // "continuar sem pesquisa web" (exceto chave inválida, que o fallback não resolve).
@@ -3844,7 +3845,7 @@ app.get('/api/plano-aula', async (req, res) => {
   const client = clientAbort(res);
   const { observacoes = '' } = req.query;
   sess.inputs.observacoesAula = observacoes;
-  const { nome, duracao, nivel, publico, modalidade } = sess.config;
+  const { nome, duracao, nivel, publico, modalidade, objetivos } = sess.config;
   const scrDir = courseScrDir(sess);
   const manifestoPath = path.join(scrDir, 'plano_aula_progresso.json');
   const arquivoAula = (i) => path.join(scrDir, `plano_aula${String(i + 1).padStart(2, '0')}.txt`);
@@ -3908,7 +3909,7 @@ app.get('/api/plano-aula', async (req, res) => {
 
       const skill = skills.planoAulaSkill({
         nome, duracao, nivel, publico, modalidade, aula, index: i, total: aulas.length,
-        ementa, planoEnsino, lessonSummaries, observacoes,
+        ementa, planoEnsino, lessonSummaries, observacoes, objetivosCurso: objetivos,
         preRequisitos: sess.config.preRequisitos, pesquisaBloco: blocoPesquisaGeral(sess),
         metodologia: getMetodologia(sess), bnccContext: buildPedagogicalContext(sess),
         proporcaoTeoricoPratico: sess.config.proporcaoTeoricoPratico
@@ -4865,7 +4866,7 @@ app.get('/api/conteudo', async (req, res) => {
   }
   sseHeaders(res);
   const client = clientAbort(res);
-  const { nome, nivel, publico, duracao, modalidade } = sess.config;
+  const { nome, nivel, publico, duracao, modalidade, objetivos } = sess.config;
 
   send(res, { type: 'progress', message: 'Analisando os objetivos das aulas do curso...' });
 
@@ -4953,7 +4954,7 @@ app.get('/api/conteudo', async (req, res) => {
       const dossie = dossieDaAula(sess, aula, aulas);
       const ctxSkill = {
         nome, duracao, nivel, publico, modalidade, aula, index: i, total: aulas.length,
-        ementa, planoAulaTrecho, lessonSummaries,
+        ementa, planoAulaTrecho, lessonSummaries, objetivosCurso: objetivos,
         metodologia: getMetodologia(sess), bnccContext: buildPedagogicalContext(sess),
         proporcaoTeoricoPratico: sess.config.proporcaoTeoricoPratico,
         preRequisitos: sess.config.preRequisitos,

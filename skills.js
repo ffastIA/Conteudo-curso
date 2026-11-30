@@ -261,7 +261,7 @@ function planejarConsultasPesquisa({ nome, nivel, publico, topicos, objetivos, b
 
 // Uma consulta por chamada: `consulta` (de planejarConsultasPesquisa) define o
 // foco; sem ela o prompt cobre o tema de forma geral (compatibilidade).
-const pesquisaWebSkill = ({ nome, nivel, publico, topicos, ementa, metodologia, bnccContext, modalidade, consulta, ano = new Date().getFullYear() }) => ({
+const pesquisaWebSkill = ({ nome, nivel, publico, topicos, ementa, objetivos, preRequisitos, metodologia, bnccContext, modalidade, consulta, ano = new Date().getFullYear() }) => ({
   model: modeloPesquisa(),
   searchContextSize: 'medium',
   system:
@@ -272,6 +272,8 @@ const pesquisaWebSkill = ({ nome, nivel, publico, topicos, ementa, metodologia, 
   user:
     `Pesquise conteúdos atuais (${ano}) para um curso de formação tecnológica:\n` +
     `Curso: ${nome}\nNível: ${nivel}\nPúblico: ${publico}\n` +
+    (objetivos ? `Objetivos do curso: ${objetivos}\n` : '') +
+    blocoPreRequisitos(preRequisitos) +
     (modalidade ? `Modalidade: ${modalidade} — considere recursos e práticas compatíveis com essa modalidade na pesquisa.\n` : '') +
     nivelBlock(nivel, 'pesquisa') +
     (ementa ? `Ementa do curso (referência): ${ementa}\n` : '') +
@@ -305,7 +307,7 @@ const pesquisaFallbackSkill = ({ nome, nivel, publico, topicos, ementa, metodolo
     pedagCtxBlock(metodologia, bnccContext)
 });
 
-const ementaSkill = ({ nome, publico, carga, duracao, nivel, objetivos, metodologia, bnccContext, modalidade, preRequisitos }) => ({
+const ementaSkill = ({ nome, publico, carga, duracao, nivel, objetivos, proporcaoTeoricoPratico, metodologia, bnccContext, modalidade, preRequisitos }) => ({
   model: modeloEconomia(),
   system:
     'Você é especialista em design instrucional. Escreva ementas de curso ' +
@@ -321,6 +323,7 @@ const ementaSkill = ({ nome, publico, carga, duracao, nivel, objetivos, metodolo
     `Duração por aula: ${duracao} min\nNível: ${nivel}\n` +
     (modalidade ? `Modalidade: ${modalidade}\n` : '') +
     `Objetivos informados: ${objetivos || 'não especificados'}\n` +
+    (proporcaoTeoricoPratico ? `Proporção teórico/prático: ${proporcaoTeoricoPratico}\n` : '') +
     blocoPreRequisitos(preRequisitos) +
     nivelBlock(nivel) +
     pedagCtxBlock(metodologia, bnccContext)
@@ -495,7 +498,7 @@ function truncateAula(texto, max = 1500) {
   return texto.length > max ? texto.slice(0, max) + '...' : texto;
 }
 
-const planoAulaSkill = ({ nome, duracao, nivel, publico, aula, index, total, ementa, planoEnsino, lessonSummaries, observacoes, metodologia, bnccContext, proporcaoTeoricoPratico, modalidade, preRequisitos, pesquisaBloco = '' }) => ({
+const planoAulaSkill = ({ nome, duracao, nivel, publico, aula, index, total, ementa, planoEnsino, lessonSummaries, observacoes, objetivosCurso, metodologia, bnccContext, proporcaoTeoricoPratico, modalidade, preRequisitos, pesquisaBloco = '' }) => ({
   model: modeloEconomia(),
   system:
     'Você é especialista em design instrucional. Crie planos de aula ' +
@@ -509,6 +512,7 @@ const planoAulaSkill = ({ nome, duracao, nivel, publico, aula, index, total, eme
     (modalidade ? `Modalidade: ${modalidade}\n` : '') +
     `Objetivos desta aula: ${aula.objetivos || 'não especificados'}\n` +
     blocoPreRequisitos(preRequisitos) + `\n` +
+    (objetivosCurso ? `Objetivos gerais do curso (referência — não confundir com os objetivos desta aula): ${objetivosCurso}\n` : '') +
     `Ementa do curso: ${ementa || 'não gerada'}\n\n` +
     `Plano de ensino (referência oficial — completo):\n${planoEnsino || 'não gerado'}\n\n` +
     `Mapa das demais aulas do curso (apenas título e objetivos — use só para se ` +
@@ -528,7 +532,7 @@ const planoAulaSkill = ({ nome, duracao, nivel, publico, aula, index, total, eme
     pedagCtxBlock(metodologia, bnccContext)
 });
 
-const conteudoSkill = ({ nome, duracao, nivel, publico, aula, index, total, ementa, planoAulaTrecho, lessonSummaries, metodologia, bnccContext, proporcaoTeoricoPratico, modalidade, preRequisitos, pesquisaBloco = '' }) => ({
+const conteudoSkill = ({ nome, duracao, nivel, publico, aula, index, total, ementa, planoAulaTrecho, lessonSummaries, objetivosCurso, metodologia, bnccContext, proporcaoTeoricoPratico, modalidade, preRequisitos, pesquisaBloco = '' }) => ({
   model: modeloConteudo(),
   system:
     'Você é um especialista técnico e educador, com profundo domínio do ' +
@@ -545,6 +549,7 @@ const conteudoSkill = ({ nome, duracao, nivel, publico, aula, index, total, emen
     (modalidade ? `Modalidade: ${modalidade}\n` : '') +
     `Objetivos de aprendizagem desta aula: ${aula.objetivos || 'não especificados'}\n` +
     blocoPreRequisitos(preRequisitos) + `\n` +
+    (objetivosCurso ? `Objetivos gerais do curso: ${objetivosCurso}\n` : '') +
     `Ementa do curso: ${ementa || 'não gerada'}\n\n` +
     `Plano de aula desta aula (referência — trecho específico desta aula):\n${planoAulaTrecho || 'não disponível'}\n\n` +
     `Mapa das demais aulas do curso (apenas título e objetivos — para você se ` +
@@ -628,7 +633,7 @@ const pesquisaModuloSkill = ({ nome, nivel, publico, modulo, ano = new Date().ge
 // sua própria chamada, com teto de saída por seção (não por aula inteira).
 
 // Contexto comum às duas passadas (dados da aula, plano, mapa das demais aulas).
-function contextoAulaConteudo({ nome, duracao, nivel, publico, aula, index, total, ementa, planoAulaTrecho, lessonSummaries, proporcaoTeoricoPratico, modalidade, preRequisitos }) {
+function contextoAulaConteudo({ nome, duracao, nivel, publico, aula, index, total, ementa, planoAulaTrecho, lessonSummaries, objetivosCurso, proporcaoTeoricoPratico, modalidade, preRequisitos }) {
   return (
     `Curso: ${nome}\nAula ${index + 1} de ${total}: ${aula.titulo}\n` +
     `Módulo do plano de ensino: ${aula.modulo || 'não especificado'}\n` +
@@ -636,6 +641,7 @@ function contextoAulaConteudo({ nome, duracao, nivel, publico, aula, index, tota
     (modalidade ? `Modalidade: ${modalidade}\n` : '') +
     `Objetivos de aprendizagem desta aula: ${aula.objetivos || 'não especificados'}\n` +
     blocoPreRequisitos(preRequisitos) + `\n` +
+    (objetivosCurso ? `Objetivos gerais do curso: ${objetivosCurso}\n` : '') +
     `Ementa do curso: ${ementa || 'não gerada'}\n\n` +
     `Plano de aula desta aula (referência — trecho específico desta aula):\n${planoAulaTrecho || 'não disponível'}\n\n` +
     `Mapa das demais aulas do curso (apenas título e objetivos — para se situar na ` +
@@ -1073,7 +1079,7 @@ const realinharPlanoAulaSkill = ({ nome, duracao, nivel, publico, aula, index, t
 
 // ── Skills novas — Base Pedagógica e PPC ──────────────────────────────────────
 
-const metodologiaSkill = ({ nome, publico, carga, nivel, proporcaoTeoricoPratico, modalidade }) => ({
+const metodologiaSkill = ({ nome, publico, carga, duracao, nivel, proporcaoTeoricoPratico, modalidade, objetivos, preRequisitos, bnccContext }) => ({
   model: modeloEconomia(),
   system:
     'Você é um especialista em design instrucional e pedagogia, com profundo ' +
@@ -1088,6 +1094,7 @@ const metodologiaSkill = ({ nome, publico, carga, nivel, proporcaoTeoricoPratico
     `Curso: ${nome || 'não informado'}\n` +
     `Público-alvo: ${publico || 'não informado'}\n` +
     `Carga horária: ${carga || '?'}h\n` +
+    (duracao ? `Duração por aula: ${duracao} min\n` : '') +
     `Nível: ${nivel || 'não informado'}\n` +
     (modalidade
       ? `Modalidade: ${modalidade} — a metodologia recomendada DEVE ser compatível e ` +
@@ -1095,13 +1102,16 @@ const metodologiaSkill = ({ nome, publico, carga, nivel, proporcaoTeoricoPratico
         `presenciais para EaD, nem estratégias dependentes de estudo remoto para presencial).\n`
       : '') +
     `Proporção teórico/prático: ${proporcaoTeoricoPratico || 'não informada'}\n` +
+    (objetivos ? `Objetivos do curso: ${objetivos}\n` : '') +
+    blocoPreRequisitos(preRequisitos) +
     nivelBlock(nivel) + `\n\n` +
     `Responda com:\n` +
     `1. **Metodologia recomendada** (nome)\n` +
     `2. **Justificativa pedagógica** (por que essa metodologia se encaixa neste perfil)\n` +
     `3. **Como aplicar** (3 a 5 orientações práticas para o professor)\n` +
     `4. **Nível de Bloom predominante** esperado ao final do curso\n` +
-    `5. **Atenção especial** (1 ponto crítico dado o perfil do público e a proporção teórico/prático)`
+    `5. **Atenção especial** (1 ponto crítico dado o perfil do público e a proporção teórico/prático)` +
+    pedagCtxBlock(null, bnccContext)
 });
 
 const qualidadeSkill = ({ config, ementa, planoEnsino, planoAula, resumosAulas, metodologia, bncc, pesquisaBloco = '', rotuloConteudo = 'Conteúdo Integral das Aulas', notasAulas = '' }) => {
