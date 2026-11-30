@@ -210,7 +210,7 @@ const NIVEL_PESO_ALTO =
 // Planeja de 4 a 5 consultas focadas (mercado/tendências, ferramentas e
 // documentação oficial, referências didáticas, certificações e — com BNCC
 // ativa — referências educacionais). O ano vem do relógio, nunca fixo no texto.
-function planejarConsultasPesquisa({ nome, nivel, publico, topicos, bnccAtivo = false, ano = new Date().getFullYear() }) {
+function planejarConsultasPesquisa({ nome, nivel, publico, topicos, objetivos, bnccAtivo = false, ano = new Date().getFullYear() }) {
   const extra = topicos && String(topicos).trim() ? ` Tópicos extras a cobrir: ${String(topicos).trim()}.` : '';
   const nivelLabel = String(nivel || '').includes(',')
     ? String(nivel).split(',').map(n => n.trim()).join(' e ')
@@ -245,6 +245,15 @@ function planejarConsultasPesquisa({ nome, nivel, publico, topicos, bnccAtivo = 
       id: 'c5',
       titulo: 'Referências educacionais',
       foco: `Referências educacionais oficiais e boas práticas pedagógicas para ${publico} em cursos como "${nome}".`
+    });
+  }
+  if (objetivos && String(objetivos).trim()) {
+    consultas.push({
+      id: 'c_obj',
+      titulo: 'Tópicos dos objetivos do curso',
+      foco: `Pesquise especificamente os seguintes tópicos citados nos objetivos do curso: ` +
+        `${String(objetivos).trim()}. Forneça fundamentos, ferramentas, exemplos práticos ` +
+        `e referências para cada tema mencionado.`
     });
   }
   return consultas;

@@ -64,7 +64,8 @@ function garantirConsumo(uso) {
 
 function lerPerfisConfig() {
   try {
-    const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, 'config', 'perfis-custo.json'), 'utf-8'));
+    const filePath = process.env.PERFIS_CUSTO_PATH || path.join(__dirname, 'config', 'perfis-custo.json');
+    const cfg = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
     if (cfg && cfg.perfis && Array.isArray(cfg.ordem)) return cfg;
   } catch { /* usa o padrão embutido */ }
   return PERFIS_PADRAO;

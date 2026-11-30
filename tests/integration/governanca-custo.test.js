@@ -238,7 +238,7 @@ describe('perfis e papéis de modelo', () => {
     };
     expect(await consultas('economico')).toEqual({ n: 2, contextos: ['low'] });
     expect(await consultas(null)).toEqual({ n: 4, contextos: ['medium'] });
-    expect(await consultas('premium')).toEqual({ n: 4, contextos: ['high'] }); // o planejamento só tem 4 consultas
+    expect(await consultas('premium')).toEqual({ n: 5, contextos: ['high'] }); // premium (limite 5) usa c_obj dos objetivos
   });
 
   test('o modelo da chamada vem do papel: resumos, avaliação e a redação conforme o perfil', async () => {

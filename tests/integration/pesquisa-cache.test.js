@@ -228,13 +228,18 @@ describe('cache da pesquisa por módulo (GET /api/pesquisa-modulos)', () => {
 describe('modelo de pesquisa definido pelo perfil de custo', () => {
   const ARQ_PERFIS = path.join(__dirname, '..', '..', 'config', 'perfis-custo.json');
 
-  // O arquivo de perfis é lido a cada uso; o teste o altera e restaura o original.
+  // O arquivo de perfis é lido a cada uso (via PERFIS_CUSTO_PATH). O teste usa um
+  // arquivo temporário por processo para evitar race conditions com testes paralelos.
+  const PERFIS_TEMP = path.join(os.tmpdir(), `perfis-custo-test-${process.pid}.json`);
   async function comModeloPesquisaNoPerfil(modelo, fn) {
-    const original = fs.readFileSync(ARQ_PERFIS, 'utf-8');
-    const cfg = JSON.parse(original);
+    const cfg = JSON.parse(fs.readFileSync(ARQ_PERFIS, 'utf-8'));
     cfg.perfis.padrao.modeloPesquisa = modelo;
-    fs.writeFileSync(ARQ_PERFIS, JSON.stringify(cfg), 'utf-8');
-    try { return await fn(); } finally { fs.writeFileSync(ARQ_PERFIS, original, 'utf-8'); }
+    fs.writeFileSync(PERFIS_TEMP, JSON.stringify(cfg), 'utf-8');
+    process.env.PERFIS_CUSTO_PATH = PERFIS_TEMP;
+    try { return await fn(); } finally {
+      delete process.env.PERFIS_CUSTO_PATH;
+      fs.rmSync(PERFIS_TEMP, { force: true });
+    }
   }
 
   test('o perfil com modeloPesquisa usa esse modelo nas consultas e o registra na pesquisa', async () => {

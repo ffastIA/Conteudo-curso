@@ -3324,7 +3324,7 @@ app.get('/api/search', async (req, res) => {
       const ano = new Date().getFullYear();
       // O perfil de custo define quantas consultas planejadas entram (Econômico 2, Padrão 4, Premium 5);
       // a consulta extra de referências educacionais (BNCC ativa) não conta no limite.
-      const consultasPlanejadas = skills.planejarConsultasPesquisa({ nome, nivel, publico, topicos, bnccAtivo: !!sess.bncc?.ativo, ano });
+      const consultasPlanejadas = skills.planejarConsultasPesquisa({ nome, nivel, publico, topicos, objetivos: sess.config.objetivos, bnccAtivo: !!sess.bncc?.ativo, ano });
       const limiteConsultas = (governanca.perfil(sess).consultasPesquisa || consultasPlanejadas.length) + (sess.bncc?.ativo ? 1 : 0);
       const consultas = consultasPlanejadas.slice(0, Math.max(1, limiteConsultas));
       const fontes = [];
