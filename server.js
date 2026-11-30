@@ -4990,6 +4990,8 @@ const STAGES_FIXOS = {
   'plano_de_ensino': { sessField: 'planoEnsino', label: 'Plano de Ensino' },
   'plano_de_aula': { sessField: 'planoAula', label: 'Plano de Aula' },
   'revisao_qualidade': { sessField: 'revisaoQualidade', label: 'Revisão de Qualidade' },
+  'relatorio_qualidade': { sessField: 'relatorioQualidade', label: 'Análise de Qualidade' },
+  'ppc_completo': { sessField: null, label: 'PPC Completo' },
 };
 
 function detectStage(filename, firstH1, sess) {
@@ -5065,6 +5067,8 @@ app.post('/api/importar/confirmar', async (req, res) => {
     sess.aulas.forEach((_, i) => {
       const idx = String(i + 1).padStart(2, '0');
       allStages[`aula${idx}_conteudo`] = { sessField: null, label: `Aula ${i + 1}` };
+      // roteiro{NN} (Etapa 9 — Roteiro de Aula) — .txt em disco é a fonte; sem espelho em sess.
+      allStages[`roteiro${idx}`] = { sessField: null, label: `Roteiro de Aula — Aula ${i + 1}` };
       // roteiroAvatar{NN} (Etapa 10) — sem espelho em sess (o .txt em disco é
       // a fonte lida na hora de gerar o vídeo), só precisa existir aqui para
       // não cair no guard "Stage desconhecido" abaixo.
@@ -5076,6 +5080,20 @@ app.post('/api/importar/confirmar', async (req, res) => {
   try {
     const scrDir = courseScrDir(sess);
     fs.writeFileSync(path.join(scrDir, `${stage}.txt`), texto, 'utf-8');
+
+    // Sincroniza .docx com o .txt importado (Gap A fix).
+    // Exceto stages sem .docx individual: aula{NN}_conteudo (já gerado por persistStage)
+    // e roteiroAvatar{NN} (texto intermediário, não entregável).
+    if (!/^(aula\d{2}_conteudo|roteiroAvatar\d{2})$/.test(stage)) {
+      try {
+        const { label } = allStages[stage];
+        const doc = buildDocx(sess.config, label, texto, []);
+        const buf = await Packer.toBuffer(doc);
+        fs.writeFileSync(path.join(courseRootDir(sess), `${stage}.docx`), buf);
+      } catch (docxErr) {
+        logger.warn('Falha ao sincronizar .docx no import (não bloqueia):', docxErr.message);
+      }
+    }
 
     // Atualiza sessão
     const { sessField } = allStages[stage];

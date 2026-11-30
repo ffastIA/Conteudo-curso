@@ -1339,8 +1339,9 @@ document.getElementById('btnGerarRoteiroAula').addEventListener('click', async (
 function registrarArquivoRoteiroGerado(msg) {
   const container = document.getElementById('roteiroArquivos');
   container.style.display = 'flex';
+  const idx = String(Number(msg.numero)).padStart(2, '0');
   container.insertAdjacentHTML('beforeend',
-    `<span style="background:#ede9fb;color:#4A3B8C;border-radius:6px;padding:4px 10px;font-size:.8rem">🎬 Roteiro ${escHtml(msg.numero)}: ${escHtml(msg.titulo)}</span>`);
+    `<span style="background:#ede9fb;color:#4A3B8C;border-radius:6px;padding:4px 10px;font-size:.8rem;display:inline-flex;align-items:center;gap:6px">🎬 Roteiro ${escHtml(msg.numero)}: ${escHtml(msg.titulo)} <button class="btn btn-ghost btn-sm" onclick="abrirImportar('roteiro${idx}')">⬆ Importar</button></span>`);
 }
 
 // ── STEP 10 — Vídeo com Avatar (HeyGen) ─────────────────────────────────────
@@ -1842,9 +1843,10 @@ async function carregarProjetoPorPasta(pasta) {
     if (data.roteirosGerados?.length) {
       const container = document.getElementById('roteiroArquivos');
       container.style.display = 'flex';
-      container.innerHTML = data.roteirosGerados.map(a =>
-        `<span style="background:#ede9fb;color:#4A3B8C;border-radius:6px;padding:4px 10px;font-size:.8rem">🎬 Roteiro ${escHtml(a.numero)}: ${escHtml(a.titulo)}</span>`
-      ).join('');
+      container.innerHTML = data.roteirosGerados.map(a => {
+        const idx = String(Number(a.numero)).padStart(2, '0');
+        return `<span style="background:#ede9fb;color:#4A3B8C;border-radius:6px;padding:4px 10px;font-size:.8rem;display:inline-flex;align-items:center;gap:6px">🎬 Roteiro ${escHtml(a.numero)}: ${escHtml(a.titulo)} <button class="btn btn-ghost btn-sm" onclick="abrirImportar('roteiro${idx}')">⬆ Importar</button></span>`;
+      }).join('');
       document.getElementById('roteiroResultCard').style.display = 'block';
     }
 
