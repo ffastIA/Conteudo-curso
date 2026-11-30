@@ -1317,7 +1317,7 @@ const extrairTopicosSkill = ({ pesquisa_id, conteudo_pesquisa, nome, nivel }) =>
     `Responda com JSON: { "pesquisa_id": "${pesquisa_id}", "topicos": [...] }`
 });
 
-const consolidarCatalogoSkill = ({ topicos_por_pesquisa, nome, nivel, niveis_selecionados }) => {
+const consolidarCatalogoSkill = ({ topicos_por_pesquisa, nome, nivel, niveis_selecionados, objetivos }) => {
   const niveis = (niveis_selecionados && niveis_selecionados.length > 0)
     ? niveis_selecionados
     : ['basico'];
@@ -1350,6 +1350,13 @@ const consolidarCatalogoSkill = ({ topicos_por_pesquisa, nome, nivel, niveis_sel
       `- justificativa: por que este tema é relevante para o curso (1-2 frases)\n` +
       `- origem: "pesquisa"\n` +
       `- selecionado: copiar de sugerido (será ajustado pelo usuário)\n\n` +
+      (objetivos && String(objetivos).trim()
+        ? `\nObjetivos declarados do curso:\n${String(objetivos).trim()}\n\n` +
+          `REGRA OBRIGATÓRIA: Todo tema, ferramenta ou tecnologia explicitamente mencionado ` +
+          `nos objetivos acima DEVE aparecer no catálogo final. Se não foi encontrado nas ` +
+          `pesquisas, adicione-o como tema independente com sugerido: true, selecionado: true ` +
+          `e origem: "objetivo".\n\n`
+        : '') +
       `Total de consultas: ${topicos_por_pesquisa.length}\n` +
       `Tópicos por consulta:\n${JSON.stringify(topicos_por_pesquisa, null, 2)}`
   };

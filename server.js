@@ -3541,7 +3541,7 @@ app.get('/api/curadoria/consolidar', async (req, res) => {
     const topicosPorPesquisa = JSON.parse(fs.readFileSync(topicosPath, 'utf-8'));
 
     // task 3.2 — consolidar
-    const sk = skills.consolidarCatalogoSkill({ topicos_por_pesquisa: topicosPorPesquisa, nome, nivel, niveis_selecionados });
+    const sk = skills.consolidarCatalogoSkill({ topicos_por_pesquisa: topicosPorPesquisa, nome, nivel, niveis_selecionados, objetivos: sess.config.objetivos });
     const completion = await chamarOpenAI('chat', {
       model: sk.model,
       response_format: sk.response_format,
