@@ -530,6 +530,271 @@ function executarPesquisa({ semBusca = false } = {}) {
 
 document.getElementById('btnSearch').addEventListener('click', () => executarPesquisa());
 
+// ── STEP 2.5 — Curadoria de Temas ────────────────────────────────────────────
+let catalogoLocal = {}; // id → { selecionado, nivel }
+
+// task 10.1 — extração SSE
+function executarExtracao() {
+  const btn = document.getElementById('btnExtrairTopicos');
+  const logEl = document.getElementById('logCuradoria');
+  logEl.style.display = 'block';
+  const logPanel = initLog('logCuradoria');
+  btn.disabled = true;
+  document.getElementById('btnConsolidarCatalogo').disabled = true;
+
+  const es = new EventSource('/api/curadoria/extrair');
+  es.onmessage = e => {
+    const msg = JSON.parse(e.data);
+    if (msg.type === 'progress') {
+      addLog(logPanel, msg.message);
+    } else if (msg.type === 'done') {
+      finishLog(logPanel, `Extração concluída — ${msg.totalTopicos || 0} tópico(s).`);
+      es.close();
+      btn.disabled = false;
+      document.getElementById('btnConsolidarCatalogo').disabled = false;
+      refreshTokenCounter();
+    } else if (msg.type === 'error') {
+      errLog(logPanel, msg.message);
+      es.close();
+      btn.disabled = false;
+      document.getElementById('btnConsolidarCatalogo').disabled = false;
+    }
+  };
+  es.onerror = () => {
+    errLog(logPanel, 'Erro de conexão ao extrair tópicos.');
+    es.close();
+    btn.disabled = false;
+    document.getElementById('btnConsolidarCatalogo').disabled = false;
+  };
+}
+
+// task 10.2 — consolidação SSE; renderiza tabela ao done
+function executarConsolidacao() {
+  const btn = document.getElementById('btnConsolidarCatalogo');
+  const logEl = document.getElementById('logCuradoria');
+  logEl.style.display = 'block';
+  const logPanel = initLog('logCuradoria');
+  btn.disabled = true;
+  document.getElementById('btnExtrairTopicos').disabled = true;
+
+  const es = new EventSource('/api/curadoria/consolidar');
+  es.onmessage = e => {
+    const msg = JSON.parse(e.data);
+    if (msg.type === 'progress') {
+      addLog(logPanel, msg.message);
+    } else if (msg.type === 'done') {
+      finishLog(logPanel, `Catálogo gerado com ${msg.totalTemas || 0} tema(s).`);
+      es.close();
+      btn.disabled = false;
+      document.getElementById('btnExtrairTopicos').disabled = false;
+      refreshTokenCounter();
+      if (msg.catalogo?.temas) renderizarCatalogo(msg.catalogo);
+    } else if (msg.type === 'error') {
+      errLog(logPanel, msg.message);
+      es.close();
+      btn.disabled = false;
+      document.getElementById('btnExtrairTopicos').disabled = false;
+    }
+  };
+  es.onerror = () => {
+    errLog(logPanel, 'Erro de conexão ao consolidar catálogo.');
+    es.close();
+    btn.disabled = false;
+    document.getElementById('btnExtrairTopicos').disabled = false;
+  };
+}
+
+// task 10.3 — renderiza tabela de temas com checkboxes e dropdowns de nível
+function renderizarCatalogo(catalogo) {
+  catalogoLocal = {};
+  (catalogo.temas || []).forEach(t => {
+    catalogoLocal[t.id] = { selecionado: !!t.selecionado, nivel: t.nivel || 'basico' };
+  });
+
+  const tbody = document.getElementById('tbodyCatalogo');
+  tbody.innerHTML = '';
+
+  (catalogo.temas || []).forEach(t => {
+    const tr = document.createElement('tr');
+    tr.dataset.id = t.id;
+    tr.dataset.selecionado = t.selecionado ? '1' : '0';
+    const freqPct = Math.round((t.frequencia || 0) * 100);
+    const origemLabel = t.origem === 'complementar' ? '🔍 complementar' : '📄 pesquisa';
+    tr.innerHTML =
+      `<td style="padding:6px 8px;text-align:center">` +
+        `<input type="checkbox" data-id="${escHtml(t.id)}" ${t.selecionado ? 'checked' : ''} class="curadoria-check" />` +
+      `</td>` +
+      `<td style="padding:6px 8px">${escHtml(t.tema)}</td>` +
+      `<td style="padding:6px 8px">` +
+        `<select data-id="${escHtml(t.id)}" class="curadoria-nivel" style="font-size:0.85rem;padding:2px 4px">` +
+          `<option value="basico" ${t.nivel === 'basico' ? 'selected' : ''}>Básico</option>` +
+          `<option value="intermediario" ${t.nivel === 'intermediario' ? 'selected' : ''}>Intermediário</option>` +
+          `<option value="avancado" ${t.nivel === 'avancado' ? 'selected' : ''}>Avançado</option>` +
+        `</select>` +
+      `</td>` +
+      `<td style="padding:6px 8px;text-align:center">${freqPct}%</td>` +
+      `<td style="padding:6px 8px;text-align:center">${(t.fontes || []).length}</td>` +
+      `<td style="padding:6px 8px;font-size:0.8rem;color:#666">${origemLabel}</td>`;
+    tbody.appendChild(tr);
+  });
+
+  document.getElementById('catalogoCard').style.display = 'block';
+  document.getElementById('btnConfirmarTemas').disabled = false;
+  filtrarCatalogo('todos');
+}
+
+// task 10.4 — alerta inline para temas de alta cobertura ao desmarcar
+document.getElementById('tbodyCatalogo').addEventListener('change', e => {
+  const cb = e.target.closest('.curadoria-check');
+  if (!cb) return;
+  const id = cb.dataset.id;
+  catalogoLocal[id].selecionado = cb.checked;
+  cb.closest('tr').dataset.selecionado = cb.checked ? '1' : '0';
+
+  if (!cb.checked) {
+    // busca frequência da linha na tabela (4ª célula, text = "N%")
+    const cells = cb.closest('tr').querySelectorAll('td');
+    const freqText = cells[3]?.textContent || '0%';
+    const freq = parseInt(freqText) / 100;
+    if (freq >= 0.5) {
+      const alerta = document.getElementById('alertaCobertura');
+      alerta.style.display = 'block';
+      alerta.textContent = `⚠️ O tema desativado cobre ${Math.round(freq * 100)}% das consultas da pesquisa.`;
+    }
+  } else {
+    // verificar se ainda há algum tema de alta frequência desmarcado
+    const tds = document.querySelectorAll('#tbodyCatalogo tr[data-selecionado="0"] td:nth-child(4)');
+    const temAlta = Array.from(tds).some(td => parseInt(td.textContent) >= 50);
+    if (!temAlta) document.getElementById('alertaCobertura').style.display = 'none';
+  }
+});
+
+// task 10.5 — dropdown de nível → atualiza estado local
+document.getElementById('tbodyCatalogo').addEventListener('change', e => {
+  const sel = e.target.closest('.curadoria-nivel');
+  if (!sel) return;
+  catalogoLocal[sel.dataset.id].nivel = sel.value;
+});
+
+// task 10.6 — filtros de seleção
+function filtrarCatalogo(filtro) {
+  document.querySelectorAll('.filter-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.filtro === filtro);
+  });
+  document.querySelectorAll('#tbodyCatalogo tr').forEach(tr => {
+    const sel = tr.dataset.selecionado === '1';
+    if (filtro === 'todos') tr.style.display = '';
+    else if (filtro === 'sugeridos') tr.style.display = sel ? '' : 'none';
+    else if (filtro === 'descartados') tr.style.display = !sel ? '' : 'none';
+  });
+}
+
+document.getElementById('catalogoCard').addEventListener('click', e => {
+  const btn = e.target.closest('.filter-btn');
+  if (btn) filtrarCatalogo(btn.dataset.filtro);
+});
+
+// task 10.7 — confirmar temas: valida, POST, habilita Etapa 3
+async function confirmarTemas() {
+  const temas = Object.entries(catalogoLocal).map(([id, v]) => ({ id, selecionado: v.selecionado, nivel: v.nivel }));
+  if (!temas.some(t => t.selecionado)) {
+    document.getElementById('alertaCuradoria').style.display = 'block';
+    document.getElementById('alertaCuradoria').textContent = 'Selecione ao menos um tema antes de confirmar.';
+    return;
+  }
+  document.getElementById('alertaCuradoria').style.display = 'none';
+  const btn = document.getElementById('btnConfirmarTemas');
+  btn.disabled = true;
+  try {
+    const r = await fetch('/api/curadoria/confirmar', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ temas })
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || 'Erro ao confirmar');
+    markDone(25);
+    goStep(3);
+  } catch (err) {
+    document.getElementById('alertaCuradoria').style.display = 'block';
+    document.getElementById('alertaCuradoria').textContent = 'Erro: ' + err.message;
+    btn.disabled = false;
+  }
+}
+
+// task 10.8 — adicionar tema complementar via pesquisa SSE
+async function adicionarTemaComplementar() {
+  const input = document.getElementById('inputNovoTema');
+  const nome = input.value.trim();
+  if (!nome) return;
+
+  const statusEl = document.getElementById('statusTemaComplementar');
+  const logEl = document.getElementById('logTemaComplementar');
+  logEl.style.display = 'block';
+  const logPanel = initLog('logTemaComplementar');
+  statusEl.textContent = '';
+  document.getElementById('btnAdicionarTema').disabled = true;
+
+  const es = new EventSource(`/api/curadoria/pesquisa-complementar?tema=${encodeURIComponent(nome)}`);
+  es.onmessage = e => {
+    const msg = JSON.parse(e.data);
+    if (msg.type === 'progress') {
+      addLog(logPanel, msg.message);
+    } else if (msg.type === 'done') {
+      finishLog(logPanel, `Tema "${escHtml(msg.tema?.tema || nome)}" adicionado.`);
+      es.close();
+      input.value = '';
+      document.getElementById('btnAdicionarTema').disabled = false;
+      refreshTokenCounter();
+      // adicionar nova linha na tabela sem re-renderizar tudo
+      if (msg.tema) {
+        const t = msg.tema;
+        catalogoLocal[t.id] = { selecionado: !!t.selecionado, nivel: t.nivel || 'basico' };
+        const tbody = document.getElementById('tbodyCatalogo');
+        const tr = document.createElement('tr');
+        tr.dataset.id = t.id;
+        tr.dataset.selecionado = t.selecionado ? '1' : '0';
+        const freqPct = Math.round((t.frequencia || 0) * 100);
+        tr.innerHTML =
+          `<td style="padding:6px 8px;text-align:center">` +
+            `<input type="checkbox" data-id="${escHtml(t.id)}" ${t.selecionado ? 'checked' : ''} class="curadoria-check" />` +
+          `</td>` +
+          `<td style="padding:6px 8px">${escHtml(t.tema)}</td>` +
+          `<td style="padding:6px 8px">` +
+            `<select data-id="${escHtml(t.id)}" class="curadoria-nivel" style="font-size:0.85rem;padding:2px 4px">` +
+              `<option value="basico" ${t.nivel === 'basico' ? 'selected' : ''}>Básico</option>` +
+              `<option value="intermediario" ${t.nivel === 'intermediario' ? 'selected' : ''}>Intermediário</option>` +
+              `<option value="avancado" ${t.nivel === 'avancado' ? 'selected' : ''}>Avançado</option>` +
+            `</select>` +
+          `</td>` +
+          `<td style="padding:6px 8px;text-align:center">${freqPct}%</td>` +
+          `<td style="padding:6px 8px;text-align:center">${(t.fontes || []).length}</td>` +
+          `<td style="padding:6px 8px;font-size:0.8rem;color:#666">🔍 complementar</td>`;
+        tbody.appendChild(tr);
+      }
+    } else if (msg.type === 'error') {
+      if (msg.status === 409) {
+        statusEl.textContent = '⚠️ Tema já existe no catálogo.';
+        finishLog(logPanel, 'Tema duplicado — já consta no catálogo.');
+      } else {
+        errLog(logPanel, msg.message);
+      }
+      es.close();
+      document.getElementById('btnAdicionarTema').disabled = false;
+    }
+  };
+  es.onerror = () => {
+    errLog(logPanel, 'Erro de conexão ao pesquisar tema.');
+    es.close();
+    document.getElementById('btnAdicionarTema').disabled = false;
+  };
+}
+
+document.getElementById('btnExtrairTopicos').addEventListener('click', executarExtracao);
+document.getElementById('btnConsolidarCatalogo').addEventListener('click', executarConsolidacao);
+document.getElementById('btnConfirmarTemas').addEventListener('click', confirmarTemas);
+document.getElementById('btnAdicionarTema').addEventListener('click', adicionarTemaComplementar);
+
 // ── STEP 3 — Plano de ensino ─────────────────────────────────────────────────
 document.getElementById('btnPlanoEnsino').addEventListener('click', () => {
   const ajustes = encodeURIComponent(document.getElementById('ajustesEnsino').value.trim());
@@ -1808,7 +2073,7 @@ async function carregarProjetoPorPasta(pasta) {
     }
 
     // Marca etapas concluídas com base nos stages carregados
-    const stageStepMap = { ementa: 1, pesquisa: 2, plano_de_ensino: 3, plano_de_aula: 4, conteudo: 5 };
+    const stageStepMap = { ementa: 1, pesquisa: 2, catalogo_temas: 25, plano_de_ensino: 3, plano_de_aula: 4, conteudo: 5 };
     let maxStep = 0;
     for (const stage of data.etapasCarregadas) {
       const step = stageStepMap[stage];
@@ -1903,6 +2168,13 @@ async function carregarProjetoPorPasta(pasta) {
     // Só agora a sessão tem config.nome/pastaProjeto — GET /api/tokens passa a
     // conseguir localizar e devolver o histórico persistido (scr/token_usage.json).
     refreshTokenCounter();
+
+    // Restaura catálogo de curadoria (Etapa 2.5) se presente no projeto
+    if (data.catalogoTemas?.temas?.length) {
+      renderizarCatalogo(data.catalogoTemas);
+      markDone(25);
+      if (maxStep < 25 && data.etapasCarregadas.includes('plano_de_ensino')) maxStep = Math.max(maxStep, 3);
+    }
 
     if (maxStep > 0) setTimeout(() => goStep(maxStep), 800);
   } catch (err) {

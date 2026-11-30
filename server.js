@@ -3442,9 +3442,321 @@ app.get('/api/search', async (req, res) => {
   }
 });
 
+// ── Curadoria de Temas (Etapa 2.5) ──────────────────────────────────────────
+
+// GET /api/curadoria/extrair (SSE): extrai tópicos de cada consulta da pesquisa
+app.get('/api/curadoria/extrair', async (req, res) => {
+  const sess = getSession(req, res);
+  // task 2.1 — verificar pesquisa.txt
+  if (!readMemory(sess, 'pesquisa')) {
+    return res.status(400).json({ error: 'Pesquisa não encontrada. Execute a Etapa 2 (Pesquisa Web) antes da curadoria.' });
+  }
+  const meta = lerPesquisaMeta(sess);
+  const achados = meta?.achados || [];
+  if (!achados.length) {
+    return res.status(400).json({ error: 'Nenhum resultado de pesquisa disponível para extração de tópicos.' });
+  }
+
+  sseHeaders(res);
+  const client = clientAbort(res);
+  const { nome, nivel } = sess.config;
+
+  try {
+    send(res, { type: 'progress', message: 'Iniciando extração de tópicos...' });
+
+    // task 2.3 — paralelismo controlado (mesmo padrão de CONTEUDO_PARALELISMO)
+    const paralelismo = Math.min(2, Math.max(1, parseInt(process.env.CONTEUDO_PARALELISMO, 10) || 1));
+    const topicosPorPesquisa = [];
+    let totalTopicos = 0;
+
+    // Processa em batches de tamanho `paralelismo`
+    for (let i = 0; i < achados.length; i += paralelismo) {
+      if (client.disconnected) return;
+      const batch = achados.slice(i, i + paralelismo);
+      const resultados = await Promise.all(batch.map(async (achado) => {
+        const idx = achados.indexOf(achado);
+        // task 2.4 — progress por consulta
+        send(res, { type: 'progress', message: `Extraindo tópicos da consulta ${idx + 1} de ${achados.length}...` });
+        const sk = skills.extrairTopicosSkill({
+          pesquisa_id: achado.consultaId || `c${idx + 1}`,
+          conteudo_pesquisa: achado.texto || '',
+          nome, nivel
+        });
+        const completion = await chamarOpenAI('chat', {
+          model: sk.model,
+          response_format: sk.response_format,
+          messages: [
+            { role: 'system', content: sk.system },
+            { role: 'user', content: sk.user }
+          ]
+        }, { signal: client.signal }, { nome: 'curadoria.extrair' });
+        addUsage(completion.usage, sess);
+        const parsed = JSON.parse(completion.choices[0].message.content);
+        return parsed;
+      }));
+      topicosPorPesquisa.push(...resultados);
+      totalTopicos += resultados.reduce((s, r) => s + (r.topicos?.length || 0), 0);
+    }
+
+    if (client.disconnected) return;
+
+    // task 2.5 — gravar topicos_por_pesquisa.json
+    fs.writeFileSync(
+      path.join(courseScrDir(sess), 'topicos_por_pesquisa.json'),
+      JSON.stringify(topicosPorPesquisa, null, 2), 'utf-8'
+    );
+
+    // task 2.6 — done com contagem
+    send(res, { type: 'progress', message: 'Extração concluída.' });
+    send(res, { type: 'done', totalTopicos, totalConsultas: achados.length });
+  } catch (err) {
+    if (client.disconnected) return;
+    logger.error('[curadoria] Erro na extração de tópicos:', err.message);
+    send(res, { type: 'error', message: err.message || 'Erro ao extrair tópicos' });
+  } finally {
+    res.end();
+  }
+});
+
+// GET /api/curadoria/consolidar (SSE): consolida tópicos em catálogo único
+app.get('/api/curadoria/consolidar', async (req, res) => {
+  const sess = getSession(req, res);
+  const topicosPath = path.join(courseScrDir(sess), 'topicos_por_pesquisa.json');
+  // task 3.1 — verificar arquivo de tópicos
+  if (!fs.existsSync(topicosPath)) {
+    return res.status(400).json({ error: 'Tópicos extraídos não encontrados. Execute a extração antes de consolidar.' });
+  }
+
+  sseHeaders(res);
+  const client = clientAbort(res);
+  const { nome, nivel } = sess.config;
+
+  try {
+    send(res, { type: 'progress', message: 'Consolidando catálogo de temas...' });
+
+    const topicosPorPesquisa = JSON.parse(fs.readFileSync(topicosPath, 'utf-8'));
+
+    // task 3.2 — consolidar
+    const sk = skills.consolidarCatalogoSkill({ topicos_por_pesquisa: topicosPorPesquisa, nome, nivel });
+    const completion = await chamarOpenAI('chat', {
+      model: sk.model,
+      response_format: sk.response_format,
+      messages: [
+        { role: 'system', content: sk.system },
+        { role: 'user', content: sk.user }
+      ]
+    }, { signal: client.signal }, { nome: 'curadoria.consolidar' });
+    addUsage(completion.usage, sess);
+
+    if (client.disconnected) return;
+
+    const catalogo = JSON.parse(completion.choices[0].message.content);
+
+    // task 3.3 — selecionado segue sugerido por padrão
+    for (const tema of (catalogo.temas || [])) {
+      tema.selecionado = !!tema.sugerido;
+    }
+
+    // task 3.4 — gravar catalogo_temas.json
+    fs.writeFileSync(
+      path.join(courseScrDir(sess), 'catalogo_temas.json'),
+      JSON.stringify(catalogo, null, 2), 'utf-8'
+    );
+
+    // task 3.5 — atualizar em memória
+    sess.catalogoTemas = catalogo;
+
+    const total = catalogo.temas?.length || 0;
+    send(res, { type: 'progress', message: `Catálogo gerado com ${total} tema(s).` });
+    // task 3.6 — done
+    send(res, { type: 'done', totalTemas: total, catalogo });
+  } catch (err) {
+    if (client.disconnected) return;
+    logger.error('[curadoria] Erro na consolidação:', err.message);
+    send(res, { type: 'error', message: err.message || 'Erro ao consolidar catálogo' });
+  } finally {
+    res.end();
+  }
+});
+
+// POST /api/curadoria/confirmar: salva decisões de curadoria do usuário
+app.post('/api/curadoria/confirmar', async (req, res) => {
+  const sess = getSession(req, res);
+  const catalogoPath = path.join(courseScrDir(sess), 'catalogo_temas.json');
+
+  // task 4.1 — validar payload
+  const payload = req.body;
+  if (!payload?.temas || !Array.isArray(payload.temas)) {
+    return res.status(400).json({ error: 'Payload inválido. Envie { temas: [{ id, selecionado, nivel?, motivo_exclusao? }] }' });
+  }
+
+  // task 4.2 — ao menos um tema selecionado
+  const algumSelecionado = payload.temas.some(t => t.selecionado);
+  if (!algumSelecionado) {
+    return res.status(400).json({ error: 'Ao menos um tema deve estar selecionado para gerar o plano de ensino.' });
+  }
+
+  let catalogo;
+  try {
+    catalogo = JSON.parse(fs.readFileSync(catalogoPath, 'utf-8'));
+  } catch {
+    return res.status(400).json({ error: 'Catálogo de temas não encontrado. Execute a consolidação antes de confirmar.' });
+  }
+
+  // task 4.3 — mesclar decisões
+  for (const decisao of payload.temas) {
+    const tema = (catalogo.temas || []).find(t => t.id === decisao.id);
+    if (!tema) continue;
+    tema.selecionado = !!decisao.selecionado;
+    if (decisao.nivel !== undefined) tema.nivel = decisao.nivel;
+    if (decisao.motivo_exclusao) tema.motivo_exclusao = decisao.motivo_exclusao;
+  }
+  fs.writeFileSync(catalogoPath, JSON.stringify(catalogo, null, 2), 'utf-8');
+
+  // task 4.4 — log de decisão
+  const logPath = path.join(courseScrDir(sess), 'revisao_log.json');
+  let log = [];
+  try { log = JSON.parse(fs.readFileSync(logPath, 'utf-8')); } catch { /* ausente */ }
+  const temasSelecionados = (catalogo.temas || []).filter(t => t.selecionado);
+  log.push({
+    timestamp: new Date().toISOString(),
+    tipo: 'confirmacao-curadoria',
+    temas_selecionados: temasSelecionados.length,
+    resumo: `${temasSelecionados.length} de ${(catalogo.temas || []).length} temas confirmados`
+  });
+  try { fs.writeFileSync(logPath, JSON.stringify(log, null, 2), 'utf-8'); } catch { /* não bloqueia */ }
+
+  // task 4.5 — atualizar em memória
+  sess.catalogoTemas = catalogo;
+
+  // task 4.6 — resposta
+  res.json({ ok: true, temas_selecionados: temasSelecionados.length });
+});
+
+// GET /api/curadoria/pesquisa-complementar (SSE): pesquisa tema faltante
+app.get('/api/curadoria/pesquisa-complementar', async (req, res) => {
+  const sess = getSession(req, res);
+  const catalogoPath = path.join(courseScrDir(sess), 'catalogo_temas.json');
+  const temaBruto = String(req.query.tema || '').trim();
+
+  if (!temaBruto) {
+    return res.status(400).json({ error: 'Informe o parâmetro ?tema=NomeDoTema' });
+  }
+
+  let catalogo;
+  try {
+    catalogo = JSON.parse(fs.readFileSync(catalogoPath, 'utf-8'));
+  } catch {
+    return res.status(400).json({ error: 'Catálogo de temas não encontrado. Execute a consolidação antes de adicionar temas.' });
+  }
+
+  // task 5.1 — verificar duplicata (normalizado: minúsculas, sem espaços extras)
+  const normalizar = (s) => String(s || '').toLowerCase().trim();
+  const temaNorm = normalizar(temaBruto);
+  const duplicata = (catalogo.temas || []).find(t =>
+    normalizar(t.tema) === temaNorm ||
+    (t.sinonimos || []).some(s => normalizar(s) === temaNorm)
+  );
+  if (duplicata) {
+    return res.status(409).json({ error: `O tema "${temaBruto}" já existe no catálogo (id: ${duplicata.id}).`, tema: duplicata });
+  }
+
+  sseHeaders(res);
+  const client = clientAbort(res);
+  const { nome, nivel, publico, modalidade } = sess.config;
+  const ano = new Date().getFullYear();
+
+  try {
+    send(res, { type: 'progress', message: `Pesquisando "${temaBruto}"...` });
+
+    // task 5.2 — busca web para o tema
+    const consultaComplementar = {
+      id: `cc-${Date.now()}`,
+      titulo: `Tema complementar: ${temaBruto}`,
+      foco: `Conteúdo, aplicações práticas e referências sobre "${temaBruto}" no contexto do curso "${nome}" (nível: ${nivel || 'não especificado'}).`
+    };
+    const skWeb = skills.pesquisaWebSkill({ nome, nivel, publico, modalidade, consulta: consultaComplementar, ano });
+    let textoResultado = '';
+    try {
+      const compWeb = await executarPesquisaWeb(skWeb, { clientCtx: client });
+      addUsage(compWeb.usage, sess);
+      textoResultado = (compWeb.choices[0]?.message?.content || '').trim();
+    } catch (err) {
+      if (client.disconnected) return;
+      // fallback: usar o texto do tema sem pesquisa real
+      textoResultado = `Tema: ${temaBruto}. Adicione este tema ao catálogo baseado no seu conhecimento sobre ${nome}.`;
+      logger.warn('[curadoria] Falha na busca complementar, usando fallback:', err.message);
+    }
+
+    if (client.disconnected) return;
+    send(res, { type: 'progress', message: 'Extraindo tópicos do resultado...' });
+
+    // task 5.3 — extrair tópicos
+    const skExtrair = skills.extrairTopicosSkill({ pesquisa_id: consultaComplementar.id, conteudo_pesquisa: textoResultado, nome, nivel });
+    const compExtrair = await chamarOpenAI('chat', {
+      model: skExtrair.model,
+      response_format: skExtrair.response_format,
+      messages: [
+        { role: 'system', content: skExtrair.system },
+        { role: 'user', content: skExtrair.user }
+      ]
+    }, { signal: client.signal }, { nome: 'curadoria.complementar.extrair' });
+    addUsage(compExtrair.usage, sess);
+    const topicosExtraidos = JSON.parse(compExtrair.choices[0].message.content);
+
+    if (client.disconnected) return;
+
+    // task 5.4 — mesclar no catálogo com origem 'complementar'
+    const novoId = `T${String((catalogo.temas || []).length + 1).padStart(2, '0')}`;
+    const novoTema = {
+      id: novoId,
+      tema: temaBruto,
+      sinonimos: [],
+      fontes: [consultaComplementar.id],
+      frequencia: 0,
+      nivel: nivel || 'intermediario',
+      sugerido: true,
+      justificativa: `Tema adicionado manualmente pelo usuário para o curso ${nome}.`,
+      origem: 'complementar',
+      selecionado: true,
+      topicos: topicosExtraidos.topicos || []
+    };
+    if (!catalogo.temas) catalogo.temas = [];
+    catalogo.temas.push(novoTema);
+    fs.writeFileSync(catalogoPath, JSON.stringify(catalogo, null, 2), 'utf-8');
+    sess.catalogoTemas = catalogo;
+
+    // task 5.5 — done com o novo tema
+    send(res, { type: 'done', tema: novoTema });
+  } catch (err) {
+    if (client.disconnected) return;
+    logger.error('[curadoria] Erro na pesquisa complementar:', err.message);
+    send(res, { type: 'error', message: err.message || 'Erro ao pesquisar tema complementar' });
+  } finally {
+    res.end();
+  }
+});
+
 // ── GET /api/plano-ensino (SSE) ─────────────────────────────────────────────
 app.get('/api/plano-ensino', async (req, res) => {
   const sess = getSession(req, res);
+
+  // tasks 6.1-6.2: catálogo de temas obrigatório
+  const catalogoPath = path.join(courseScrDir(sess), 'catalogo_temas.json');
+  if (!fs.existsSync(catalogoPath)) {
+    return res.status(400).json({ error: 'Catálogo de temas não encontrado. Execute a Curadoria de Temas (Etapa 2.5) antes de gerar o plano de ensino.' });
+  }
+  let catalogoTemas;
+  try {
+    catalogoTemas = JSON.parse(fs.readFileSync(catalogoPath, 'utf-8'));
+  } catch {
+    return res.status(400).json({ error: 'Catálogo de temas inválido. Execute novamente a Curadoria de Temas.' });
+  }
+  const temas_selecionados = (catalogoTemas.temas || []).filter(t => t.selecionado);
+  if (temas_selecionados.length === 0) {
+    return res.status(400).json({ error: 'Nenhum tema selecionado no catálogo. Confirme ao menos um tema na Curadoria de Temas (Etapa 2.5) antes de gerar o plano de ensino.' });
+  }
+
   sseHeaders(res);
   const client = clientAbort(res);
   const { ajustes = '' } = req.query;
@@ -3457,11 +3769,13 @@ app.get('/api/plano-ensino', async (req, res) => {
   const ementa = sess.ementa || readMemory(sess, 'ementa');
   const pesquisa = sess.pesquisa || readMemory(sess, 'pesquisa');
 
+  // task 6.3 — temas_selecionados passados para o skill
   const skill = skills.planoEnsinoSkill({
     nome, publico, carga, duracao, nivel, objetivos, modalidade, ementa, pesquisa, ajustes,
     preRequisitos: sess.config.preRequisitos, pesquisaBloco: blocoPesquisaGeral(sess),
     metodologia: getMetodologia(sess), bnccContext: buildPedagogicalContext(sess),
-    proporcaoTeoricoPratico: sess.config.proporcaoTeoricoPratico
+    proporcaoTeoricoPratico: sess.config.proporcaoTeoricoPratico,
+    temas_selecionados
   });
 
   try {
@@ -4949,6 +5263,18 @@ app.post('/api/carregar-projeto', (req, res) => {
   // antigos → status 'legado' (fluxo antigo continua funcionando).
   sess.pesquisaMeta = lerPesquisaMeta(sess);
 
+  // tasks 8.1-8.3: catalogo_temas.json (Etapa 2.5); ausente = null, sem erro.
+  try {
+    const catalogoPath = path.join(courseScrDir(sess), 'catalogo_temas.json');
+    if (fs.existsSync(catalogoPath)) {
+      sess.catalogoTemas = JSON.parse(fs.readFileSync(catalogoPath, 'utf-8'));
+    } else {
+      sess.catalogoTemas = null;
+    }
+  } catch {
+    sess.catalogoTemas = null;
+  }
+
   // Autocura: projeto.json com "aulas": [] mas conteúdo já gerado em disco —
   // reconstrói sess.aulas a partir dos próprios arquivos aula{NN}_conteudo.txt.
   if (!sess.aulas?.length) {
@@ -4979,7 +5305,7 @@ app.post('/api/carregar-projeto', (req, res) => {
 
   const arquivos = listarArquivosDoProjeto(baseDir);
 
-  res.json({ ok: true, ...(avisoCorrompido ? { aviso: avisoCorrompido, ...(backupCorrompido ? { backup: backupCorrompido } : {}) } : {}), etapasCarregadas, camposFaltantes, stages, pesquisaMeta: sess.pesquisaMeta || null, estadoAulas: sess.estadoAulas || {}, arquivos, nome: sess.config?.nome, config: sess.config, metodologia: getMetodologia(sess), inputs: sess.inputs || {}, estiloVisual: sess.estiloVisual || null, slidesTemplate: sess.slidesTemplate || null, roteiroBlocos: sess.roteiroBlocos || null, roteirosGerados: sess.roteirosGerados || [], slidesObservacaoDefault: sess.slidesObservacaoDefault || '', slidesQuantidadeDefault: sess.slidesQuantidadeDefault || null, slidesGerados: sess.slidesGerados || [], heygenConfig: sess.heygenConfig || null, roteirosAvatarGerados: sess.roteirosAvatarGerados || [], duracaoAvatarDefault: sess.duracaoAvatarDefault || null, videosAvatarGerados: sess.videosAvatarGerados || [], ...resumoCustoHeygen(sess) });
+  res.json({ ok: true, ...(avisoCorrompido ? { aviso: avisoCorrompido, ...(backupCorrompido ? { backup: backupCorrompido } : {}) } : {}), etapasCarregadas, camposFaltantes, stages, pesquisaMeta: sess.pesquisaMeta || null, estadoAulas: sess.estadoAulas || {}, arquivos, nome: sess.config?.nome, config: sess.config, metodologia: getMetodologia(sess), inputs: sess.inputs || {}, estiloVisual: sess.estiloVisual || null, slidesTemplate: sess.slidesTemplate || null, roteiroBlocos: sess.roteiroBlocos || null, roteirosGerados: sess.roteirosGerados || [], slidesObservacaoDefault: sess.slidesObservacaoDefault || '', slidesQuantidadeDefault: sess.slidesQuantidadeDefault || null, slidesGerados: sess.slidesGerados || [], heygenConfig: sess.heygenConfig || null, roteirosAvatarGerados: sess.roteirosAvatarGerados || [], duracaoAvatarDefault: sess.duracaoAvatarDefault || null, videosAvatarGerados: sess.videosAvatarGerados || [], catalogoTemas: sess.catalogoTemas || null, ...resumoCustoHeygen(sess) });
 });
 
 // ── POST /api/importar — detecta stage de um .docx enviado pelo usuário ──────

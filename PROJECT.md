@@ -52,7 +52,7 @@ editado), `POST /api/export/:step` (exportar qualquer etapa),
 `POST /api/finalizar-conteudo` e `GET /api/dev/seed` (dados de exemplo, só
 com `ENABLE_DEV_SEED=true`).
 
-**Contagem de endpoints:** `server.js` registra 50 handlers (49 sempre ativos
+**Contagem de endpoints:** `server.js` registra 54 handlers (53 sempre ativos
 mais `/api/dev/seed`, condicional). Reproduza com
 `grep -cE "^\s*app\.(get|post|put|delete|patch)\(" server.js`. Um teste
 (`tests/unit/docs-sincronizadas.test.js`) falha se este número, o cookie ou a
@@ -109,8 +109,8 @@ estimativa de custo e no painel de observabilidade.
 ### 3.3 Mapa de arquivos
 
 ```
-server.js          — Express + 50 handlers REST/SSE + DOCX builder + persistência
-skills.js          — 29 skills de prompt ({model, system, user})
+server.js          — Express + 54 handlers REST/SSE + DOCX builder + persistência
+skills.js          — 31 skills de prompt ({model, system, user})
 bncc-data.js       — 400+ competências/habilidades BNCC (EF1, EF2, EM)
 conteudo-secoes.js — geração do conteúdo por seções (roteiro da aula, seções, estado completa/curta/incompleta)
 fundamentacao.js   — dossiê de fontes por aula, citações [F#] e referências montadas pelo sistema
@@ -126,7 +126,7 @@ public/index.html  — Frontend HTML (Etapas 0–10, formulários, log panels)
 public/app.js      — Frontend JS (SSE streaming, BNCC UI, navegação entre etapas, estimativas)
 public/markdown.js — Análise e renderização de Markdown, compartilhada com o gerador de .docx
 public/style.css   — Estilos (card-based, responsivo)
-openspec/specs/    — 51 capabilities canônicas e validadas (fonte de verdade atual do sistema)
+openspec/specs/    — 53 capabilities canônicas e validadas (fonte de verdade atual do sistema)
 openspec/changes/  — Changes do OpenSpec (ativas e arquivadas em changes/archive/)
 docs/              — decisões (docs/decisoes), guia do Langfuse e linha de base do curso de referência (docs/baseline)
 scripts/           — Smoke da pesquisa, geração da linha de base, dataset do Langfuse e criptografia do .env

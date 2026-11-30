@@ -103,7 +103,11 @@ Acesse: [http://localhost:3000](http://localhost:3000)
 | GET    | `/api/pesquisa-modulos`                 | SSE — pesquisa web por módulo (`?refazer=1` refaz; `?semCache=1` ignora o cache) |
 | GET    | `/api/pesquisa-modulos/status`          | Estado da pesquisa por módulo                           |
 | POST   | `/api/pesquisa-modulos/pular`           | Gera o conteúdo sem pesquisa por módulo                 |
-| GET    | `/api/plano-ensino`                     | SSE — gera plano de ensino                              |
+| GET    | `/api/curadoria/extrair`                | SSE — extrai tópicos de cada consulta da pesquisa (Etapa 2.5) |
+| GET    | `/api/curadoria/consolidar`             | SSE — consolida tópicos em catálogo de temas            |
+| POST   | `/api/curadoria/confirmar`              | Salva decisões de curadoria do usuário no catálogo      |
+| GET    | `/api/curadoria/pesquisa-complementar`  | SSE — pesquisa tema faltante e adiciona ao catálogo (`?tema=X`) |
+| GET    | `/api/plano-ensino`                     | SSE — gera plano de ensino (requer catálogo de curadoria) |
 | GET    | `/api/plano-aula`                       | SSE — gera plano de aulas, retomável (`?refazer=1`)     |
 | GET    | `/api/conteudo`                         | SSE — conteúdo por aula (`?aulas=N`, `?refazer=1`)      |
 | GET    | `/api/estimativa`                       | Tokens e custo estimados antes de uma etapa pesada      |

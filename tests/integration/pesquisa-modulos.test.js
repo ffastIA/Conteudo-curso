@@ -69,9 +69,13 @@ async function sessaoComPlano() {
   OpenAI.__setResponses([PLANO_AULAS, 'Plano detalhado gerado a partir do JSON.']);
   await sse(ag, '/api/plano-aula');
   OpenAI.__reset();
+  // Catálogo obrigatório para /api/plano-ensino
+  fs.mkdirSync(SCR, { recursive: true });
+  fs.writeFileSync(path.join(SCR, 'catalogo_temas.json'), CATALOGO_DEFAULT, 'utf-8');
   return ag;
 }
 
+const CATALOGO_DEFAULT = JSON.stringify({ temas: [{ id: 'T01', tema: 'Tema Principal', sinonimos: [], fontes: ['c1'], frequencia: 1.0, nivel: 'basico', sugerido: true, justificativa: 'Teste.', origem: 'pesquisa', selecionado: true }] });
 const json = (nome) => JSON.parse(fs.readFileSync(path.join(SCR, nome), 'utf-8'));
 const responsesCalls = () => OpenAI.__getResponsesMock().mock.calls.map(([params]) => params);
 const chatCalls = () => OpenAI.__getMock().mock.calls.map(([params]) => params);

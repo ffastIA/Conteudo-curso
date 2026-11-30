@@ -18,7 +18,10 @@ const { calcularCusto, carregarPrecos } = require('./observabilidade');
 const PERFIS = {
   'pesquisa-modulos': { unidade: 'módulo', entrada: 19_000, saida: 1_700, modelo: 'pesquisa' },
   conteudo: { unidade: 'aula', entrada: 108_000, saida: 4_100, modelo: 'economia' },
-  revisao: { unidade: 'aula', entrada: 18_000, saida: 900, modelo: 'economia' }
+  revisao: { unidade: 'aula', entrada: 18_000, saida: 900, modelo: 'economia' },
+  // Curadoria de temas (Etapa 2.5)
+  'curadoria-extracao':    { unidade: 'consulta', entrada: 2_000, saida: 400, modelo: 'economia' },
+  'curadoria-consolidacao':{ unidade: 'catálogo', entrada: 6_000, saida: 1_200, modelo: 'pesquisa' }
 };
 const FAIXA_MIN = 0.7;
 const FAIXA_MAX = 1.6;

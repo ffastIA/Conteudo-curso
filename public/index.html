@@ -43,6 +43,7 @@
     <button class="step-pill active" data-step="0">0 · Base Pedagógica</button>
     <button class="step-pill" data-step="1">1 · Configuração</button>
     <button class="step-pill" data-step="2">2 · Pesquisa Web</button>
+    <button class="step-pill" data-step="25">2.5 · Curadoria</button>
     <button class="step-pill" data-step="3">3 · Plano de Ensino</button>
     <button class="step-pill" data-step="4">4 · Plano de Aula</button>
     <button class="step-pill" data-step="5">5 · Conteúdo</button>
@@ -251,7 +252,65 @@
         <button class="btn btn-ghost btn-sm" onclick="copyResult('resultSearch')">📋 Copiar</button>
         <button class="btn btn-secondary btn-sm" onclick="exportDocx('pesquisa')">⬇ Exportar .docx</button>
         <button class="btn btn-ghost btn-sm" onclick="abrirImportar('pesquisa')">⬆ Importar versão editada</button>
-        <button class="btn btn-primary" onclick="goStep(3)">Continuar →</button>
+        <button class="btn btn-primary" onclick="goStep(25)">Continuar →</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── STEP 2.5 — Curadoria de Temas ── -->
+  <section class="step-section" id="step25">
+    <div class="card">
+      <h2>Curadoria de Temas</h2>
+      <p class="field-hint">
+        Extraia os tópicos identificados na pesquisa, consolide-os em um catálogo
+        e confirme quais vão guiar o plano de ensino.
+      </p>
+      <div class="btn-row">
+        <button id="btnExtrairTopicos" class="btn btn-secondary">🔎 Extrair Tópicos</button>
+        <button id="btnConsolidarCatalogo" class="btn btn-secondary">🗂 Consolidar Catálogo</button>
+      </div>
+      <div id="logCuradoria" class="log-panel" style="display:none"></div>
+    </div>
+
+    <div class="card" id="catalogoCard" style="display:none">
+      <h2>Catálogo de Temas</h2>
+
+      <div class="btn-row" style="gap:4px;margin-bottom:8px">
+        <button class="btn btn-ghost btn-sm filter-btn active" data-filtro="todos">Todos</button>
+        <button class="btn btn-ghost btn-sm filter-btn" data-filtro="sugeridos">Sugeridos</button>
+        <button class="btn btn-ghost btn-sm filter-btn" data-filtro="descartados">Descartados</button>
+      </div>
+
+      <div id="alertaCobertura" style="display:none;padding:8px;background:#fff3cd;border:1px solid #ffc107;border-radius:4px;margin-bottom:8px;font-size:0.875rem"></div>
+
+      <div style="overflow-x:auto">
+        <table style="width:100%;border-collapse:collapse;font-size:0.9rem" id="tabelaCatalogo">
+          <thead>
+            <tr style="background:#f4f4f8;text-align:left">
+              <th style="padding:6px 8px;width:36px"></th>
+              <th style="padding:6px 8px">Tema</th>
+              <th style="padding:6px 8px;width:130px">Nível</th>
+              <th style="padding:6px 8px;width:60px;text-align:center">Freq.</th>
+              <th style="padding:6px 8px;width:70px;text-align:center">Fontes</th>
+              <th style="padding:6px 8px;width:100px">Origem</th>
+            </tr>
+          </thead>
+          <tbody id="tbodyCatalogo"></tbody>
+        </table>
+      </div>
+
+      <div class="btn-row" style="margin-top:16px;flex-wrap:wrap;gap:8px;align-items:center">
+        <input type="text" id="inputNovoTema" placeholder="Tema faltante…"
+          style="flex:1;min-width:180px;max-width:300px;padding:6px 10px;border:1px solid #d0d0da;border-radius:6px;font-size:0.9rem" />
+        <button id="btnAdicionarTema" class="btn btn-ghost btn-sm">+ Adicionar tema</button>
+        <span id="statusTemaComplementar" class="field-hint"></span>
+      </div>
+      <div id="logTemaComplementar" class="log-panel" style="display:none;margin-top:8px"></div>
+
+      <p id="alertaCuradoria" style="display:none;color:#c0392b;margin-top:8px;font-size:0.875rem"></p>
+
+      <div class="btn-row" style="margin-top:12px">
+        <button id="btnConfirmarTemas" class="btn btn-primary" disabled>✅ Confirmar Temas selecionados</button>
       </div>
     </div>
   </section>

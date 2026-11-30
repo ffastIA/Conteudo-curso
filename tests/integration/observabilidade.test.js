@@ -33,6 +33,7 @@ const VALID_CONFIG = {
   pastaProjeto: path.join(os.tmpdir(), 'gerador-conteudo-tests', 'curso-observabilidade')
 };
 const GERACAO_LOG = path.join(VALID_CONFIG.pastaProjeto, 'scr', 'geracao_log.json');
+const CATALOGO_DEFAULT = JSON.stringify({ temas: [{ id: 'T01', tema: 'Tema Principal', sinonimos: [], fontes: ['c1'], frequencia: 1.0, nivel: 'basico', sugerido: true, justificativa: 'Teste.', origem: 'pesquisa', selecionado: true }] });
 
 beforeAll(() => {
   jest.spyOn(console, 'log').mockImplementation(() => {});
@@ -99,6 +100,9 @@ const attr = (span, chave) => {
 async function sessao() {
   const ag = request.agent(app);
   await ag.post('/api/config').send(VALID_CONFIG);
+  const scrDir = path.join(VALID_CONFIG.pastaProjeto, 'scr');
+  fs.mkdirSync(scrDir, { recursive: true });
+  fs.writeFileSync(path.join(scrDir, 'catalogo_temas.json'), CATALOGO_DEFAULT, 'utf-8');
   return ag;
 }
 
@@ -233,9 +237,19 @@ describe('sessão do trace', () => {
   });
 
   test('sem curso nomeado, a sessão é um identificador derivado e nunca o cookie', async () => {
+    const PASTA_DERIVADA = path.join(os.tmpdir(), 'gerador-conteudo-tests', 'sess-derivada');
+    fs.rmSync(PASTA_DERIVADA, { recursive: true, force: true }); // limpa de execuções anteriores
     OpenAI.__setResponse('plano de ensino gerado pelo mock');
     const ag = request.agent(app);
-    await ag.post('/api/config').send({}); // só abre a sessão (cookie), sem nomear o curso
+    // pastaProjeto sem nome: sessão derivada do cookie, não do slug do curso
+    await ag.post('/api/config').send({
+      pastaProjeto: PASTA_DERIVADA,
+      modalidade: 'online',
+      proporcaoTeoricoPratico: '50% teórico / 50% prático'
+    });
+    const scrDerDir = path.join(PASTA_DERIVADA, 'scr');
+    fs.mkdirSync(scrDerDir, { recursive: true });
+    fs.writeFileSync(path.join(scrDerDir, 'catalogo_temas.json'), CATALOGO_DEFAULT, 'utf-8');
     await sse(ag, '/api/plano-ensino');
     await app.obs.flush();
     const spans = spansOtlp();

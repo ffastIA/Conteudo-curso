@@ -295,34 +295,48 @@ const ementaSkill = ({ nome, publico, carga, duracao, nivel, objetivos, metodolo
     pedagCtxBlock(metodologia, bnccContext)
 });
 
-const planoEnsinoSkill = ({ nome, publico, carga, duracao, nivel, objetivos, ementa, pesquisa, ajustes, metodologia, bnccContext, proporcaoTeoricoPratico, modalidade, preRequisitos, pesquisaBloco = '' }) => ({
-  model: modeloEconomia(),
-  system:
-    'Você é especialista em design instrucional para cursos de formação ' +
-    'tecnológica. Crie planos de ensino detalhados e coerentes com a ementa ' +
-    'do curso. Responda em português.' + NIVEL_PESO_ALTO,
-  user:
-    `Crie um plano de ensino completo para o curso a seguir, MANTENDO COERÊNCIA ` +
-    `TOTAL com a ementa abaixo (não contradiga nem amplie o escopo definido nela):\n\n` +
-    `Curso: ${nome}\nPúblico: ${publico}\nCarga horária: ${carga}h\n` +
-    `Duração por aula: ${duracao} min\nNível: ${nivel}\n` +
-    (modalidade ? `Modalidade: ${modalidade}\n` : '') +
-    `Objetivos: ${objetivos || 'não especificados'}\n` +
-    blocoPreRequisitos(preRequisitos) +
-    (proporcaoTeoricoPratico ? `Proporção teórico/prático: ${proporcaoTeoricoPratico}\n` : '') +
-    `Ementa do curso: ${ementa || 'não gerada'}\n` +
-    (pesquisaBloco ? `Referências pesquisadas: veja "Fontes e achados da pesquisa" ao final deste pedido.\n` : `Referências pesquisadas: ${pesquisa || 'nenhuma'}\n`) +
-    `Ajustes: ${ajustes || 'nenhum'}\n\n` +
-    `Inicie o documento com um cabeçalho de identificação em linhas curtas ` +
-    `(Curso, Carga horária${modalidade ? ', Modalidade' : ''}${nivel ? ', Nível' : ''}), antes das seções do plano.\n` +
-    `Inclua: ementa, objetivos, conteúdo programático dividido em MÓDULOS bem ` +
-    `delimitados (nomeie cada módulo), metodologia, recursos, avaliação e ` +
-    `bibliografia. Os módulos listados aqui serão a referência oficial usada nas ` +
-    `próximas etapas — não introduza, nesta etapa, temas que fujam da ementa.` +
-    nivelBlock(nivel) +
-    pesquisaBloco +
-    pedagCtxBlock(metodologia, bnccContext)
-});
+const planoEnsinoSkill = ({ nome, publico, carga, duracao, nivel, objetivos, ementa, pesquisa, ajustes, metodologia, bnccContext, proporcaoTeoricoPratico, modalidade, preRequisitos, pesquisaBloco = '', temas_selecionados = [] }) => {
+  const temasBloco = temas_selecionados.length > 0
+    ? `\n\n## Temas aprovados para o plano\n` +
+      `Os seguintes temas foram validados pela curadoria e DEVEM aparecer em ao menos um módulo:\n` +
+      temas_selecionados.map(t =>
+        `- ${t.tema}` +
+        (t.sinonimos?.length ? ` (tb.: ${t.sinonimos.join(', ')})` : '') +
+        ` [${t.nivel || nivel}]`
+      ).join('\n') +
+      `\n\nCada tema aprovado deve aparecer em ao menos um módulo do plano de ensino.`
+    : '';
+
+  return {
+    model: modeloEconomia(),
+    system:
+      'Você é especialista em design instrucional para cursos de formação ' +
+      'tecnológica. Crie planos de ensino detalhados e coerentes com a ementa ' +
+      'do curso. Responda em português.' + NIVEL_PESO_ALTO,
+    user:
+      `Crie um plano de ensino completo para o curso a seguir, MANTENDO COERÊNCIA ` +
+      `TOTAL com a ementa abaixo (não contradiga nem amplie o escopo definido nela):\n\n` +
+      `Curso: ${nome}\nPúblico: ${publico}\nCarga horária: ${carga}h\n` +
+      `Duração por aula: ${duracao} min\nNível: ${nivel}\n` +
+      (modalidade ? `Modalidade: ${modalidade}\n` : '') +
+      `Objetivos: ${objetivos || 'não especificados'}\n` +
+      blocoPreRequisitos(preRequisitos) +
+      (proporcaoTeoricoPratico ? `Proporção teórico/prático: ${proporcaoTeoricoPratico}\n` : '') +
+      `Ementa do curso: ${ementa || 'não gerada'}\n` +
+      (pesquisaBloco ? `Referências pesquisadas: veja "Fontes e achados da pesquisa" ao final deste pedido.\n` : `Referências pesquisadas: ${pesquisa || 'nenhuma'}\n`) +
+      `Ajustes: ${ajustes || 'nenhum'}\n\n` +
+      `Inicie o documento com um cabeçalho de identificação em linhas curtas ` +
+      `(Curso, Carga horária${modalidade ? ', Modalidade' : ''}${nivel ? ', Nível' : ''}), antes das seções do plano.\n` +
+      `Inclua: ementa, objetivos, conteúdo programático dividido em MÓDULOS bem ` +
+      `delimitados (nomeie cada módulo), metodologia, recursos, avaliação e ` +
+      `bibliografia. Os módulos listados aqui serão a referência oficial usada nas ` +
+      `próximas etapas — não introduza, nesta etapa, temas que fujam da ementa.` +
+      nivelBlock(nivel) +
+      temasBloco +
+      pesquisaBloco +
+      pedagCtxBlock(metodologia, bnccContext)
+  };
+};
 
 const planLessonsSkill = ({ nome, carga, duracao, nivel, publico, planoEnsino, numAulas, correcao, modalidade }) => ({
   model: modeloEconomia(),
@@ -1206,6 +1220,109 @@ const ppcAssemblySkill = ({ config, ementa, pesquisa, planoEnsino, planoAula, me
   };
 };
 
+// --- Curadoria de Temas (inserida entre Etapas 2 e 3) ---
+
+const SCHEMA_TOPICOS = {
+  type: 'object',
+  properties: {
+    pesquisa_id: { type: 'string' },
+    topicos: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          nome:      { type: 'string' },
+          descricao: { type: 'string' },
+          evidencia: { type: 'string' },
+          url_fonte: { type: 'string' }
+        },
+        required: ['nome', 'descricao', 'evidencia', 'url_fonte'],
+        additionalProperties: false
+      }
+    }
+  },
+  required: ['pesquisa_id', 'topicos'],
+  additionalProperties: false
+};
+
+const SCHEMA_CATALOGO = {
+  type: 'object',
+  properties: {
+    temas: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id:            { type: 'string' },
+          tema:          { type: 'string' },
+          sinonimos:     { type: 'array', items: { type: 'string' } },
+          fontes:        { type: 'array', items: { type: 'string' } },
+          frequencia:    { type: 'number' },
+          nivel:         { type: 'string' },
+          sugerido:      { type: 'boolean' },
+          justificativa: { type: 'string' },
+          origem:        { type: 'string' },
+          selecionado:   { type: 'boolean' }
+        },
+        required: ['id','tema','sinonimos','fontes','frequencia','nivel','sugerido','justificativa','origem','selecionado'],
+        additionalProperties: false
+      }
+    }
+  },
+  required: ['temas'],
+  additionalProperties: false
+};
+
+const extrairTopicosSkill = ({ pesquisa_id, conteudo_pesquisa, nome, nivel }) => ({
+  model: modeloEconomia(),
+  response_format: {
+    type: 'json_schema',
+    json_schema: { name: 'topicos', strict: false, schema: SCHEMA_TOPICOS }
+  },
+  system:
+    'Você é especialista em design instrucional e curadoria de conteúdo educacional. ' +
+    'Analise resultados de pesquisa e extraia os tópicos relevantes para um curso, ' +
+    'com descrição clara e evidência da fonte. Responda SOMENTE com JSON válido.',
+  user:
+    `Analise o resultado da consulta "${pesquisa_id}" e extraia os tópicos relevantes ` +
+    `para o curso "${nome}" (nível: ${nivel || 'não especificado'}).\n\n` +
+    `Para cada tópico encontrado, informe:\n` +
+    `- nome: nome conciso do tópico\n` +
+    `- descricao: o que é e por que é relevante para o curso (1-2 frases)\n` +
+    `- evidencia: trecho ou dado da pesquisa que evidencia sua relevância\n` +
+    `- url_fonte: URL de onde veio a evidência (ou "" se não disponível)\n\n` +
+    `Resultado da consulta:\n${conteudo_pesquisa}\n\n` +
+    `Responda com JSON: { "pesquisa_id": "${pesquisa_id}", "topicos": [...] }`
+});
+
+const consolidarCatalogoSkill = ({ topicos_por_pesquisa, nome, nivel }) => ({
+  model: modeloPesquisa(),
+  response_format: {
+    type: 'json_schema',
+    json_schema: { name: 'catalogo', strict: false, schema: SCHEMA_CATALOGO }
+  },
+  system:
+    'Você é especialista em design instrucional e curadoria de conteúdo educacional. ' +
+    'Consolide tópicos de múltiplas fontes em um catálogo de temas canônico, ' +
+    'identificando sinônimos e agrupando conceitos relacionados. Responda SOMENTE com JSON válido.',
+  user:
+    `Consolide os tópicos extraídos de ${topicos_por_pesquisa.length} consultas de pesquisa ` +
+    `em um catálogo de temas para o curso "${nome}" (nível: ${nivel || 'não especificado'}).\n\n` +
+    `Para cada tema no catálogo:\n` +
+    `- id: identificador único (ex: "T01", "T02")\n` +
+    `- tema: nome canônico do tema\n` +
+    `- sinonimos: outros nomes encontrados para o mesmo conceito\n` +
+    `- fontes: lista de pesquisa_ids onde apareceu\n` +
+    `- frequencia: fração de consultas em que apareceu (0.0 a 1.0)\n` +
+    `- nivel: "basico", "intermediario" ou "avancado"\n` +
+    `- sugerido: true se frequencia >= 0.4 ou for conceito fundamental\n` +
+    `- justificativa: por que este tema é relevante para o curso (1-2 frases)\n` +
+    `- origem: "pesquisa"\n` +
+    `- selecionado: copiar de sugerido (será ajustado pelo usuário)\n\n` +
+    `Total de consultas: ${topicos_por_pesquisa.length}\n` +
+    `Tópicos por consulta:\n${JSON.stringify(topicos_por_pesquisa, null, 2)}`
+});
+
 module.exports = {
   MODEL_RESEARCH,
   revisaoSecaoSkill,
@@ -1254,5 +1371,10 @@ module.exports = {
   competenciasSkill,
   perfilDocenteSkill,
   infraestruturaSkill,
-  ppcAssemblySkill
+  ppcAssemblySkill,
+  // Curadoria de temas (Etapa 2.5)
+  SCHEMA_TOPICOS,
+  SCHEMA_CATALOGO,
+  extrairTopicosSkill,
+  consolidarCatalogoSkill
 };

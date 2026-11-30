@@ -16,6 +16,7 @@ const app = require('../../server');
 
 const PASTA = path.join(os.tmpdir(), 'gerador-conteudo-tests', 'curso-retomavel');
 const SCR = path.join(PASTA, 'scr');
+const CATALOGO_DEFAULT = JSON.stringify({ temas: [{ id: 'T01', tema: 'Tema Principal', sinonimos: [], fontes: ['c1'], frequencia: 1.0, nivel: 'basico', sugerido: true, justificativa: 'Teste.', origem: 'pesquisa', selecionado: true }] });
 const CONFIG = {
   nome: 'Curso Retomável',
   publico: 'Desenvolvedores júnior',
@@ -80,6 +81,8 @@ const json = (nome) => JSON.parse(fs.readFileSync(path.join(SCR, nome), 'utf-8')
 async function sessao() {
   const ag = request.agent(app);
   await ag.post('/api/config').send(CONFIG);
+  fs.mkdirSync(SCR, { recursive: true });
+  fs.writeFileSync(path.join(SCR, 'catalogo_temas.json'), CATALOGO_DEFAULT, 'utf-8');
   return ag;
 }
 

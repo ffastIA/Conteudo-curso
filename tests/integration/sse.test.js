@@ -21,6 +21,12 @@ const VALID_CONFIG = {
   preRequisitos: '',
   pastaProjeto: path.join(os.tmpdir(), 'gerador-conteudo-tests', 'curso-de-node-js')
 };
+const CATALOGO_DEFAULT = JSON.stringify({ temas: [{ id: 'T01', tema: 'Tema Principal', sinonimos: [], fontes: ['c1'], frequencia: 1.0, nivel: 'basico', sugerido: true, justificativa: 'Teste.', origem: 'pesquisa', selecionado: true }] });
+function criarCatalogo(pastaProjeto) {
+  const scrDir = path.join(pastaProjeto, 'scr');
+  fs.mkdirSync(scrDir, { recursive: true });
+  fs.writeFileSync(path.join(scrDir, 'catalogo_temas.json'), CATALOGO_DEFAULT, 'utf-8');
+}
 
 beforeAll(() => {
   jest.spyOn(console, 'log').mockImplementation(() => {});
@@ -72,6 +78,7 @@ describe('GET /api/plano-ensino (SSE streaming)', () => {
     OpenAI.__setResponse('plano de ensino gerado pelo mock');
     const ag = agent();
     await ag.post('/api/config').send(VALID_CONFIG);
+    criarCatalogo(VALID_CONFIG.pastaProjeto);
 
     const res = await collectSSE(ag, '/api/plano-ensino');
     const events = parseSSE(res.body);
@@ -91,6 +98,7 @@ describe('GET /api/plano-ensino (SSE streaming)', () => {
     OpenAI.__setError(new Error('API timeout'));
     const ag = agent();
     await ag.post('/api/config').send(VALID_CONFIG);
+    criarCatalogo(VALID_CONFIG.pastaProjeto);
 
     const res = await collectSSE(ag, '/api/plano-ensino');
     const events = parseSSE(res.body);
