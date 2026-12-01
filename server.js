@@ -3501,6 +3501,50 @@ app.get('/api/curadoria/extrair', async (req, res) => {
 
     if (client.disconnected) return;
 
+    // Consulta web extra para tópicos mencionados nos objetivos do curso
+    if (sess.config.objetivos && String(sess.config.objetivos).trim() && !client.disconnected) {
+      send(res, { type: 'progress', message: 'Pesquisando temas dos objetivos na web...' });
+      const { publico, modalidade } = sess.config;
+      const ano = new Date().getFullYear();
+      const consultaObj = {
+        id: 'c_obj',
+        titulo: 'Tópicos dos objetivos do curso',
+        foco: `Pesquise especificamente os seguintes tópicos citados nos objetivos do curso: ` +
+              `${String(sess.config.objetivos).trim()}. Forneça fundamentos, ferramentas, ` +
+              `exemplos práticos e referências para cada tema mencionado.`
+      };
+      const skObj = skills.pesquisaWebSkill({ nome, nivel, publico, modalidade, consulta: consultaObj, ano });
+      let textoObj = '';
+      try {
+        const compObj = await executarPesquisaWeb(skObj, { clientCtx: client });
+        addUsage(compObj.usage, sess);
+        textoObj = (compObj.choices[0]?.message?.content || '').trim();
+      } catch (err) {
+        if (client.disconnected) return;
+        logger.warn('[curadoria] Falha ao pesquisar objetivos:', err.message);
+      }
+      if (textoObj && !client.disconnected) {
+        send(res, { type: 'progress', message: 'Extraindo tópicos dos objetivos...' });
+        const skExtr = skills.extrairTopicosSkill({ pesquisa_id: 'c_obj', conteudo_pesquisa: textoObj, nome, nivel });
+        try {
+          const compExtr = await chamarOpenAI('chat', {
+            model: skExtr.model,
+            response_format: skExtr.response_format,
+            messages: [{ role: 'system', content: skExtr.system }, { role: 'user', content: skExtr.user }]
+          }, { signal: client.signal }, { nome: 'curadoria.extrair.objetivo' });
+          addUsage(compExtr.usage, sess);
+          const parsedObj = JSON.parse(compExtr.choices[0].message.content);
+          topicosPorPesquisa.push(parsedObj);
+          totalTopicos += parsedObj.topicos?.length || 0;
+        } catch (err) {
+          if (client.disconnected) return;
+          logger.warn('[curadoria] Falha ao extrair tópicos dos objetivos:', err.message);
+        }
+      }
+    }
+
+    if (client.disconnected) return;
+
     // task 2.5 — gravar topicos_por_pesquisa.json
     fs.writeFileSync(
       path.join(courseScrDir(sess), 'topicos_por_pesquisa.json'),
