@@ -4044,51 +4044,95 @@ async function planLessons(sess, planoEnsinoOverride, onProgress = () => {}, sig
 // Executa uma chamada em streaming para uma skill de conteúdo e devolve o texto
 // completo gerado, repassando os tokens via SSE para o cliente.
 async function streamSkillToClient(res, skill, sess, meta = {}, clientCtx = null) {
-  // Timeout de inatividade: aborta a chamada se nenhum delta chegar por
-  // STALL_TIMEOUT_MS, sem limitar a duração total de uma geração legítima
-  // que continua recebendo dados normalmente.
-  const controller = new AbortController();
-  if (clientCtx) clientCtx.signal.addEventListener('abort', () => controller.abort(), { once: true });
-  let stallTimer = setTimeout(() => controller.abort(), STALL_TIMEOUT_MS);
-  const resetStallTimer = () => {
-    clearTimeout(stallTimer);
-    stallTimer = setTimeout(() => controller.abort(), STALL_TIMEOUT_MS);
-  };
+  // Timeout de inatividade: aborta a tentativa se nenhum delta chegar por STALL_TIMEOUT_MS.
+  // Stall é retriável (API sob carga); disconnect do cliente não é.
+  // Dois AbortControllers separados por tentativa: o stall não contamina sinais futuros.
+  const MAX_STALL_RETRIES = Number(process.env.STALL_MAX_RETRIES ?? 2);
 
-  const stream = await chamarOpenAI('chat', {
-    model: skill.model,
-    stream: true,
-    stream_options: { include_usage: true },
-    max_tokens: meta.maxTokens || MAX_TOKENS_AULA,
-    messages: skill.messages || [
-      { role: 'system', content: skill.system },
-      { role: 'user', content: skill.user }
-    ]
-  }, { signal: controller.signal }, { aoEsperar: resetStallTimer, nome: meta.nome });
-  let text = '';
-  try {
-    for await (const chunk of stream) {
-      resetStallTimer();
-      const delta = chunk.choices[0]?.delta?.content;
-      if (delta) {
-        text += delta;
-        send(res, { type: 'token', text: delta });
+  for (let attempt = 0; attempt <= MAX_STALL_RETRIES; attempt++) {
+    if (clientCtx?.signal.aborted) throw new Error('Client disconnected');
+
+    const controller = new AbortController();
+    if (clientCtx) clientCtx.signal.addEventListener('abort', () => controller.abort(), { once: true });
+
+    let stallFired = false;
+    let stallTimer = setTimeout(() => { stallFired = true; controller.abort(); }, STALL_TIMEOUT_MS);
+    const resetStallTimer = () => {
+      clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => { stallFired = true; controller.abort(); }, STALL_TIMEOUT_MS);
+    };
+    // Stall é retriável; client disconnect (clientCtx.signal.aborted) não é.
+    const eraStall = () => stallFired && !clientCtx?.signal.aborted;
+
+    let stream;
+    try {
+      stream = await chamarOpenAI('chat', {
+        model: skill.model,
+        stream: true,
+        stream_options: { include_usage: true },
+        max_tokens: meta.maxTokens || MAX_TOKENS_AULA,
+        messages: skill.messages || [
+          { role: 'system', content: skill.system },
+          { role: 'user', content: skill.user }
+        ]
+      }, { signal: controller.signal }, { aoEsperar: resetStallTimer, nome: meta.nome });
+    } catch (err) {
+      clearTimeout(stallTimer);
+      if (eraStall() && attempt < MAX_STALL_RETRIES) {
+        logger.warn(`[stream] stall na abertura — tentativa ${attempt + 1}/${MAX_STALL_RETRIES + 1} (${meta.nome || 'skill'})`);
+        send(res, { type: 'progress', message: `API sem resposta — repetindo (${attempt + 1}/${MAX_STALL_RETRIES})...` });
+        continue;
       }
-      const fr = chunk.choices[0]?.finish_reason;
-      if (fr) meta.finishReason = fr;
-      if (chunk.usage) {
-        addUsage(chunk.usage, sess);
-        meta.completionTokens = chunk.usage.completion_tokens;
-      }
+      throw err;
     }
-  } finally {
-    clearTimeout(stallTimer);
+
+    let text = '';
+    let stalledDuranteStream = false;
+    try {
+      for await (const chunk of stream) {
+        resetStallTimer();
+        const delta = chunk.choices[0]?.delta?.content;
+        if (delta) {
+          text += delta;
+          // Primeira tentativa: tokens em tempo real. Retentativas: acumula silenciosamente
+          // para não duplicar o texto já exibido; o caller envia o conteúdo completo no done.
+          if (attempt === 0) send(res, { type: 'token', text: delta });
+        }
+        const fr = chunk.choices[0]?.finish_reason;
+        if (fr) meta.finishReason = fr;
+        if (chunk.usage) {
+          addUsage(chunk.usage, sess);
+          meta.completionTokens = chunk.usage.completion_tokens;
+        }
+      }
+    } catch (err) {
+      if (eraStall() && attempt < MAX_STALL_RETRIES) {
+        stalledDuranteStream = true;
+      } else {
+        throw err;
+      }
+    } finally {
+      clearTimeout(stallTimer);
+    }
+
+    if (stalledDuranteStream) {
+      logger.warn(`[stream] stall após ${STALL_TIMEOUT_MS}ms — tentativa ${attempt + 1}/${MAX_STALL_RETRIES + 1} (${meta.nome || 'skill'})`);
+      send(res, { type: 'progress', message: `API parou de responder — repetindo (${attempt + 1}/${MAX_STALL_RETRIES})...` });
+      meta.finishReason = undefined;
+      continue;
+    }
+
+    if (meta.finishReason === 'length' && !meta.silenciarTruncamento) {
+      logger.warn(`[stream] resposta truncada (${text.length} chars, finish_reason=length)`);
+      send(res, { type: 'warning', text: 'Resposta truncada pelo limite de tokens. O conteúdo gerado pode estar incompleto — revise o arquivo gerado.' });
+    }
+    return text;
   }
-  if (meta.finishReason === 'length' && !meta.silenciarTruncamento) {
-    logger.warn(`[stream] resposta truncada (${text.length} chars, finish_reason=length)`);
-    send(res, { type: 'warning', text: 'Resposta truncada pelo limite de tokens. O conteúdo gerado pode estar incompleto — revise o arquivo gerado.' });
-  }
-  return text;
+
+  // Todas as retentativas por stall esgotadas.
+  const e = new Error(`Stream inativo por ${STALL_TIMEOUT_MS}ms após ${MAX_STALL_RETRIES + 1} tentativa(s)`);
+  e.code = 'STALL_EXHAUSTED';
+  throw e;
 }
 
 // ── Pesquisa por módulo e fundamentação do conteúdo (change conteudo-fundamentado-em-pesquisa) ──

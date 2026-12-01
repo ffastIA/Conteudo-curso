@@ -20,6 +20,8 @@ process.env.RATE_LIMIT_BACKOFF_BASE_MS = '10';
 
 // Stall timeout curto nos testes (em produção é 120000 ms via STALL_TIMEOUT_MS).
 process.env.STALL_TIMEOUT_MS = '5000';
+// Sem retry de stall nos testes: a suíte não simula inatividade do stream.
+process.env.STALL_MAX_RETRIES = '0';
 
 // Retentativas transitórias reduzidas nos testes para não atrasar a suíte.
 process.env.RATE_LIMIT_MAX_TRANSITORIAS = '2';
