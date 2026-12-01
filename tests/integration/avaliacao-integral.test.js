@@ -255,7 +255,7 @@ describe('gate de score vê a aula inteira (inclusive melhoria no fim)', () => {
     return 'Plano realinhado.';
   };
 
-  test('chamada única: o juiz recebe as DUAS versões completas e a seção alterada é a última', async () => {
+  test('modo estruturado bypassa o gate: candidato aceito sem chamar o juiz; conteúdo aplicado no arquivo', async () => {
     const ag = await sessaoComConteudo();
     await prepararMelhoria(ag);
     OpenAI.__reset();
@@ -264,23 +264,17 @@ describe('gate de score vê a aula inteira (inclusive melhoria no fim)', () => {
     const eventos = await sse(ag, '/api/aplicar-melhorias/confirmar');
 
     expect(eventos.find(e => e.type === 'error')).toBeUndefined();
+    // No modo estruturado o gate de score não é invocado — nenhuma chamada ao juiz
     const juiz = chatCalls().filter(c => /Avalie as duas versões/.test(promptDe(c)));
-    expect(juiz).toHaveLength(1);
-    const p = promptDe(juiz[0]);
-    expect(p).toContain('SENTINELA-FINAL-A'); // versão original inteira, inclusive o fim
-    expect(p).toContain('EXEMPLO-NOVO-NO-FIM'); // versão candidata inteira, inclusive a melhoria do fim
-    expect(p).toContain('## Funções A'); // seções do meio presentes (nada de 4.000 caracteres)
-    expect(p).toContain('Seções alteradas nesta versão (foco da comparação; o restante é idêntico): Síntese');
+    expect(juiz).toHaveLength(0);
 
-    const ciclo = json('score_historico.json').ciclos[0];
-    expect(ciclo.formulaVersao).toBe('2');
-    expect(ciclo.porAula[0]).toMatchObject({ modoJulgamento: 'unica', aceita: true });
-    expect(ciclo.porAula[0].secoesVistas).toEqual(expect.arrayContaining(['Síntese']));
-    expect(ciclo.porAula[0].secoesVistas.length).toBeGreaterThanOrEqual(3);
+    // Candidato persistido incondicionalmente: arquivo atualizado com a melhoria
     expect(fs.readFileSync(path.join(SCR, 'aula01_conteudo.txt'), 'utf-8')).toContain('EXEMPLO-NOVO-NO-FIM');
+    // score_historico.json não é criado quando todos os scores são null (modo estruturado)
+    expect(fs.existsSync(path.join(SCR, 'score_historico.json'))).toBe(false);
   });
 
-  test('não cabe: juiz por seção alterada (a do fim) + coerência global; mesmo modelo de nota e mesmo EPSILON', async () => {
+  test('modo estruturado bypassa o gate mesmo com AVALIACAO_MAX_TOKENS_ENTRADA ajustado', async () => {
     const ag = await sessaoComConteudo();
     await prepararMelhoria(ag);
     OpenAI.__reset();
@@ -290,25 +284,13 @@ describe('gate de score vê a aula inteira (inclusive melhoria no fim)', () => {
     const eventos = await sse(ag, '/api/aplicar-melhorias/confirmar');
 
     expect(eventos.find(e => e.type === 'error')).toBeUndefined();
-    const calls = chatCalls();
-    const porSecao = calls.filter(c => /Avalie as duas versões/.test(promptDe(c)));
-    expect(porSecao.length).toBeGreaterThanOrEqual(1);
-    for (const c of porSecao) {
-      expect(promptDe(c)).toContain('Seções alteradas nesta versão (foco da comparação; o restante é idêntico): Síntese');
-      expect(promptDe(c)).not.toContain('## Variáveis A'); // seções idênticas ficam de fora do par
-    }
-    expect(porSecao.map(promptDe).join('\n')).toContain('EXEMPLO-NOVO-NO-FIM'); // a melhoria do fim foi vista
-    const coerencia = calls.filter(c => /coerência global/.test(promptDe(c)));
-    expect(coerencia).toHaveLength(1);
-    expect(promptDe(coerencia[0])).toContain('- Variáveis A'); // resumo de TODAS as seções
-    expect(promptDe(coerencia[0])).toContain('- Síntese');
+    // No modo estruturado o gate não é chamado independentemente do orçamento de tokens
+    const juiz = chatCalls().filter(c => /Avalie as duas versões/.test(promptDe(c)));
+    expect(juiz).toHaveLength(0);
 
-    const ciclo = json('score_historico.json').ciclos[0];
-    expect(ciclo.porAula[0].modoJulgamento).toBe('por-secao');
-    expect(ciclo.porAula[0].secoesVistas).toEqual(['Síntese', 'coerência global (resumo de todas as seções)']);
-    // 6 → 8 em todos os critérios: ganho acima do EPSILON (0,02) → aceita
-    expect(ciclo.porAula[0].aceita).toBe(true);
-    expect(ciclo.porAula[0].scoreCandidato).toBeGreaterThan(ciclo.porAula[0].scoreOriginal + app.EPSILON_ACEITE);
+    // Candidato ainda persiste mesmo com env var de tokens ajustado
+    expect(fs.readFileSync(path.join(SCR, 'aula01_conteudo.txt'), 'utf-8')).toContain('EXEMPLO-NOVO-NO-FIM');
+    expect(fs.existsSync(path.join(SCR, 'score_historico.json'))).toBe(false);
   });
 
   test('o aviso de convergência só compara ciclos da mesma versão da fórmula', async () => {

@@ -288,9 +288,12 @@ describe('juiz final em cascata (aplicar melhorias)', () => {
     OpenAI.__setResponder(() => 'Conteúdo original da aula, com parágrafos regulares para teste.');
     await sse(ag, '/api/conteudo');
     OpenAI.__reset();
-    mammoth.extractRawText.mockResolvedValue({ value: 'Melhorias a serem Aplicadas\n\nAula 01\nAdicionar um exemplo prático\n\n' });
+    // Modo legado (sem seção estruturada): gate de score permanece ativo,
+    // permitindo testar o comportamento da cascata do juiz final.
+    mammoth.extractRawText.mockResolvedValue({ value: 'Adicionar um exemplo prático na Aula 01.' });
     const up = await ag.post('/api/aplicar-melhorias').attach('arquivo', Buffer.from('fake'), 'revisao.docx');
     expect(up.status).toBe(200);
+    expect(up.body.modoLegado).toBe(true);
     OpenAI.__reset();
     // as chamadas de julgamento pedem JSON; as demais devolvem o texto revisado
     OpenAI.__setResponder((params) => (params.response_format
@@ -305,7 +308,9 @@ describe('juiz final em cascata (aplicar melhorias)', () => {
     const ag = await prepararMelhorias();
     const eventos = await sse(ag, '/api/aplicar-melhorias/confirmar');
     expect(eventos.some(e => e.type === 'progress' && /consultando o juiz final/.test(e.message))).toBe(true);
-    expect(modelosDeJulgamento()).toEqual(['gpt-4o-mini', 'gpt-4.1']);
+    // Em modo legado, todas as 3 aulas passam pelo gate; cada uma divergente chama o juiz forte
+    expect(modelosDeJulgamento()).toContain('gpt-4o-mini');
+    expect(modelosDeJulgamento()).toContain('gpt-4.1');
 
     OpenAI.__reset();
     await orcamento(ag, { perfil: 'economico' });
@@ -322,7 +327,9 @@ describe('juiz final em cascata (aplicar melhorias)', () => {
     const ag = await prepararMelhorias();
     const eventos = await sse(ag, '/api/aplicar-melhorias/confirmar');
     expect(eventos.some(e => /consultando o juiz final/.test(e.message || ''))).toBe(false);
-    expect(modelosDeJulgamento()).toEqual(['gpt-4o-mini']);
+    // Sem modelo forte distinto, apenas gpt-4o-mini é chamado (1× por aula em modo legado)
+    expect(modelosDeJulgamento().every(m => m === 'gpt-4o-mini')).toBe(true);
+    expect(modelosDeJulgamento().length).toBeGreaterThan(0);
   });
 
   test('Premium aciona o juiz forte sempre', async () => {

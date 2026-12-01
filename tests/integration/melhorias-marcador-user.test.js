@@ -112,14 +112,11 @@ describe('Marcador [user] e restrição a aulas listadas — ciclo de melhorias'
     expect(uploadRes.status).toBe(200);
     expect(uploadRes.body.modoLegado).toBe(false);
 
-    // 1ª chamada: patch da Aula 1. 2ª chamada: julgamento de score da Aula 1.
-    // Se a Aula 2 fosse processada, o mock seria consumido nessa ordem e uma
-    // 3ª resposta seria necessária — sua ausência faria a chamada da Aula 2
-    // reusar a última resposta configurada (o julgamento), o que quebraria o
-    // parse de `### Melhorias Aplicadas` e emitiria `warning` de truncamento.
+    // No modo estruturado o gate de score é desativado: somente patch + realinhamento
+    // do plano são chamados (o juiz não é invocado). Se a Aula 2 fosse processada,
+    // uma chamada extra consumiria a resposta de realinhamento, quebrando o parse.
     OpenAI.__setResponses([
-      'Conteúdo revisado da Aula 1 com exemplo prático incluído.\n\n### Melhorias Aplicadas\n- Exemplo prático adicionado (item 1).',
-      JSON.stringify({ original: { nota: 0.7 }, candidato: { nota: 0.9 } })
+      'Conteúdo revisado da Aula 1 com exemplo prático incluído.\n\n### Melhorias Aplicadas\n- Exemplo prático adicionado (item 1).'
     ]);
 
     const res = await collectSSE(ag, '/api/aplicar-melhorias/confirmar');
@@ -137,10 +134,10 @@ describe('Marcador [user] e restrição a aulas listadas — ciclo de melhorias'
     );
     expect(progressoAula2).toBeDefined();
 
-    // 3 chamadas da Aula 1 (patch + julgamento de score + realinhamento do
-    // plano, disparado porque o conteúdo mudou o suficiente); nenhuma chamada
-    // adicional para a Aula 2, que foi pulada integralmente.
-    expect(OpenAI.__getMock().mock.calls.length).toBe(3);
+    // 2 chamadas da Aula 1 (patch + realinhamento do plano, disparado porque o
+    // conteúdo mudou o suficiente); no modo estruturado o gate de score não é
+    // chamado. Nenhuma chamada adicional para a Aula 2, que foi pulada.
+    expect(OpenAI.__getMock().mock.calls.length).toBe(2);
   }, 15000);
 
   test('item após [user] força aceitação sem chamar o julgamento pareado de score', async () => {

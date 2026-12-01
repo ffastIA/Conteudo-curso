@@ -2040,12 +2040,18 @@ function sseHeaders(res) {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders();
+  if (res.socket) {
+    res.socket.setKeepAlive(true, 10_000);
+    res.socket.setNoDelay(true);
+  }
 }
 
 function send(res, obj) {
   if (obj && obj.type === 'done') obj = enriquecerDone(obj);
   res.write(`data: ${JSON.stringify(obj)}\n\n`);
+  if (typeof res.flush === 'function') res.flush();
 }
 
 // Erro de pré-condição em rota SSE: EventSource não lê corpo de resposta
@@ -4508,6 +4514,7 @@ async function revisarAula({ res, sess, client, aula, i, ctxRev }) {
   const resultados = [];
   for (let n = 0; n < partes.length; n++) {
     if (client.disconnected) break;
+    send(res, { type: 'progress', message: `Aula ${i + 1}: avaliando seção ${n + 1} de ${partes.length}…` });
     const sk = skills.revisaoSecaoSkill({ ...ctxRev, aulaTitulo: aula.titulo, aulaObjetivos: aula.objetivos, secao: partes[n], indice: n, total: partes.length });
     const comp = await chamarOpenAI('chat', {
       model: sk.model, response_format: sk.response_format,
@@ -5747,6 +5754,7 @@ app.get('/api/revisao-qualidade', async (req, res) => {
   const resumosMelhoriasPorAula = [];
   const logRevisao = []; // registro de leitura: todas as seções de cada aula
 
+  const heartbeat = setInterval(() => { if (!res.writableEnded) res.write(': ping\n\n'); }, 15_000);
   try {
     for (let i = 0; i < aulas.length; i++) {
       if (client.disconnected) break;
@@ -5864,6 +5872,7 @@ app.get('/api/revisao-qualidade', async (req, res) => {
     logger.error(err);
     send(res, { type: 'error', message: err.message || 'Erro ao gerar revisão de qualidade' });
   } finally {
+    clearInterval(heartbeat);
     res.end();
   }
 });
@@ -6267,14 +6276,14 @@ app.get('/api/aplicar-melhorias/confirmar', async (req, res) => {
       let scoreCandidato = null;
       let modoJulgamento = null; // 'unica' | 'por-secao' — como o juiz leu as versões
       let secoesVistas = null;   // seções efetivamente vistas pelo juiz (auditoria)
-      // Item forçado por [user]: revisor pediu aplicação incondicional —
-      // ignora o gate de score inteiramente (sem chamar o julgamento
-      // pareado), mas mantém as demais redes de segurança já checadas acima
-      // (truncamento/continuação e rejeição por duplicação).
-      const forcadaPorUser = !sess.modoLegadoMelhorias && !!observacoes[i]?.forcado;
+      // No modo estruturado (revisor curou a seção "Melhorias a serem Aplicadas"),
+      // o gate de score é desativado para todas as aulas: o revisor já escolheu
+      // quais itens manter. No modoLegado (texto livre de "Observações do Revisor"),
+      // o gate permanece ativo como salvaguarda.
+      const forcadaPorUser = !sess.modoLegadoMelhorias;
       if (forcadaPorUser) {
         aceita = true;
-        logger.info(`[melhorias] aula ${i + 1}: aceite forçado por [user] — gate de score ignorado`);
+        logger.info(`[melhorias] aula ${i + 1}: modo estruturado — gate de score desativado, candidato aceito incondicionalmente`);
       } else {
         try {
           // Juiz pareado com a aula INTEIRA: as duas versões completas quando cabem; senão
@@ -6529,7 +6538,7 @@ app.get('/api/aplicar-melhorias/confirmar', async (req, res) => {
       reportSections.push(
         `## Scores do Ciclo\n\n` +
         scoresPorAula.map(s => {
-          if (s.forcada) return `- Aula ${s.aula} (${s.titulo}): aceita (forçada por [user])`;
+          if (s.forcada) return `- Aula ${s.aula} (${s.titulo}): aceita (modo estruturado — gate de score desativado)`;
           if (s.scoreOriginal === null) return `- Aula ${s.aula} (${s.titulo}): não avaliada (falha técnica no julgamento)`;
           return `- Aula ${s.aula} (${s.titulo}): ${s.scoreOriginal.toFixed(2)} → ${s.scoreCandidato.toFixed(2)} — ${s.aceita ? '✅ aceita' : '❌ rejeitada'}`;
         }).join('\n')
