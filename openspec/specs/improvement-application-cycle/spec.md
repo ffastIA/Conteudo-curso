@@ -409,17 +409,17 @@ O sistema SHALL verificar, de forma independente e determinística (sem chamada 
 ---
 
 ### Requirement: Gate de aceite por score no ciclo de melhorias
-Após `mergeSecoesConteudo` produzir o candidato revisado de uma aula (patch já mesclado) e antes de persisti-lo, o sistema SHALL julgar original e candidato de forma pareada (ver `quality-scoring`) e SHALL persistir o candidato somente se `scoreCandidato >= scoreOriginal + 0.02`. Quando o candidato for rejeitado, o sistema SHALL preservar o conteúdo anterior da aula, registrar os dois scores no relatório de melhorias. Uma aula rejeitada pelo gate de score NÃO SHALL ser considerada elegível ao realinhamento automático de plano só por ter melhorias pendentes — mesma regra aplicada a aulas truncadas e a merges rejeitados pela rede de segurança de duplicação. Quando a aula tiver ao menos uma melhoria sinalizada como forçada por `[user]` (ver requisito "Parser da seção estruturada de melhorias"), o sistema SHALL ignorar o gate de score inteiramente para aquela aula: NÃO SHALL invocar o julgamento pareado, SHALL persistir o candidato incondicionalmente (`scoreOriginal` e `scoreCandidato` permanecem `null`, `aceita = true`), e essa aula permanece sujeita normalmente às demais redes de segurança (guarda de truncamento/continuação e rede de segurança de duplicação de seções), que SHALL continuar podendo rejeitar o candidato por esses motivos mesmo com item forçado presente.
+Após `mergeSecoesConteudo` produzir o candidato revisado de uma aula (patch já mesclado) e antes de persisti-lo, o sistema SHALL julgar original e candidato de forma pareada (ver `quality-scoring`) e SHALL persistir o candidato somente se `scoreCandidato >= scoreOriginal + 0.02`. Quando o candidato for rejeitado, o sistema SHALL preservar o conteúdo anterior da aula, registrar os dois scores no relatório de melhorias. Uma aula rejeitada pelo gate de score NÃO SHALL ser considerada elegível ao realinhamento automático de plano só por ter melhorias pendentes — mesma regra aplicada a aulas truncadas e a merges rejeitados pela rede de segurança de duplicação. **Quando o upload foi processado pela seção estruturada (`!modoLegado`)**, o sistema SHALL ignorar o gate de score inteiramente para todas as aulas: NÃO SHALL invocar o julgamento pareado, SHALL persistir todos os candidatos incondicionalmente (`scoreOriginal` e `scoreCandidato` permanecem `null`, `aceita = true`), e essas aulas permanecem sujeitas normalmente às demais redes de segurança (guarda de truncamento/continuação e rede de segurança de duplicação de seções). No modo legado (`modoLegado: true`), o gate de score permanece ativo com o comportamento descrito acima.
 
-#### Scenario: Candidato aceito por elevar o score
+#### Scenario: Candidato aceito por elevar o score (modo legado)
 - **WHEN** o julgamento pareado retorna `scoreCandidato = 0.81` e `scoreOriginal = 0.76`
 - **THEN** o candidato é persistido normalmente (mesclado no conteúdo, salvo em `aulaNN_conteudo.txt`)
 
-#### Scenario: Candidato rejeitado por não elevar o score o suficiente
+#### Scenario: Candidato rejeitado por não elevar o score o suficiente (modo legado)
 - **WHEN** o julgamento pareado retorna `scoreCandidato = 0.77` e `scoreOriginal = 0.76` (delta 0.01, abaixo do limiar de 0.02)
 - **THEN** o conteúdo anterior da aula é preservado, o relatório registra "Aula N: melhorias descartadas — score não melhorou (antes 0.76 → depois 0.77)"
 
-#### Scenario: Candidato rejeitado por piorar o score
+#### Scenario: Candidato rejeitado por piorar o score (modo legado)
 - **WHEN** o julgamento pareado retorna `scoreCandidato < scoreOriginal`
 - **THEN** o conteúdo anterior é preservado (mesmo comportamento do cenário anterior), evitando que uma "melhoria" persista uma regressão de qualidade
 
@@ -427,19 +427,23 @@ Após `mergeSecoesConteudo` produzir o candidato revisado de uma aula (patch já
 - **WHEN** uma aula tem o candidato de conteúdo rejeitado pelo gate de score, mesmo que possua melhorias pendentes
 - **THEN** a aula não participa da fase de realinhamento de plano — sem mudança real de conteúdo, o plano permanece intocado para aquela aula
 
-#### Scenario: Falha no julgamento pareado não interrompe o ciclo
+#### Scenario: Falha no julgamento pareado não interrompe o ciclo (modo legado)
 - **WHEN** a chamada do julgamento pareado falha (erro de rede, resposta malformada)
 - **THEN** o sistema registra o erro, trata a aula como não avaliada (mesma politica de preservação do conteúdo anterior) e o ciclo continua para as demais aulas
 
-#### Scenario: Aula com item forçado por [user] ignora o gate de score
-- **WHEN** a Aula 5 tem ao menos uma melhoria sinalizada como forçada e o merge do patch produz um candidato válido (sem truncamento, sem rejeição da rede de segurança de duplicação)
-- **THEN** o sistema não chama o julgamento pareado para a Aula 5
-- **THEN** o candidato é persistido incondicionalmente, independentemente de que score teria resultado
-- **THEN** o relatório registra a Aula 5 como aceita por força do marcador `[user]`, sem exibir scores numéricos
+#### Scenario: Modo estruturado bypassa o gate para todas as aulas
+- **WHEN** o upload foi processado pela seção estruturada (`modoLegado: false`) e o ciclo processa as aulas
+- **THEN** o sistema não chama `scoreAulaSkill` para nenhuma aula
+- **THEN** todos os candidatos são persistidos incondicionalmente com `scoreOriginal: null`, `scoreCandidato: null`, `aceita: true`
+- **THEN** `score_historico.json` não é criado (nenhuma aula avaliada pelo gate)
 
-#### Scenario: Item forçado não bypassa a guarda de truncamento nem a rede de segurança de duplicação
-- **WHEN** a Aula 5 tem melhoria forçada por `[user]` mas a resposta do modelo permanece truncada mesmo após as continuações, ou o merge seria rejeitado por duplicar uma seção
-- **THEN** o sistema aplica a guarda correspondente normalmente (preserva o conteúdo anterior) exatamente como faria para uma aula sem item forçado — o bypass do marcador `[user]` cobre apenas o gate de score
+#### Scenario: Modo estruturado não bypassa guarda de truncamento nem rede de segurança de duplicação
+- **WHEN** o upload foi processado pela seção estruturada e a resposta do modelo para uma aula permanece truncada mesmo após as continuações, ou o merge seria rejeitado por duplicar uma seção
+- **THEN** o sistema aplica a guarda correspondente normalmente (preserva o conteúdo anterior) — o bypass do gate de score em modo estruturado não afeta as demais redes de segurança
+
+#### Scenario: Aula com item forçado por [user] em modo estruturado não exibe aviso duplicado
+- **WHEN** o upload foi processado pela seção estruturada e a Aula 5 tem ao menos uma melhoria marcada com `[user]`
+- **THEN** o relatório registra a aula como "aceita (modo estruturado — gate de score desativado)", sem mencionar o marcador `[user]` separadamente — o bypass já se aplica a toda aula do modo estruturado
 
 ---
 
