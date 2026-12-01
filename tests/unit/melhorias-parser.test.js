@@ -127,6 +127,26 @@ describe('parseMelhoriasEstruturadas — seção "Melhorias a serem Aplicadas"',
     expect(r.forcadoPorAula[0]).toBe(true);
   });
 
+  test('conteúdo de "Observações do Revisor" no corpo é ignorado quando seção estruturada está presente', () => {
+    const doc =
+      '# Aula 1: Intro\n' +
+      '### Resumo de Melhorias Propostas\n' +
+      '- item do resumo que NÃO deve aparecer\n\n' +
+      '### Observações do Revisor\n' +
+      'Nota do revisor que NÃO deve aparecer\n\n' +
+      '# Notas de Qualidade por Aula\n' +
+      '- Aula 1: 7.50\n\n' +
+      '## Melhorias a serem Aplicadas\n\n' +
+      'Aula 01\n' +
+      '- item real da seção estruturada\n' +
+      '[user]\n';
+    const r = parseMelhoriasEstruturadas(doc, 1);
+    expect(r).not.toBeNull();
+    expect(r.porAula[0]).toEqual(['item real da seção estruturada']);
+    expect(r.porAula[0]).not.toContain('item do resumo que NÃO deve aparecer');
+    expect(r.porAula[0]).not.toContain('Nota do revisor que NÃO deve aparecer');
+  });
+
   test('[user] inline tolerante a variações de grafia e sem texto após não gera item vazio', () => {
     expect(parseMelhoriasEstruturadas('Melhorias a serem Aplicadas\nAula 01\n[User] texto\n', 1).porAula[0]).toEqual(['texto']);
     expect(parseMelhoriasEstruturadas('Melhorias a serem Aplicadas\nAula 01\n[user]. texto\n', 1).porAula[0]).toEqual(['texto']);

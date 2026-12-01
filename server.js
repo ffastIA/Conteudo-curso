@@ -5838,9 +5838,10 @@ app.get('/api/revisao-qualidade', async (req, res) => {
     let secaoMelhorias =
       '\n\n<!--PAGEBREAK-->\n\n' +
       'Edite apenas os itens abaixo — uma melhoria por linha. O sistema aplicará ' +
-      'exclusivamente o que estiver nesta seção. Itens escritos abaixo da linha ' +
-      '"[user]" de cada aula serão aplicados mesmo que a avaliação automática de ' +
-      'qualidade não aponte melhora.\n\n' +
+      'exclusivamente o que estiver nesta seção. As seções "Observações do Revisor" ' +
+      'e demais análises anteriores servem como referência e NÃO são processadas. ' +
+      'Itens escritos abaixo da linha "[user]" de cada aula serão aplicados mesmo ' +
+      'que a avaliação automática de qualidade não aponte melhora.\n\n' +
       '## Melhorias a serem Aplicadas\n\n';
     resumosMelhoriasPorAula.forEach((itens, i) => {
       secaoMelhorias += `Aula ${String(i + 1).padStart(2, '0')}\n`;

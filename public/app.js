@@ -1085,7 +1085,8 @@ document.getElementById('btnUploadMelhorias').addEventListener('click', async ()
       const porAula = (data.aulas || [])
         .map((a, i) => (a.melhorias?.length ? `Aula ${i + 1}: <strong>${a.melhorias.length}</strong> melhoria(s)` : null))
         .filter(Boolean);
-      detalhe = porAula.length
+      detalhe = `<span style="color:#166534">✔ Lendo exclusivamente a seção "Melhorias a serem Aplicadas" — o restante do documento é contexto apenas.</span><br>`;
+      detalhe += porAula.length
         ? `${porAula.join(' · ')} — total: <strong>${data.totalMelhorias || 0}</strong><br>`
         : `<span style="color:#555">Nenhuma melhoria listada na seção estruturada.</span><br>`;
       (data.avisosParser || []).forEach(a => { detalhe += `<span style="color:#b45309">⚠️ ${escHtml(a)}</span><br>`; });
