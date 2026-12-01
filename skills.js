@@ -596,6 +596,7 @@ function pesquisaBlock(achados, fontes, { modo = 'web', citar = false } = {}) {
       `- Marque com [F#] as afirmações factuais (dados, números, datas, versões, estatísticas, normas).\n` +
       `- Cite APENAS os IDs listados em "Fontes"; nunca invente fonte, link ou ID.\n` +
       `- Ao longo do texto, apoie-se em pelo menos 2 fontes distintas do dossiê, preferindo as mais relevantes ao tema.\n` +
+      `- Se não houver achado no dossiê que sustente um dado numérico ou estatístico específico, prefira formulação qualitativa ("tipicamente", "em geral", "na maioria dos contextos"). Nunca apresente número específico sem [F#] correspondente.\n` +
       `- NÃO escreva a lista de referências: o sistema acrescenta ao final da aula a seção "### Referências da aula" ` +
       `com as fontes efetivamente citadas.`
     : '';

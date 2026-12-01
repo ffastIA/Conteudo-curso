@@ -3962,7 +3962,15 @@ app.get('/api/plano-aula', async (req, res) => {
         proporcaoTeoricoPratico: sess.config.proporcaoTeoricoPratico
       });
 
-      const r = await gerarComContinuacao(res, skill, sess, client, { maxTokens: PLANO_AULA_MAX_TOKENS, nome: 'plano-aula.aula' });
+      let r;
+      try {
+        r = await gerarComContinuacao(res, skill, sess, client, { maxTokens: PLANO_AULA_MAX_TOKENS, nome: 'plano-aula.aula' });
+      } catch (err) {
+        if (client.disconnected) break;
+        logger.error(`[plano-aula] Erro na aula ${i + 1}: ${err.message}`);
+        send(res, { type: 'progress', message: `⚠️ Aula ${i + 1} falhou após todas as tentativas — continuando. Execute novamente para regerá-la.` });
+        continue;
+      }
       if (client.disconnected) break;
       fullText += r.texto;
       // Grava a aula assim que termina: é o ponto de retomada se o servidor cair.
@@ -3970,13 +3978,19 @@ app.get('/api/plano-aula', async (req, res) => {
     }
     if (client.disconnected) return;
 
-    sess.planoAula = fullText;
-    await persistStage(sess, 'plano_de_aula', 'Plano de Aula', fullText);
-    // Consolidado gravado: o progresso temporário não é mais necessário.
-    fs.rmSync(manifestoPath, { force: true });
-    aulas.forEach((_, i) => fs.rmSync(arquivoAula(i), { force: true }));
-    send(res, { type: 'progress', message: 'Concluído' });
-    send(res, { type: 'done', fullText });
+    const aulasFaltando = aulas.some((_, i) => !fs.existsSync(arquivoAula(i)));
+    if (!aulasFaltando) {
+      sess.planoAula = fullText;
+      await persistStage(sess, 'plano_de_aula', 'Plano de Aula', fullText);
+      // Consolidado gravado: o progresso temporário não é mais necessário.
+      fs.rmSync(manifestoPath, { force: true });
+      aulas.forEach((_, i) => fs.rmSync(arquivoAula(i), { force: true }));
+      send(res, { type: 'progress', message: 'Concluído' });
+      send(res, { type: 'done', fullText });
+    } else {
+      send(res, { type: 'progress', message: 'Algumas aulas falharam — execute novamente para concluir.' });
+      send(res, { type: 'done', fullText, incompleto: true });
+    }
   } catch (err) {
     if (client.disconnected) {
       logger.warn('[sse] cliente desconectou durante a geração do plano de aula — interrompendo /api/plano-aula');
@@ -4155,6 +4169,7 @@ function escreverPesquisaModulos(sess, meta) {
   try {
     fs.writeFileSync(tmp, JSON.stringify(meta, null, 2), 'utf-8');
     fs.renameSync(tmp, destino);
+    delete sess._modFP; // invalida cache do fingerprint: próximo aulaJaCompleta relerá o geradoEm
   } catch (err) {
     logger.error('[pesquisa-modulos] Erro ao gravar pesquisa_modulos.json:', err.message);
     try { fs.unlinkSync(tmp); } catch { /* temporário ausente */ }
@@ -4704,11 +4719,21 @@ const SECAO_MAX_TOKENS = 4000;
 const MAX_CONTINUACOES_CONTEUDO = 2;
 const conteudoModo = () => ((process.env.CONTEUDO_MODO || 'secoes').toLowerCase() === 'unico' ? 'unico' : 'secoes');
 
+// Fingerprint da pesquisa por módulo: muda quando pesquisa_modulos.json é regenerada,
+// forçando a invalidação das assinaturas de todas as aulas. Cacheado em sess._modFP.
+function pesquisaModulosFingerprint(sess) {
+  if (!('_modFP' in sess)) {
+    const m = lerPesquisaModulos(sess);
+    sess._modFP = (m?.completo && !m?.pulada) ? (m.geradoEm || '') : '';
+  }
+  return sess._modFP;
+}
+
 // Assinatura da definição de uma aula e do curso: se mudou, a aula "completa"
 // de uma execução anterior já não vale e é refeita.
 function assinaturaAula(sess, aula) {
   return require('node:crypto').createHash('sha1')
-    .update(JSON.stringify([aula.titulo, aula.modulo || '', aula.objetivos || '', sess.config.nivel, sess.config.publico, sess.config.duracao, sess.config.preRequisitos || '']))
+    .update(JSON.stringify([aula.titulo, aula.modulo || '', aula.objetivos || '', sess.config.nivel, sess.config.publico, sess.config.duracao, sess.config.preRequisitos || '', pesquisaModulosFingerprint(sess)]))
     .digest('hex').slice(0, 12);
 }
 

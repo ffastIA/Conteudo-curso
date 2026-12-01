@@ -160,11 +160,8 @@ describe('plano de aula retomável', () => {
     expect(fs.readFileSync(path.join(SCR, 'plano_de_aula.txt'), 'utf-8')).not.toContain('ANTIGO');
   });
 
-  test('cliente que desconecta deixa o progresso em disco para a retomada', async () => {
+  test('falha em aula isolada não interrompe o loop: a seguinte é gerada e done tem incompleto: true', async () => {
     const ag = await sessao();
-    // 1ª aula gera; o servidor "cai" na 2ª (erro) — a aula 1 já está em plano_aula01.txt
-    OpenAI.__setResponder((params) => params.response_format ? JSON.stringify({ aulas: AULAS }) : 'Plano ok.');
-    OpenAI.__setErrors([]);
     let n = 0;
     OpenAI.__setResponder((params) => {
       if (params.response_format) return JSON.stringify({ aulas: AULAS });
@@ -173,10 +170,46 @@ describe('plano de aula retomável', () => {
       return `Plano ${n}.`;
     });
     const eventos = await sse(ag, '/api/plano-aula');
-    expect(eventos.find(e => e.type === 'error')).toBeDefined();
+    // aviso de falha por aula, sem evento de error
+    expect(eventos.find(e => e.type === 'error')).toBeUndefined();
+    expect(eventos.some(e => e.type === 'progress' && /⚠️ Aula 2 falhou/.test(e.message))).toBe(true);
+    // aula 3 gerada mesmo com aula 2 falhando
     expect(fs.readFileSync(path.join(SCR, 'plano_aula01.txt'), 'utf-8')).toContain('Plano 1.');
+    expect(fs.existsSync(path.join(SCR, 'plano_aula02.txt'))).toBe(false);
+    expect(fs.readFileSync(path.join(SCR, 'plano_aula03.txt'), 'utf-8')).toContain('Plano 3.');
+    // done com incompleto: true; consolidado e manifesto preservados em disco
+    expect(eventos.find(e => e.type === 'done')).toMatchObject({ incompleto: true });
     expect(fs.existsSync(path.join(SCR, 'plano_aula_progresso.json'))).toBe(true);
     expect(fs.existsSync(path.join(SCR, 'plano_de_aula.txt'))).toBe(false);
+  });
+
+  test('retomada após incompleto: só a aula ausente é regerada e o consolidado é gravado normalmente', async () => {
+    const ag = await sessao();
+    let n = 0;
+    OpenAI.__setResponder((params) => {
+      if (params.response_format) return JSON.stringify({ aulas: AULAS });
+      n += 1;
+      if (n === 2) throw new OpenAI.BadRequestError('falha na aula 2');
+      return `Plano ${n}.`;
+    });
+    await sse(ag, '/api/plano-aula'); // 1ª execução: aula 2 falha → incompleto: true
+
+    OpenAI.__reset();
+    OpenAI.__setResponder(() => 'Regerado.');
+    const eventos2 = await sse(ag, '/api/plano-aula');
+
+    // 2ª execução completa sem incompleto
+    const done = eventos2.find(e => e.type === 'done');
+    expect(done?.incompleto).toBeUndefined();
+    // apenas 1 chamada streaming (só aula 2 faltava)
+    expect(chatCalls().filter(c => c.stream)).toHaveLength(1);
+    // consolidado contém as 3 aulas
+    const consolidado = fs.readFileSync(path.join(SCR, 'plano_de_aula.txt'), 'utf-8');
+    expect(consolidado).toContain('Plano 1.');
+    expect(consolidado).toContain('Regerado.');
+    expect(consolidado).toContain('Plano 3.');
+    // progresso temporário limpo
+    expect(fs.readdirSync(SCR).filter(f => /^plano_aula\d+\.txt$|plano_aula_progresso/.test(f))).toEqual([]);
   });
 });
 
@@ -446,6 +479,56 @@ describe('Gamma: geração pendente é retomada no mesmo id', () => {
     expect(fonte).toMatch(/geracaoExternaPendente\(sess, 'heygen', numero\)/);
     expect(fonte).toMatch(/registrarGeracaoExterna\(sess, 'heygen', numero, videoId, \{/);
     expect(fonte).toMatch(/persistHeygenVideoStage\(sess, baseName, resultado\.video_url, numero\)/);
+  });
+});
+
+describe('invalidação do conteúdo ao regenerar pesquisa por módulo', () => {
+  test('novo geradoEm em pesquisa_modulos.json invalida assinaturas: todas as aulas são regeradas', async () => {
+    const ag = await sessaoComPlano();
+
+    // 1ª run: conteúdo gerado com pesquisa_modulos inicial
+    const modv1 = { completo: true, pulada: false, geradoEm: '2024-01-01T00:00:00.000Z', modulos: [], achados: [], fontes: [] };
+    fs.writeFileSync(path.join(SCR, 'pesquisa_modulos.json'), JSON.stringify(modv1), 'utf-8');
+    OpenAI.__setResponder(() => 'Conteúdo com pesquisa v1.');
+    await sse(ag, '/api/conteudo');
+    expect(chatCalls()).toHaveLength(3);
+    OpenAI.__reset();
+
+    // Simula regeneração da pesquisa por módulo (novo geradoEm, como faz /api/pesquisa-modulos)
+    const modv2 = { completo: true, pulada: false, geradoEm: '2024-02-01T00:00:00.000Z', modulos: [], achados: [], fontes: [] };
+    fs.writeFileSync(path.join(SCR, 'pesquisa_modulos.json'), JSON.stringify(modv2), 'utf-8');
+
+    // Nova sessão carregada do disco (como ocorre após recarregar o projeto)
+    const novo = request.agent(app);
+    await novo.post('/api/carregar-projeto').send({ pasta: PASTA });
+
+    OpenAI.__setResponder(() => 'Conteúdo com pesquisa v2.');
+    const eventos = await sse(novo, '/api/conteudo');
+
+    // Fingerprint mudou → assinaturas inválidas → todas as 3 aulas regeneradas
+    expect(chatCalls()).toHaveLength(3);
+    const done = eventos.find(e => e.type === 'done');
+    expect(done).toBeDefined();
+    expect(done.puladas).toEqual([]);
+    expect(fs.readFileSync(path.join(SCR, 'aula01_conteudo.txt'), 'utf-8')).toContain('Conteúdo com pesquisa v2.');
+  });
+
+  test('pesquisa pulada não invalida: conteúdo mantido', async () => {
+    const ag = await sessaoComPlano();
+
+    // 1ª run: conteúdo gerado sem pesquisa (pulada)
+    const modPulada = { completo: false, pulada: true, geradoEm: '2024-01-01T00:00:00.000Z', modulos: [], achados: [], fontes: [] };
+    fs.writeFileSync(path.join(SCR, 'pesquisa_modulos.json'), JSON.stringify(modPulada), 'utf-8');
+    OpenAI.__setResponder(() => 'Conteúdo sem pesquisa.');
+    await sse(ag, '/api/conteudo');
+    expect(chatCalls()).toHaveLength(3);
+    OpenAI.__reset();
+
+    // 2ª run na mesma sessão: todas devem ser puladas (pesquisa pulada → fingerprint '' → não invalida)
+    OpenAI.__setResponder(() => 'Novo conteúdo.');
+    const eventos = await sse(ag, '/api/conteudo');
+    expect(chatCalls()).toHaveLength(0);
+    expect(eventos.find(e => e.type === 'done').puladas).toEqual([1, 2, 3]);
   });
 });
 
