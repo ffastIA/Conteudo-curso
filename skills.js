@@ -329,7 +329,7 @@ const ementaSkill = ({ nome, publico, carga, duracao, nivel, objetivos, proporca
     pedagCtxBlock(metodologia, bnccContext)
 });
 
-const planoEnsinoSkill = ({ nome, publico, carga, duracao, nivel, objetivos, ementa, pesquisa, ajustes, metodologia, bnccContext, proporcaoTeoricoPratico, modalidade, preRequisitos, pesquisaBloco = '', temas_selecionados = [] }) => {
+const planoEnsinoSkill = ({ nome, publico, carga, duracao, nivel, objetivos, ementa, pesquisa, ajustes, metodologia, bnccContext, proporcaoTeoricoPratico, modalidade, preRequisitos, numAulas, pesquisaBloco = '', temas_selecionados = [] }) => {
   const temasBloco = temas_selecionados.length > 0
     ? `\n\n## Temas aprovados para o plano\n` +
       `Os seguintes temas foram validados pela curadoria e DEVEM aparecer em ao menos um módulo:\n` +
@@ -352,6 +352,7 @@ const planoEnsinoSkill = ({ nome, publico, carga, duracao, nivel, objetivos, eme
       `TOTAL com a ementa abaixo (não contradiga nem amplie o escopo definido nela):\n\n` +
       `Curso: ${nome}\nPúblico: ${publico}\nCarga horária: ${carga}h\n` +
       `Duração por aula: ${duracao} min\nNível: ${nivel}\n` +
+      (numAulas ? `Total de aulas: ${numAulas} aulas de ${duracao} min — estruture os módulos de modo que o conteúdo se distribua coerentemente nesse total.\n` : '') +
       (modalidade ? `Modalidade: ${modalidade}\n` : '') +
       `Objetivos: ${objetivos || 'não especificados'}\n` +
       blocoPreRequisitos(preRequisitos) +

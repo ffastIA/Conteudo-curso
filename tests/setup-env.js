@@ -12,7 +12,10 @@ process.env.CONTEUDO_MODO = 'unico';
 process.env.PESQUISA_MODULOS_OBRIGATORIA = 'false';
 process.env.PESQUISA_MODULOS_PAUSA_MS = '0';
 
-// Espera de rate limit curta nos testes (a pausa fixa de 4 s entre aulas deixou de existir).
+// Pausa entre aulas desligada nos testes (em produção é 2000 ms via CONTEUDO_PAUSA_MS).
+process.env.CONTEUDO_PAUSA_MS = '0';
+
+// Espera de rate limit curta nos testes.
 process.env.RATE_LIMIT_BACKOFF_BASE_MS = '10';
 
 // O cache de pesquisa fica desligado na suíte (nunca grava na pasta do projeto); tests/unit/pesquisa-cache.test.js

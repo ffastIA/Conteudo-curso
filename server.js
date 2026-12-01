@@ -3814,6 +3814,7 @@ app.get('/api/plano-ensino', async (req, res) => {
   const { ajustes = '' } = req.query;
   sess.inputs.ajustesEnsino = ajustes;
   const { nome, publico, carga, duracao, nivel, objetivos, modalidade } = sess.config;
+  const numAulasEnsino = Math.max(1, Math.round((Number(carga) * 60) / Number(duracao)));
 
   send(res, { type: 'progress', message: 'Preparando plano de ensino...' });
 
@@ -3827,6 +3828,7 @@ app.get('/api/plano-ensino', async (req, res) => {
     preRequisitos: sess.config.preRequisitos, pesquisaBloco: blocoPesquisaGeral(sess),
     metodologia: getMetodologia(sess), bnccContext: buildPedagogicalContext(sess),
     proporcaoTeoricoPratico: sess.config.proporcaoTeoricoPratico,
+    numAulas: numAulasEnsino,
     temas_selecionados
   });
 
@@ -4938,8 +4940,9 @@ app.get('/api/conteudo', async (req, res) => {
     // Até 2 aulas ao mesmo tempo (CONTEUDO_PARALELISMO, padrão 1). Com 2 aulas em
     // paralelo os tokens delas se misturariam na tela: só o progresso é enviado e o
     // texto completo chega no evento `done`. O limite de taxa é tratado por
-    // comRateLimit (espera adaptativa), não por pausa fixa.
+    // comRateLimit (espera adaptativa) e por CONTEUDO_PAUSA_MS (pausa fixa entre aulas).
     const paralelismo = Math.min(2, Math.max(1, parseInt(process.env.CONTEUDO_PARALELISMO, 10) || 1));
+    const CONTEUDO_PAUSA_MS = Number(process.env.CONTEUDO_PAUSA_MS ?? 2000);
     const resAula = paralelismo > 1
       ? { write: (dados) => { if (!dados.includes('"type":"token"')) res.write(dados); } }
       : res;
@@ -5095,6 +5098,8 @@ app.get('/api/conteudo', async (req, res) => {
         if (i >= aulas.length) return;
         try {
           await processar(i);
+          if (CONTEUDO_PAUSA_MS > 0 && !client.disconnected && proximo < aulas.length)
+            await new Promise(r => setTimeout(r, CONTEUDO_PAUSA_MS));
         } catch (err) {
           falha = falha || err;
           return;

@@ -268,12 +268,12 @@ describe('conteúdo retomável: pula aulas completas', () => {
 });
 
 describe('sem pausa fixa e com paralelismo opcional', () => {
-  test('3 aulas seguidas não esperam mais 4 s entre si', async () => {
+  test('3 aulas seguidas não têm pausa fixa hardcoded (CONTEUDO_PAUSA_MS=0 nos testes)', async () => {
     const ag = await sessaoComPlano();
     OpenAI.__setResponder(() => 'Texto da aula.');
     const t0 = Date.now();
     await sse(ag, '/api/conteudo');
-    expect(Date.now() - t0).toBeLessThan(3000); // com as 2 pausas de 4 s seriam > 8 s
+    expect(Date.now() - t0).toBeLessThan(3000); // CONTEUDO_PAUSA_MS=0 no setup-env.js
     expect(fs.readFileSync(path.join(__dirname, '..', '..', 'server.js'), 'utf-8')).not.toMatch(/setTimeout\(r,\s*4000\)|PAUSA_ENTRE_AULAS_MS/);
   });
 
