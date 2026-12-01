@@ -18,6 +18,13 @@ process.env.CONTEUDO_PAUSA_MS = '0';
 // Espera de rate limit curta nos testes.
 process.env.RATE_LIMIT_BACKOFF_BASE_MS = '10';
 
+// Stall timeout curto nos testes (em produção é 120000 ms via STALL_TIMEOUT_MS).
+process.env.STALL_TIMEOUT_MS = '5000';
+
+// Retentativas transitórias reduzidas nos testes para não atrasar a suíte.
+process.env.RATE_LIMIT_MAX_TRANSITORIAS = '2';
+process.env.RATE_LIMIT_BASE_TRANSITORIA_MS = '10';
+
 // O cache de pesquisa fica desligado na suíte (nunca grava na pasta do projeto); tests/unit/pesquisa-cache.test.js
 // e tests/integration/pesquisa-cache.test.js criam o próprio cache em pasta temporária.
 process.env.PESQUISA_CACHE = 'false';

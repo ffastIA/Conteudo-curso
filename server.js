@@ -135,8 +135,8 @@ async function comRateLimit(fn, { signal, aoEsperar } = {}) {
         if (tentativas429 >= cfg.maxRetentativas) throw err;
         esperaMs = Math.min(esperaPedidaPelaApi(err) ?? cfg.baseMs * 2 ** tentativas429, cfg.tetoMs);
         tentativas429++;
-      } else if (ehErroTransitorio(err) && transitorias < 2) {
-        esperaMs = Math.min(1000 * 2 ** transitorias, cfg.tetoMs);
+      } else if (ehErroTransitorio(err) && transitorias < Number(process.env.RATE_LIMIT_MAX_TRANSITORIAS ?? 4)) {
+        esperaMs = Math.min(Number(process.env.RATE_LIMIT_BASE_TRANSITORIA_MS ?? 2000) * 2 ** transitorias, cfg.tetoMs);
         transitorias++;
       } else {
         throw err;
@@ -354,7 +354,7 @@ const SEARCH_RETRY_TIMEOUT_MS = 60_000;
 // Novas tentativas da mesma consulta de pesquisa após falha transitória.
 const PESQUISA_MAX_RETENTATIVAS = 2;
 const SEARCH_FALLBACK_TIMEOUT_MS = 30_000;
-const STALL_TIMEOUT_MS = 45_000;
+const STALL_TIMEOUT_MS = Number(process.env.STALL_TIMEOUT_MS ?? 120_000);
 const CONTEUDO_SEARCH_TIMEOUT_MS = 90_000;
 // Teto de tokens de saída por aula, uniforme em todas as gerações de conteúdo
 // (streaming e web-search) — teto prático de saída do gpt-4o-mini. Elevado de
@@ -3891,7 +3891,8 @@ app.get('/api/plano-aula', async (req, res) => {
   const client = clientAbort(res);
   const { observacoes = '' } = req.query;
   sess.inputs.observacoesAula = observacoes;
-  const { nome, duracao, nivel, publico, modalidade, objetivos } = sess.config;
+  const { nome, duracao, nivel, publico, modalidade, objetivos, carga } = sess.config;
+  const numAulas = Math.max(1, Math.round((Number(carga) * 60) / Number(duracao)));
   const scrDir = courseScrDir(sess);
   const manifestoPath = path.join(scrDir, 'plano_aula_progresso.json');
   const arquivoAula = (i) => path.join(scrDir, `plano_aula${String(i + 1).padStart(2, '0')}.txt`);
@@ -3907,7 +3908,7 @@ app.get('/api/plano-aula', async (req, res) => {
     let aulas = null;
     if (req.query.refazer !== '1') {
       const manifesto = lerJsonSeguro(manifestoPath);
-      if (Array.isArray(manifesto?.aulas) && manifesto.aulas.length) aulas = manifesto.aulas;
+      if (Array.isArray(manifesto?.aulas) && manifesto.aulas.length === numAulas) aulas = manifesto.aulas;
     } else {
       fs.rmSync(manifestoPath, { force: true });
       fs.readdirSync(scrDir).filter(f => /^plano_aula\d+\.txt$/.test(f)).forEach(f => fs.rmSync(path.join(scrDir, f), { force: true }));
@@ -4912,7 +4913,8 @@ app.get('/api/conteudo', async (req, res) => {
   }
   sseHeaders(res);
   const client = clientAbort(res);
-  const { nome, nivel, publico, duracao, modalidade, objetivos } = sess.config;
+  const { nome, nivel, publico, duracao, modalidade, objetivos, carga } = sess.config;
+  const numAulasEsperado = Math.max(1, Math.round((Number(carga) * 60) / Number(duracao)));
 
   send(res, { type: 'progress', message: 'Analisando os objetivos das aulas do curso...' });
 
@@ -4922,8 +4924,27 @@ app.get('/api/conteudo', async (req, res) => {
   const planoAula = sess.planoAula || readMemory(sess, 'plano_de_aula');
 
   try {
-    const aulas = (sess.aulas && sess.aulas.length) ? sess.aulas : await planLessons(sess, planoEnsino, msg => send(res, { type: 'progress', message: msg }), client.signal);
+    let aulas = (sess.aulas && sess.aulas.length === numAulasEsperado) ? sess.aulas : await planLessons(sess, planoEnsino, msg => send(res, { type: 'progress', message: msg }), client.signal);
     sess.aulas = aulas;
+
+    // Enforcement: se o LLM retornou MENOS aulas que numAulasEsperado, expande mecanicamente
+    // para garantir que todos os arquivos sejam criados. Não corta quando retorna mais —
+    // a fórmula é estimativa mínima e aulas extras têm conteúdo válido.
+    if (aulas.length < numAulasEsperado && aulas.length > 0) {
+      logger.warn(`[conteudo] Expandindo de ${aulas.length} para ${numAulasEsperado} aulas por subdivisão mecânica.`);
+      while (aulas.length < numAulasEsperado) {
+        const iMaior = aulas.reduce((best, a, i, arr) =>
+          (a.objetivos || '').length > (arr[best].objetivos || '').length ? i : best, 0);
+        const mae = aulas[iMaior];
+        aulas.splice(iMaior, 1,
+          { ...mae, titulo: `${mae.titulo} (Parte 1)` },
+          { ...mae, titulo: `${mae.titulo} (Parte 2)`, objetivos: `Continuação e aprofundamento de: ${mae.titulo}` }
+        );
+      }
+      sess.aulas = aulas;
+      send(res, { type: 'progress', message: `Ajuste: ${aulas.length} aula(s) definida(s) para geração de conteúdo.` });
+    }
+
     const alvo = parseAulasAlvo(req.query.aulas, aulas.length);
     if (alvo) restoreConteudoPorAula(sess); // preserva o conteúdo já gravado das demais aulas
     const refazer = req.query.refazer === '1';
