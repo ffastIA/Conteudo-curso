@@ -27,15 +27,6 @@ slides, relatório de qualidade pedagógica e PPC (Projeto Pedagógico de Curso)
    partir de anotações do revisor.
 7. **Qualidade pedagógica + PPC** — relatório técnico-pedagógico e Projeto
    Pedagógico de Curso.
-8. **Slides** — geração de slides (`.pptx`) por aula pela API do Gamma, com
-   template opcional.
-9. **Roteiros de vídeo** — roteiro por aula a partir de um prompt-modelo
-   aprovado (`PromptRoteiro.docx`).
-10. **Vídeo com avatar** — roteiro falado e vídeo (`.mp4`) por aula pela API
-    do HeyGen, escolhendo avatar e voz.
-
-As etapas 8, 9 e 10 são opcionais e independentes.
-
 Cada etapa exibe um log de progresso em tempo real (via SSE/streaming) e
 permite exportar o resultado como documento `.docx` formatado (capa,
 cabeçalho/rodapé com numeração de página, títulos e listas).

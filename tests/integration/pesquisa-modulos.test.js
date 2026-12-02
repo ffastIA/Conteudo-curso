@@ -369,11 +369,3 @@ describe('conteúdo fundamentado: dossiê, citações [F#] e referências', () =
   });
 });
 
-describe('material falado ou projetado não leva marcadores nem referências', () => {
-  test('slides e roteiro de avatar passam o texto da aula por limparParaMidia', () => {
-    const fonte = fs.readFileSync(path.join(__dirname, '..', '..', 'server.js'), 'utf-8');
-    expect((fonte.match(/fundamentacao\.limparParaMidia\(aula\.texto\)/g) || []).length).toBe(3);
-    expect(fonte).not.toMatch(/inputText: aula\.texto/);
-    expect(fonte).not.toMatch(/aulaTexto: aula\.texto/);
-  });
-});

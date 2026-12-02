@@ -39,7 +39,6 @@ describe('skills — nível nos prompts', () => {
     expect(skills.planoAulaSkill({ ...base, aula, index: 0, total: 1 }).user).toContain('## Diretrizes de Nível — Básico');
     expect(skills.conteudoSkill({ ...base, aula, index: 0, total: 1 }).user).toContain('## Diretrizes de Nível — Básico');
     expect(skills.metodologiaSkill(base).user).toContain('## Diretrizes de Nível — Básico');
-    expect(skills.estiloVisualSkill({ ...base, objetivos: 'obj' }).user).toContain('## Diretrizes de Nível — Básico');
   });
 
   test('pesquisas usam a variante pesquisa do nível', () => {

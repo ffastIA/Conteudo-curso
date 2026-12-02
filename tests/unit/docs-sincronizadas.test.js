@@ -17,7 +17,7 @@ const rotas = [...server.matchAll(/^\s*app\.(get|post|put|delete|patch)\(\s*'([^
 
 describe('PROJECT.md', () => {
   test('a contagem de endpoints bate com os handlers de server.js', () => {
-    expect(rotas.length).toBeGreaterThan(40);
+    expect(rotas.length).toBeGreaterThan(30);
     const m = project.match(/registra (\d+) handlers \((\d+) sempre ativos/);
     expect(m).not.toBeNull();
     expect(Number(m[1])).toBe(rotas.length);
@@ -72,9 +72,10 @@ describe('README.md', () => {
     expect(faltando).toEqual([]);
   });
 
-  test('descreve as Etapas 9 e 10', () => {
-    expect(readme).toMatch(/9\. \*\*Roteiros de vídeo\*\*/);
-    expect(readme).toMatch(/10\. \*\*Vídeo com avatar\*\*/);
+  test('descreve as Etapas até a 7', () => {
+    expect(readme).toMatch(/7\. \*\*Qualidade pedagógica/);
+    expect(readme).not.toMatch(/9\. \*\*Roteiros de vídeo\*\*/);
+    expect(readme).not.toMatch(/10\. \*\*Vídeo com avatar\*\*/);
   });
 
   test('usa o cookie e o modelo de pesquisa atuais', () => {

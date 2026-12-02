@@ -18,6 +18,7 @@ const VALID_CONFIG = {
   modalidade: 'online',
   proporcaoTeoricoPratico: '40% teórico / 60% prático',
   preRequisitos: '',
+  orientacoes: '',
   pastaProjeto: path.join(os.tmpdir(), 'gerador-conteudo-tests', 'curso-de-node-js')
 };
 

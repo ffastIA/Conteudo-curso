@@ -25,6 +25,10 @@ function pedagCtxBlock(metodologia, bnccContext) {
   return parts.length ? '\n\n' + parts.join('\n\n') : '';
 }
 
+function orientacoesBlock(orientacoes) {
+  return orientacoes ? `\n\n## Orientações do Instrutor\n${orientacoes}` : '';
+}
+
 // Formato ÚNICO do contexto BNCC em todas as skills: o bloco é montado aqui a
 // partir de sess.bncc ({ ativo, nivel, itens }) e entra nos prompts somente via
 // pedagCtxBlock. Sem BNCC ativa devolve ''.
@@ -403,94 +407,6 @@ const planLessonsSkill = ({ nome, carga, duracao, nivel, publico, planoEnsino, n
     `existente no plano de ensino (permite auditar a aderência ao currículo).`
 });
 
-// Propõe um menu de estilos visuais coerentes com o perfil do curso, para o
-// usuário escolher antes da geração dos slides da Etapa 8 (API do Gamma).
-// Cada opção traz título/descrição em português (para o usuário) e um prompt
-// de estilo em inglês, repassado como imageOptions.style na chamada ao Gamma.
-const ARQUETIPOS_ESTILO_VISUAL =
-  'playful/cartoon, dynamic/modern, Pixar-style 3D animated, minimalist/geometric, ' +
-  'corporate/muted, watercolor/handcrafted';
-
-const estiloVisualSkill = ({ nome, publico, nivel, objetivos, modalidade }) => ({
-  model: modeloEconomia(),
-  system:
-    'Você é diretor de arte especializado em material didático. Proponha um menu ' +
-    'de estilos visuais para ilustrações de um curso, coerentes com o público-alvo, ' +
-    'faixa etária e tipo de curso informados. Use como banco de inspiração (não uma ' +
-    `lista fechada) arquétipos de estilo nomeados e reconhecíveis como: ${ARQUETIPOS_ESTILO_VISUAL}, ` +
-    'ou outros equivalentes. Escolha e adapte de 3 a 5 desses arquétipos (ou combinações ' +
-    'coerentes entre dois deles) ao perfil específico deste curso, variando de mais ' +
-    'lúdico/colorido a mais sóbrio/corporativo conforme fizer sentido — o título de cada ' +
-    'opção deve refletir um arquétipo reconhecível, nunca uma categoria genérica inventada ' +
-    'sem referência conhecida. Responda apenas com JSON válido, sem texto adicional.',
-  user:
-    `Curso: ${nome}\nPúblico-alvo: ${publico}\nNível: ${nivel}\nModalidade: ${modalidade}\n` +
-    `Objetivos: ${objetivos}\n` +
-    nivelBlock(nivel) + `\n\n` +
-    `Proponha de 3 a 5 estilos visuais distintos, ancorados em arquétipos nomeados e ` +
-    `coerentes com este perfil de curso. Para cada um, dê:\n` +
-    `- um título curto em português que nomeie o arquétipo (ex.: "Lúdico e Colorido", ` +
-    `"Estilo Pixar 3D", "Minimalista Geométrico")\n` +
-    `- uma descrição de 1-2 frases em português explicando o estilo e por que ` +
-    `combina com este curso\n` +
-    `- um prompt de estilo em inglês pronto para um gerador de imagens (técnica ` +
-    `de ilustração, paleta de cores, tom geral) — sem mencionar composição ou ` +
-    `ausência de texto, isso é tratado à parte\n\n` +
-    `Responda SOMENTE com um JSON no formato exato:\n` +
-    `{"estilos": [{"id": "string-slug", "titulo": "string", "descricao": "string", ` +
-    `"housePrompt": "string em inglês"}]}`
-});
-
-// Gera o roteiro de vídeo com avatar de uma aula (Etapa 9) a partir do prompt já
-// montado (template PromptRoteiro.docx preenchido) e revisado/aprovado pelo
-// usuário — diferente das demais skills, o corpo principal do "user" já vem
-// pronto, a skill só envelopa com um "system" apropriado e anexa o contexto
-// pedagógico ao final, como em todas as outras skills geradoras.
-const roteiroSkill = ({ promptPreenchido, metodologia, bnccContext }) => ({
-  model: modeloEconomia(),
-  system:
-    'Você é roteirista especializado em vídeos educacionais com avatar digital. ' +
-    'Siga rigorosamente a estrutura, as regras de blocos e o formato pedido no ' +
-    'prompt do usuário, sem adicionar seções fora do solicitado. Responda em português.',
-  user: promptPreenchido + pedagCtxBlock(metodologia, bnccContext)
-});
-
-// Gera o roteiro de fala do avatar do HeyGen (Etapa 10) — texto corrido, sem
-// blocos de cena/holograma (diferente de roteiroSkill/Etapa 9), calibrado
-// para a duração-alvo em segundos informada pelo usuário. Heurística de
-// cadência de fala natural em PT-BR: ~2,5 palavras/segundo (~150 palavras/min).
-const PALAVRAS_POR_SEGUNDO_AVATAR = 2.5;
-
-function estimarPalavrasAlvo(segundos) {
-  return Math.round(segundos * PALAVRAS_POR_SEGUNDO_AVATAR);
-}
-
-const roteiroAvatarSkill = ({ aulaTitulo, aulaTexto, segundos, publico, nivel, metodologia, bnccContext }) => {
-  const palavrasAlvo = estimarPalavrasAlvo(segundos);
-  return {
-    model: modeloEconomia(),
-    system:
-      'Você é roteirista de fala para avatar digital. Escreva um texto corrido, ' +
-      'natural, para ser narrado em voz alta — sem marcações de cena, câmera ou ' +
-      'holograma, sem headings markdown, sem bullets. Apenas a fala em si, pronta ' +
-      'para leitura em voz alta. Tom natural, mas nunca monótono: o avatar deve ' +
-      'soar envolvente, motivador e inspirador, como um bom instrutor entusiasmado ' +
-      'pelo tema. Responda em português.',
-    user:
-      `Escreva o texto de fala de um avatar digital narrando o conteúdo da aula ` +
-      `abaixo, para um vídeo de aproximadamente ${segundos} segundos de duração.\n\n` +
-      `Aula: ${aulaTitulo}\n` +
-      (publico ? `Público-alvo: ${publico}\n` : '') +
-      (nivel ? `Nível: ${nivel}\n` : '') +
-      `\nConteúdo da aula (fonte):\n${truncateAula(aulaTexto)}\n\n` +
-      `Alvo de tamanho: aproximadamente ${palavrasAlvo} palavras (pode variar ±15%). ` +
-      `Quanto maior a duração pedida, mais desenvolvido e detalhado deve ser o texto ` +
-      `(mais exemplos, mais explicação) — quanto menor, mais direto e objetivo. ` +
-      `Escreva em tom natural de voz humana, como se estivesse explicando o tema a ` +
-      `um aluno, sem citar o número de palavras ou a duração no texto final.` +
-      pedagCtxBlock(metodologia, bnccContext)
-  };
-};
 
 // Trunca o conteúdo da aula usado como fonte — mesmo limite de 1.500 chars já
 // usado em truncate() (server.js) para as demais skills que citam texto extenso.
@@ -533,7 +449,7 @@ const planoAulaSkill = ({ nome, duracao, nivel, publico, aula, index, total, eme
     pedagCtxBlock(metodologia, bnccContext)
 });
 
-const conteudoSkill = ({ nome, duracao, nivel, publico, aula, index, total, ementa, planoAulaTrecho, lessonSummaries, objetivosCurso, metodologia, bnccContext, proporcaoTeoricoPratico, modalidade, preRequisitos, pesquisaBloco = '' }) => ({
+const conteudoSkill = ({ nome, duracao, nivel, publico, aula, index, total, ementa, planoAulaTrecho, lessonSummaries, objetivosCurso, metodologia, bnccContext, proporcaoTeoricoPratico, modalidade, preRequisitos, pesquisaBloco = '', orientacoes }) => ({
   model: modeloConteudo(),
   system:
     'Você é um especialista técnico e educador, com profundo domínio do ' +
@@ -568,7 +484,8 @@ const conteudoSkill = ({ nome, duracao, nivel, publico, aula, index, total, emen
     `instrutor deve garantir que os alunos compreendam ao final.` +
     nivelBlock(nivel) +
     pesquisaBloco +
-    pedagCtxBlock(metodologia, bnccContext)
+    pedagCtxBlock(metodologia, bnccContext) +
+    orientacoesBlock(orientacoes)
 });
 
 // ── Fundamentação do conteúdo em pesquisa (change conteudo-fundamentado-em-pesquisa) ──
@@ -670,7 +587,8 @@ const roteiroAulaSkill = ({ metaPalavras, ...ctx }) => ({
     `{"secoes": [{"titulo": "string", "objetivo": "o que esta seção cobre", "tipo": "teorica|pratica|sintese"}]}` +
     (ctx.pesquisaDossie || '') +
     nivelBlock(ctx.nivel) +
-    pedagCtxBlock(ctx.metodologia, ctx.bnccContext)
+    pedagCtxBlock(ctx.metodologia, ctx.bnccContext) +
+    orientacoesBlock(ctx.orientacoes)
 });
 
 const secaoConteudoSkill = ({ secao, secoesPlanejadas, resumoEscritas, metaPalavras, ...ctx }) => {
@@ -689,7 +607,7 @@ const secaoConteudoSkill = ({ secao, secoesPlanejadas, resumoEscritas, metaPalav
       `Seções planejadas para a aula (na ordem):\n${secoesPlanejadas.map((t, n) => `${n + 1}. ${t}`).join('\n')}` +
       (ctx.pesquisaBloco || '') +
       nivelBlock(ctx.nivel) +
-      pedagCtxBlock(ctx.metodologia, ctx.bnccContext) + `\n\n` +
+      pedagCtxBlock(ctx.metodologia, ctx.bnccContext) + orientacoesBlock(ctx.orientacoes) + `\n\n` +
       `Resumo das seções já escritas (não repita o que já foi dito):\n${resumoEscritas || 'nenhuma — esta é a primeira seção'}\n\n` +
       `SEÇÃO A REDIGIR AGORA: "${secao.titulo}"${secao.objetivo ? ` — ${secao.objetivo}` : ''}\n` +
       `Meta: cerca de ${metaPalavras} palavras. Escreva a seção COMPLETA, sem interrompê-la, e não escreva outras seções.\n` +
@@ -705,7 +623,7 @@ const secaoConteudoSkill = ({ secao, secoesPlanejadas, resumoEscritas, metaPalav
   };
 };
 
-const expandirSecaoSkill = ({ secao, textoAtual, metaPalavras, palavrasAtuais, aulaTitulo, nivel, metodologia, bnccContext }) => ({
+const expandirSecaoSkill = ({ secao, textoAtual, metaPalavras, palavrasAtuais, aulaTitulo, nivel, metodologia, bnccContext, orientacoes }) => ({
   model: modeloConteudo(),
   system:
     'Você é um especialista técnico e educador. Aprofunde uma seção de material didático ' +
@@ -717,7 +635,8 @@ const expandirSecaoSkill = ({ secao, textoAtual, metaPalavras, palavrasAtuais, a
     `"## ${secao.titulo}" e as subseções existentes. Devolva a seção COMPLETA reescrita, sem comentários.\n\n` +
     `Seção atual:\n${textoAtual}` +
     nivelBlock(nivel) +
-    pedagCtxBlock(metodologia, bnccContext)
+    pedagCtxBlock(metodologia, bnccContext) +
+    orientacoesBlock(orientacoes)
 });
 
 // ── Avaliação sobre o conteúdo integral (change avaliacao-conteudo-integral) ──
@@ -1415,10 +1334,6 @@ module.exports = {
   planLessonsSkill,
   planoAulaSkill,
   conteudoSkill,
-  estiloVisualSkill,
-  roteiroSkill,
-  roteiroAvatarSkill,
-  estimarPalavrasAlvo,
   // Ciclo de revisão e melhoria (Etapas 5★ e 6)
   revisaoQualidadeSkill,
   aplicarMelhoriasSkill,

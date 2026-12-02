@@ -190,20 +190,6 @@ describe('toda chamada à OpenAI vira generation com tokens, custo e finish_reas
     expect(bruto).not.toContain(VALID_CONFIG.pastaProjeto.replace(/\\/g, '\\\\'));
   });
 
-  test('chamada externa (HeyGen) vira span com status e duração', async () => {
-    const ag = await sessao();
-
-    await ag.get('/api/heygen/avatares'); // a v3 responde 404 no mock → 500
-    await app.obs.flush();
-
-    const spans = spansOtlp().filter(s => s.name.startsWith('heygen.get.'));
-    expect(spans.length).toBeGreaterThanOrEqual(1);
-    expect(spans.map(s => s.name)).toEqual(expect.arrayContaining([
-      expect.stringContaining('v3/avatars/looks')
-    ]));
-    expect(attr(spans[0], 'langfuse.observation.metadata.http_status')).toBe('404');
-    expect(attr(spans[0], 'langfuse.observation.metadata.duracao_ms')).toBeDefined();
-  });
 });
 
 describe('Langfuse fora do ar não afeta a geração', () => {

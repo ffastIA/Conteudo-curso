@@ -21,6 +21,7 @@ const CONFIG = {
   modalidade: 'online',
   proporcaoTeoricoPratico: '40% teórico / 60% prático',
   preRequisitos: '',
+  orientacoes: 'Use analogias práticas',
   pastaProjeto: PASTA
 };
 
@@ -383,5 +384,37 @@ describe('estado das aulas ao carregar o projeto', () => {
     OpenAI.__reset();
     const depois = await sse(novo, '/api/qualidade');
     expect(depois.find(e => e.type === 'error')?.message || '').not.toMatch(/Conteúdo incompleto/);
+  });
+});
+
+describe('orientações do instrutor', () => {
+  test('quando orientacoes preenchido, bloco aparece nos prompts de geração', async () => {
+    const ag = await sessaoComPlano();
+    OpenAI.__setResponses([ROTEIRO, SEC1, SEC2, SEC3]);
+    await sse(ag, '/api/conteudo');
+    const c = chamadas();
+    // Todos os prompts das seções devem conter o bloco de orientações
+    for (const chamada of c.slice(1)) {
+      const user = chamada.messages[1].content;
+      expect(user).toContain('## Orientações do Instrutor');
+      expect(user).toContain('Use analogias práticas');
+    }
+  });
+
+  test('quando orientacoes vazio, bloco ausente nos prompts', async () => {
+    const ag = request.agent(app);
+    await ag.post('/api/config').send({ ...CONFIG, orientacoes: '' });
+    OpenAI.__setResponses([
+      JSON.stringify({ aulas: [{ titulo: 'Fundamentos', modulo: 'Módulo 1', objetivos: 'Aprender' }] }),
+      'Plano detalhado.'
+    ]);
+    await sse(ag, '/api/plano-aula');
+    OpenAI.__reset();
+    OpenAI.__setResponses([ROTEIRO, SEC1, SEC2, SEC3]);
+    await sse(ag, '/api/conteudo');
+    const c = chamadas();
+    for (const chamada of c.slice(1)) {
+      expect(chamada.messages[1].content).not.toContain('## Orientações do Instrutor');
+    }
   });
 });
