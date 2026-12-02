@@ -3,7 +3,10 @@ const state = {
   currentStep: 0,
   doneSteps: new Set(),
   sites: [],
-  bncc: { ativo: false, publico: null, nivel: null, itens: [] }
+  bncc: { ativo: false, publico: null, nivel: null, itens: [] },
+  estadoAulas: {},
+  previewAprovado: null,
+  _previewFullText: ''
 };
 
 // ── Contador global de tokens ────────────────────────────────────────────────
@@ -931,6 +934,7 @@ const ROTULO_ESTADO_AULA = {
 };
 
 function renderEstadosAulas(estadoAulas, incompletas) {
+  if (estadoAulas) state.estadoAulas = estadoAulas;
   const box = document.getElementById('conteudoEstados');
   const numeros = Object.keys(estadoAulas || {}).sort();
   if (!numeros.length) { box.style.display = 'none'; return; }
@@ -949,6 +953,37 @@ function renderEstadosAulas(estadoAulas, incompletas) {
       `<button class="btn btn-secondary btn-sm" id="btnRegenerarIncompletas">↻ Regenerar aula(s) incompleta(s)</button>`);
     document.getElementById('btnRegenerarIncompletas').addEventListener('click', () => executarConteudo({ aulas: incompletas }));
   }
+}
+
+function precisaPreview() {
+  if (Object.keys(state.estadoAulas || {}).length > 0) return false;
+  if (!state.previewAprovado) return true;
+  const orientacoesAtuais = (document.getElementById('orientacoes')?.value || '').trim();
+  return state.previewAprovado.orientacoes !== orientacoesAtuais;
+}
+
+async function executarPreview() {
+  document.getElementById('previewCard').style.display = '';
+  document.getElementById('previewAcoes').style.display = 'none';
+  document.getElementById('resultPreview').innerHTML = '';
+  document.getElementById('btnConteudo').disabled = true;
+  if (!(await confirmarEstimativa('conteudo'))) {
+    document.getElementById('btnConteudo').disabled = false;
+    return;
+  }
+  const logPanel = initLog('logPreview');
+  streamSSE('/api/conteudo?preview=1', {
+    logPanel,
+    resultEl: 'resultPreview',
+    onDone(_texto, msg) {
+      document.getElementById('btnConteudo').disabled = false;
+      state._previewFullText = msg?.fullText || '';
+      document.getElementById('previewAcoes').style.display = '';
+    },
+    onError() {
+      document.getElementById('btnConteudo').disabled = false;
+    }
+  });
 }
 
 async function executarConteudo({ aulas = null, refazer = false } = {}) {
@@ -983,9 +1018,37 @@ async function executarConteudo({ aulas = null, refazer = false } = {}) {
   });
 }
 
-document.getElementById('btnConteudo').addEventListener('click', () => executarConteudo());
+document.getElementById('btnConteudo').addEventListener('click', () => {
+  if (precisaPreview()) executarPreview();
+  else executarConteudo();
+});
 document.getElementById('btnConteudoRefazer').addEventListener('click', () => {
   if (confirm('Refazer o conteúdo de TODAS as aulas, inclusive as já completas?')) executarConteudo({ refazer: true });
+});
+
+document.getElementById('btnAprovarPreview').addEventListener('click', async () => {
+  document.getElementById('btnAprovarPreview').disabled = true;
+  try {
+    await fetch('/api/conteudo/preview/aprovar', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ textoPreview: state._previewFullText })
+    });
+  } catch { /* aprovação persiste localmente mesmo se a gravação falhar */ }
+  state.previewAprovado = { orientacoes: (document.getElementById('orientacoes')?.value || '').trim() };
+  document.getElementById('previewCard').style.display = 'none';
+  executarConteudo();
+});
+
+document.getElementById('btnNovoExemplo').addEventListener('click', () => {
+  state._previewFullText = '';
+  executarPreview();
+});
+
+document.getElementById('btnPularPreview').addEventListener('click', () => {
+  state.previewAprovado = { orientacoes: '' }; // bypass; não persiste no servidor
+  document.getElementById('previewCard').style.display = 'none';
+  executarConteudo();
 });
 
 // ── STEP 6 — Revisão de Qualidade e Aplicar Melhorias ───────────────────────
@@ -1370,6 +1433,10 @@ async function carregarProjetoPorPasta(pasta) {
       markDone(25);
       if (maxStep < 25 && data.etapasCarregadas.includes('plano_de_ensino')) maxStep = Math.max(maxStep, 3);
     }
+
+    // Restaura estado do preview para não exigir prévia desnecessária após reload
+    if (data.previewAprovado) state.previewAprovado = data.previewAprovado;
+    if (data.estadoAulas) state.estadoAulas = data.estadoAulas;
 
     if (maxStep > 0) setTimeout(() => goStep(maxStep), 800);
   } catch (err) {

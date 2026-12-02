@@ -1378,6 +1378,7 @@ function saveProject(sess, stageInfo = null) {
   // Estado de completude do conteúdo por aula (completa | curta | incompleta);
   // ausente em projetos antigos = completa.
   if (sess.estadoAulas) projeto.estadoAulas = sess.estadoAulas;
+  if (sess.previewAprovado) projeto.previewAprovado = sess.previewAprovado;
   if (sess.custoProjetoUsd != null) projeto.custoProjetoUsd = Number(sess.custoProjetoUsd.toFixed(6));
   projeto.ultimaModificacao = new Date().toISOString();
   if (!projeto.stages) projeto.stages = {};
@@ -3739,9 +3740,11 @@ app.get('/api/conteudo', async (req, res) => {
       send(res, { type: 'progress', message: `Ajuste: ${aulas.length} aula(s) definida(s) para geração de conteúdo.` });
     }
 
-    const alvo = parseAulasAlvo(req.query.aulas, aulas.length);
-    if (alvo) restoreConteudoPorAula(sess); // preserva o conteúdo já gravado das demais aulas
+    let alvo = parseAulasAlvo(req.query.aulas, aulas.length);
     const refazer = req.query.refazer === '1';
+    const preview = req.query.preview === '1';
+    if (!preview && alvo) restoreConteudoPorAula(sess); // preserva o conteúdo já gravado das demais aulas
+    if (preview) alvo = new Set([0]); // preview: apenas aula 1, sem persistência
     if (refazer) sess.estadoAulas = {};
     sess.estadoAulas = sess.estadoAulas || {};
     const metaPalavrasAula = conteudoSecoes.estimarMetaPalavrasAula({ duracao, nivel });
@@ -3783,7 +3786,7 @@ app.get('/api/conteudo', async (req, res) => {
 
       // Retomada: aula já completa (e com a mesma definição) não é refeita, a menos
       // que o usuário peça "refazer tudo" (?refazer=1).
-      if (!alvo && !refazer && aulaJaCompleta(sess, aula, i)) {
+      if (!preview && !alvo && !refazer && aulaJaCompleta(sess, aula, i)) {
         const texto = readMemory(sess, `aula${numero}_conteudo`);
         puladas.push(i + 1);
         send(res, { type: 'progress', message: `Aula ${i + 1} (${titulo}) já está completa — mantida. Use "Refazer tudo" para regenerar.` });
@@ -3797,7 +3800,7 @@ app.get('/api/conteudo', async (req, res) => {
       // Regenerar de propósito (aulas alvo ou "refazer") desfaz um "pular" anterior.
       if ((alvo && alvo.has(i)) || refazer) governanca.limparPulada(sess, `aula ${i + 1}`);
       if (governanca.unidadePulada(sess, `aula ${i + 1}`)) {
-        sess.estadoAulas[numero] = sess.estadoAulas[numero] || { estado: 'incompleta', motivos: ['pulada por decisão do usuário após o disjuntor'], geradoEm: new Date().toISOString() };
+        if (!preview) sess.estadoAulas[numero] = sess.estadoAulas[numero] || { estado: 'incompleta', motivos: ['pulada por decisão do usuário após o disjuntor'], geradoEm: new Date().toISOString() };
         send(res, { type: 'warning', text: `Aula ${i + 1} pulada por decisão do usuário — continua INCOMPLETA. Regenere a aula para concluí-la.` });
         resultados[i] = { heading, texto: '', entrada: { ...entradaBase, texto: '' } };
         return;
@@ -3839,7 +3842,7 @@ app.get('/api/conteudo', async (req, res) => {
           return r || gerarAulaPassadaUnica({ res: resAula, sess, client, ctxSkill });
         });
       } catch (err) {
-        if (err?.code === 'DISJUNTOR_DISPARADO') {
+        if (!preview && err?.code === 'DISJUNTOR_DISPARADO') {
           sess.estadoAulas[numero] = { estado: 'incompleta', motivos: [`disjuntor: ${err.detalhes?.motivo}`], geradoEm: new Date().toISOString() };
           saveProject(sess);
         }
@@ -3868,42 +3871,44 @@ app.get('/api/conteudo', async (req, res) => {
           texto = fundamentacao.limparParaMidia(texto);
         }
       }
-      sess.estadoAulas[numero] = {
-        estado, modo: resultado.modo, palavras: resultado.palavras, finishReason: resultado.finishReason,
-        completionTokens: resultado.completionTokens, continuacoes: resultado.continuacoes, motivos: resultado.motivos,
-        secoes: resultado.secoes?.map(s => ({ titulo: s.titulo, palavras: conteudoSecoes.contarPalavras(s.texto), meta: s.meta })),
-        dossie: dossie.modo === 'nenhum' ? undefined : { modo: dossie.modo, fontes: dossie.fontes },
-        citacoes: citacoes || undefined,
-        assinatura: assinaturaAula(sess, aula),
-        geradoEm: new Date().toISOString()
-      };
-      const partialPath = path.join(courseScrDir(sess), `aula${numero}_conteudo.partial.txt`);
+      if (!preview) {
+        sess.estadoAulas[numero] = {
+          estado, modo: resultado.modo, palavras: resultado.palavras, finishReason: resultado.finishReason,
+          completionTokens: resultado.completionTokens, continuacoes: resultado.continuacoes, motivos: resultado.motivos,
+          secoes: resultado.secoes?.map(s => ({ titulo: s.titulo, palavras: conteudoSecoes.contarPalavras(s.texto), meta: s.meta })),
+          dossie: dossie.modo === 'nenhum' ? undefined : { modo: dossie.modo, fontes: dossie.fontes },
+          citacoes: citacoes || undefined,
+          assinatura: assinaturaAula(sess, aula),
+          geradoEm: new Date().toISOString()
+        };
+        const partialPath = path.join(courseScrDir(sess), `aula${numero}_conteudo.partial.txt`);
 
-      if (estado === 'incompleta') {
-        // Nunca vai para o .txt/.docx oficial: só para o arquivo parcial.
-        fs.writeFileSync(partialPath, texto, 'utf-8');
-        saveProject(sess);
-        send(res, { type: 'warning', text: `Aula ${i + 1} INCOMPLETA (${resultado.motivos.join('; ')}). O texto parcial foi salvo em aula${numero}_conteudo.partial.txt — regenere a aula para avançar.` });
-      } else {
-        fs.rmSync(partialPath, { force: true });
-        // Persiste o conteúdo desta aula como arquivo independente.
-        const fontesCitadas = citacoes ? dossie.fontes.filter(f => citacoes.usadas.includes(f.id)).map(f => ({ url: f.url, title: `${f.id} — ${f.titulo}` })) : [];
-        await persistStage(sess, `aula${numero}_conteudo`, `Conteúdo — Aula ${i + 1}: ${titulo}`, texto, fontesCitadas);
-        if (citacoes) {
-          // Falhas de citação vão para o relatório/aviso, sem bloquear a gravação.
-          if (citacoes.idsInvalidos.length) send(res, { type: 'warning', text: `Aula ${i + 1} cita fonte(s) inexistente(s) no dossiê: ${citacoes.idsInvalidos.map(id => `[${id}]`).join(', ')}.` });
-          if (!citacoes.minimoAtingido) send(res, { type: 'warning', text: `Aula ${i + 1} cita ${citacoes.distintas} fonte(s) distinta(s) — o esperado é ao menos 2.` });
-          if (citacoes.numerosSemCitacao) send(res, { type: 'warning', text: `Aula ${i + 1}: ${citacoes.numerosSemCitacao} trecho(s) com dado numérico sem citação [F#].` });
+        if (estado === 'incompleta') {
+          // Nunca vai para o .txt/.docx oficial: só para o arquivo parcial.
+          fs.writeFileSync(partialPath, texto, 'utf-8');
+          saveProject(sess);
+          send(res, { type: 'warning', text: `Aula ${i + 1} INCOMPLETA (${resultado.motivos.join('; ')}). O texto parcial foi salvo em aula${numero}_conteudo.partial.txt — regenere a aula para avançar.` });
+        } else {
+          fs.rmSync(partialPath, { force: true });
+          // Persiste o conteúdo desta aula como arquivo independente.
+          const fontesCitadas = citacoes ? dossie.fontes.filter(f => citacoes.usadas.includes(f.id)).map(f => ({ url: f.url, title: `${f.id} — ${f.titulo}` })) : [];
+          await persistStage(sess, `aula${numero}_conteudo`, `Conteúdo — Aula ${i + 1}: ${titulo}`, texto, fontesCitadas);
+          if (citacoes) {
+            // Falhas de citação vão para o relatório/aviso, sem bloquear a gravação.
+            if (citacoes.idsInvalidos.length) send(res, { type: 'warning', text: `Aula ${i + 1} cita fonte(s) inexistente(s) no dossiê: ${citacoes.idsInvalidos.map(id => `[${id}]`).join(', ')}.` });
+            if (!citacoes.minimoAtingido) send(res, { type: 'warning', text: `Aula ${i + 1} cita ${citacoes.distintas} fonte(s) distinta(s) — o esperado é ao menos 2.` });
+            if (citacoes.numerosSemCitacao) send(res, { type: 'warning', text: `Aula ${i + 1}: ${citacoes.numerosSemCitacao} trecho(s) com dado numérico sem citação [F#].` });
+          }
+          if (estado === 'curta') {
+            send(res, { type: 'warning', text: `Aula ${i + 1} ficou curta (${resultado.palavras} palavras; seções abaixo da meta: ${resultado.curtas.join(', ')}).` });
+          }
         }
-        if (estado === 'curta') {
-          send(res, { type: 'warning', text: `Aula ${i + 1} ficou curta (${resultado.palavras} palavras; seções abaixo da meta: ${resultado.curtas.join(', ')}).` });
-        }
+        registrarGeracaoAula(sess, {
+          aula: i + 1, estado, modo: resultado.modo, finishReason: resultado.finishReason,
+          completionTokens: resultado.completionTokens, palavras: resultado.palavras, continuacoes: resultado.continuacoes,
+          citacoes: citacoes ? { distintas: citacoes.distintas, idsInvalidos: citacoes.idsInvalidos.length, numerosSemCitacao: citacoes.numerosSemCitacao } : undefined
+        });
       }
-      registrarGeracaoAula(sess, {
-        aula: i + 1, estado, modo: resultado.modo, finishReason: resultado.finishReason,
-        completionTokens: resultado.completionTokens, palavras: resultado.palavras, continuacoes: resultado.continuacoes,
-        citacoes: citacoes ? { distintas: citacoes.distintas, idsInvalidos: citacoes.idsInvalidos.length, numerosSemCitacao: citacoes.numerosSemCitacao } : undefined
-      });
 
       resultados[i] = { heading, texto, entrada: { ...entradaBase, texto } };
     };
@@ -3925,6 +3930,11 @@ app.get('/api/conteudo', async (req, res) => {
     await Promise.all(Array.from({ length: paralelismo }, trabalhador));
     if (client.disconnected) return;
     if (falha) throw falha;
+
+    if (preview) {
+      send(res, { type: 'done', preview: true, fullText: resultados[0]?.texto ?? '' });
+      return;
+    }
 
     let fullText = '';
     const conteudoPorAula = []; // { titulo, modulo, objetivos, texto }
@@ -3949,6 +3959,26 @@ app.get('/api/conteudo', async (req, res) => {
   } finally {
     res.end();
   }
+});
+
+// ── POST /api/conteudo/preview/aprovar ──────────────────────────────────────
+// Registra a aprovação de uma pré-visualização de aula pelo usuário:
+// grava o texto de exemplo em scr/preview_aprovado.txt e persiste o estado em projeto.json.
+app.post('/api/conteudo/preview/aprovar', async (req, res) => {
+  const sess = getSession(req, res);
+  if (!sess.config?.nome) return res.status(400).json({ error: 'Projeto sem nome — configure o curso antes de aprovar.' });
+  const { textoPreview = '' } = req.body;
+  sess.previewAprovado = {
+    aprovadoEm: new Date().toISOString(),
+    orientacoes: sess.config.orientacoes || ''
+  };
+  try {
+    fs.writeFileSync(path.join(courseScrDir(sess), 'preview_aprovado.txt'), textoPreview, 'utf-8');
+  } catch (err) {
+    logger.error('[preview/aprovar] Erro ao gravar preview_aprovado.txt:', err.message);
+  }
+  saveProject(sess);
+  res.json({ ok: true });
 });
 
 // ── GET /api/tokens — contador global + histórico persistido do projeto ────
@@ -4085,6 +4115,7 @@ app.post('/api/carregar-projeto', (req, res) => {
     sess.aulas = p.aulas || [];
     sess.inputs = p.inputs || {};
     sess.estadoAulas = p.estadoAulas || {};
+    sess.previewAprovado = p.previewAprovado || null;
     sess.custoProjetoUsd = p.custoProjetoUsd || 0;
     sess.uso = null; // não herda o gasto/perfil de outro projeto da mesma sessão
     // Corrige pastaProjeto ANTES de carregarUso — que chama courseScrDir e
@@ -4165,7 +4196,7 @@ app.post('/api/carregar-projeto', (req, res) => {
 
   const arquivos = listarArquivosDoProjeto(baseDir);
 
-  res.json({ ok: true, ...(avisoCorrompido ? { aviso: avisoCorrompido, ...(backupCorrompido ? { backup: backupCorrompido } : {}) } : {}), etapasCarregadas, camposFaltantes, stages, pesquisaMeta: sess.pesquisaMeta || null, estadoAulas: sess.estadoAulas || {}, arquivos, nome: sess.config?.nome, config: sess.config, metodologia: getMetodologia(sess), inputs: sess.inputs || {}, catalogoTemas: sess.catalogoTemas || null });
+  res.json({ ok: true, ...(avisoCorrompido ? { aviso: avisoCorrompido, ...(backupCorrompido ? { backup: backupCorrompido } : {}) } : {}), etapasCarregadas, camposFaltantes, stages, pesquisaMeta: sess.pesquisaMeta || null, estadoAulas: sess.estadoAulas || {}, arquivos, nome: sess.config?.nome, config: sess.config, metodologia: getMetodologia(sess), inputs: sess.inputs || {}, catalogoTemas: sess.catalogoTemas || null, previewAprovado: sess.previewAprovado || null });
 });
 
 // ── POST /api/importar — detecta stage de um .docx enviado pelo usuário ──────

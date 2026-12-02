@@ -52,7 +52,7 @@ editado), `POST /api/export/:step` (exportar qualquer etapa),
 `POST /api/finalizar-conteudo` e `GET /api/dev/seed` (dados de exemplo, só
 com `ENABLE_DEV_SEED=true`).
 
-**Contagem de endpoints:** `server.js` registra 34 handlers (33 sempre ativos
+**Contagem de endpoints:** `server.js` registra 35 handlers (34 sempre ativos
 mais `/api/dev/seed`, condicional). Reproduza com
 `grep -cE "^\s*app\.(get|post|put|delete|patch)\(" server.js`. Um teste
 (`tests/unit/docs-sincronizadas.test.js`) falha se este número, o cookie ou a
@@ -109,7 +109,7 @@ estimativa de custo e no painel de observabilidade.
 ### 3.3 Mapa de arquivos
 
 ```
-server.js          — Express + 34 handlers REST/SSE + DOCX builder + persistência
+server.js          — Express + 35 handlers REST/SSE + DOCX builder + persistência
 skills.js          — 28 skills de prompt ({model, system, user})
 bncc-data.js       — 400+ competências/habilidades BNCC (EF1, EF2, EM)
 conteudo-secoes.js — geração do conteúdo por seções (roteiro da aula, seções, estado completa/curta/incompleta)

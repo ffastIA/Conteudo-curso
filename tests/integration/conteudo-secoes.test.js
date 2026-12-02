@@ -418,3 +418,114 @@ describe('orientações do instrutor', () => {
     }
   });
 });
+
+describe('preview de aula (GET /api/conteudo?preview=1)', () => {
+  test('retorna done com preview:true e fullText sem escrever arquivos', async () => {
+    const ag = await sessaoComPlano();
+    OpenAI.__setResponses([ROTEIRO, SEC1, SEC2, SEC3]);
+
+    const eventos = await sse(ag, '/api/conteudo?preview=1');
+
+    const done = eventos.find(e => e.type === 'done');
+    expect(done).toBeDefined();
+    expect(done.preview).toBe(true);
+    expect(typeof done.fullText).toBe('string');
+    expect(done.fullText.length).toBeGreaterThan(0);
+
+    // Nenhum arquivo de conteúdo deve ser gravado
+    expect(fs.existsSync(txtAula())).toBe(false);
+    expect(fs.existsSync(path.join(PASTA, 'aula01_conteudo.docx'))).toBe(false);
+    expect(fs.existsSync(partialAula())).toBe(false);
+  });
+
+  test('não atualiza sess.estadoAulas no projeto.json', async () => {
+    const ag = await sessaoComPlano();
+    OpenAI.__setResponses([ROTEIRO, SEC1, SEC2, SEC3]);
+
+    await sse(ag, '/api/conteudo?preview=1');
+
+    // projeto.json pode não existir ainda (primeira vez), ou existir sem estadoAulas['01']
+    const projetoPath = path.join(SCR, 'projeto.json');
+    if (fs.existsSync(projetoPath)) {
+      const p = JSON.parse(fs.readFileSync(projetoPath, 'utf-8'));
+      expect(p.estadoAulas?.['01']).toBeUndefined();
+    }
+  });
+
+  test('com orientacoes preenchido, prompts incluem o bloco', async () => {
+    const ag = await sessaoComPlano();
+    OpenAI.__setResponses([ROTEIRO, SEC1, SEC2, SEC3]);
+
+    await sse(ag, '/api/conteudo?preview=1');
+
+    const c = chamadas();
+    // As chamadas de seção (índices 1+) devem conter as orientações
+    for (const chamada of c.slice(1)) {
+      expect(chamada.messages[1].content).toContain('## Orientações do Instrutor');
+      expect(chamada.messages[1].content).toContain('Use analogias práticas');
+    }
+  });
+
+  test('geração completa após preview grava arquivos normalmente', async () => {
+    const ag = await sessaoComPlano();
+
+    // Primeiro: preview (não grava)
+    OpenAI.__setResponses([ROTEIRO, SEC1, SEC2, SEC3]);
+    const eventosPrev = await sse(ag, '/api/conteudo?preview=1');
+    expect(eventosPrev.find(e => e.type === 'done')?.preview).toBe(true);
+    expect(fs.existsSync(txtAula())).toBe(false);
+
+    // Segundo: geração completa (deve gravar)
+    OpenAI.__reset();
+    OpenAI.__setResponses([ROTEIRO, SEC1, SEC2, SEC3]);
+    const eventosComp = await sse(ag, '/api/conteudo');
+    expect(eventosComp.find(e => e.type === 'done')?.preview).toBeUndefined();
+    expect(fs.existsSync(txtAula())).toBe(true);
+  });
+});
+
+describe('aprovação do preview (POST /api/conteudo/preview/aprovar)', () => {
+  test('grava preview_aprovado.txt em scr/', async () => {
+    const ag = await sessaoComPlano();
+    OpenAI.__setResponses([ROTEIRO, SEC1, SEC2, SEC3]);
+    const eventos = await sse(ag, '/api/conteudo?preview=1');
+    const fullText = eventos.find(e => e.type === 'done')?.fullText || 'texto de preview';
+
+    const res = await ag.post('/api/conteudo/preview/aprovar')
+      .send({ textoPreview: fullText });
+    expect(res.status).toBe(200);
+    expect(res.body.ok).toBe(true);
+
+    const previewPath = path.join(SCR, 'preview_aprovado.txt');
+    expect(fs.existsSync(previewPath)).toBe(true);
+    expect(fs.readFileSync(previewPath, 'utf-8')).toBe(fullText);
+  });
+
+  test('salva previewAprovado em projeto.json com orientacoes e aprovadoEm', async () => {
+    const ag = await sessaoComPlano();
+    OpenAI.__setResponses([ROTEIRO, SEC1, SEC2, SEC3]);
+    await sse(ag, '/api/conteudo?preview=1');
+
+    await ag.post('/api/conteudo/preview/aprovar').send({ textoPreview: 'exemplo' });
+
+    const p = projeto();
+    expect(p.previewAprovado).toBeDefined();
+    expect(p.previewAprovado.orientacoes).toBe('Use analogias práticas');
+    expect(typeof p.previewAprovado.aprovadoEm).toBe('string');
+    expect(new Date(p.previewAprovado.aprovadoEm).getTime()).not.toBeNaN();
+  });
+
+  test('GET /api/carregar-projeto retorna previewAprovado no response', async () => {
+    const ag = await sessaoComPlano();
+    OpenAI.__setResponses([ROTEIRO, SEC1, SEC2, SEC3]);
+    await sse(ag, '/api/conteudo?preview=1');
+    await ag.post('/api/conteudo/preview/aprovar').send({ textoPreview: 'exemplo' });
+
+    // Nova sessão carrega o projeto salvo
+    const ag2 = request.agent(app);
+    const res = await ag2.post('/api/carregar-projeto').send({ pasta: PASTA });
+    expect(res.status).toBe(200);
+    expect(res.body.previewAprovado).toBeDefined();
+    expect(res.body.previewAprovado.orientacoes).toBe('Use analogias práticas');
+  });
+});

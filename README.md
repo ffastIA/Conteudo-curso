@@ -100,7 +100,8 @@ Acesse: [http://localhost:3000](http://localhost:3000)
 | GET    | `/api/curadoria/pesquisa-complementar`  | SSE — pesquisa tema faltante e adiciona ao catálogo (`?tema=X`) |
 | GET    | `/api/plano-ensino`                     | SSE — gera plano de ensino (requer catálogo de curadoria) |
 | GET    | `/api/plano-aula`                       | SSE — gera plano de aulas, retomável (`?refazer=1`)     |
-| GET    | `/api/conteudo`                         | SSE — conteúdo por aula (`?aulas=N`, `?refazer=1`)      |
+| GET    | `/api/conteudo`                         | SSE — conteúdo por aula (`?aulas=N`, `?refazer=1`, `?preview=1`) |
+| POST   | `/api/conteudo/preview/aprovar`         | Persiste aprovação do preview em `projeto.json` e `scr/preview_aprovado.txt` |
 | GET    | `/api/estimativa`                       | Tokens e custo estimados antes de uma etapa pesada      |
 | GET    | `/api/tokens`                           | Contadores de tokens consumidos                         |
 | GET    | `/api/consumo`                          | Tokens por modelo e valor em US$ pela tabela de preços, por etapa e dia |
