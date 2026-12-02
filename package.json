@@ -11,6 +11,7 @@
     "env:encrypt": "node scripts/env-crypto.js encrypt",
     "env:decrypt": "node scripts/env-crypto.js decrypt",
     "docs": "jsdoc -c jsdoc.json",
+    "docs:ver": "node scripts/servir-docs.js",
     "lint:docs": "eslint ."
   },
   "dependencies": {

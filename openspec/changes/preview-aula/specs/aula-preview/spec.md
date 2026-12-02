@@ -58,3 +58,14 @@ O sistema SHALL gerar uma pré-visualização da primeira aula via SSE antes de 
 - AND clica em "Gerar Conteúdo" sem nenhuma aula gerada
 - THEN a UI detecta que `orientacoes` atual ≠ `previewAprovado.orientacoes`
 - AND exibe nova prévia antes de permitir a geração completa
+
+#### Scenario: Campo orientações fica na Etapa 5, não na Etapa 1
+- WHEN o usuário acessa a Etapa 5 (Conteúdo)
+- THEN o campo "Orientações ao Instrutor" está disponível nessa etapa, antes dos botões de geração
+- AND não aparece mais no formulário de configuração da Etapa 1
+
+#### Scenario: Orientações sincronizadas antes do preview
+- WHEN o usuário preenche orientações na Etapa 5 e dispara a prévia
+- THEN a UI chama POST /api/orientacoes com o valor atual antes de iniciar o SSE
+- AND o servidor persiste o valor em sess.config.orientacoes e em projeto.json
+- AND GET /api/conteudo?preview=1 usa o valor atualizado nos prompts

@@ -194,11 +194,6 @@
             <textarea id="preRequisitos" placeholder="Conhecimentos ou habilidades necessários para participar do curso..."></textarea>
           </div>
           <div class="form-group full">
-            <label for="orientacoes">Orientações ao Instrutor (opcional)</label>
-            <textarea id="orientacoes" rows="3"
-              placeholder="Ex: Use linguagem simples com analogias. Inclua exemplos práticos de codificação em cada aula."></textarea>
-          </div>
-          <div class="form-group full">
             <label for="pastaProjeto">Pasta do projeto *</label>
             <div style="display:flex;gap:8px">
               <input type="text" id="pastaProjeto" style="flex:1"
@@ -410,6 +405,15 @@
         ⏱ Cursos com muitas aulas podem levar vários minutos para serem concluídos —
         acompanhe o progresso no log abaixo.
       </p>
+      <div class="form-group full" style="margin-bottom:16px">
+        <label for="orientacoes">Orientações ao Instrutor (opcional)</label>
+        <p class="field-hint" style="margin-bottom:6px">
+          Defina o tom, linguagem e estilo que o instrutor deve usar nas aulas. Uma prévia será
+          gerada para você avaliar antes de iniciar a geração completa.
+        </p>
+        <textarea id="orientacoes" rows="3"
+          placeholder="Ex: Use linguagem simples com analogias do cotidiano. Inclua exemplos práticos de código em cada conceito."></textarea>
+      </div>
       <div id="pesquisaModulosBox" style="margin-top:12px;padding:12px;border:1px solid #e0e0e6;border-radius:8px">
         <strong>1. Pesquisa por módulo</strong>
         <p class="field-hint" style="margin:4px 0 8px">

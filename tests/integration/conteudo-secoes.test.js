@@ -484,6 +484,23 @@ describe('preview de aula (GET /api/conteudo?preview=1)', () => {
   });
 });
 
+describe('POST /api/orientacoes', () => {
+  test('atualiza sess.config.orientacoes e persiste em projeto.json', async () => {
+    const ag = await sessaoComPlano();
+    const res = await ag.post('/api/orientacoes').send({ orientacoes: 'Nova orientação de teste' });
+    expect(res.status).toBe(200);
+    expect(res.body.ok).toBe(true);
+    const p = projeto();
+    expect(p.config.orientacoes).toBe('Nova orientação de teste');
+  });
+
+  test('retorna 400 se o curso não foi configurado', async () => {
+    const ag = request.agent(app);
+    const res = await ag.post('/api/orientacoes').send({ orientacoes: 'texto' });
+    expect(res.status).toBe(400);
+  });
+});
+
 describe('aprovação do preview (POST /api/conteudo/preview/aprovar)', () => {
   test('grava preview_aprovado.txt em scr/', async () => {
     const ag = await sessaoComPlano();

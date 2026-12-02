@@ -2366,7 +2366,7 @@ app.get('/api/escolher-pasta', async (req, res) => {
 // ── POST /api/config ────────────────────────────────────────────────────────
 app.post('/api/config', async (req, res) => {
   const sess = getSession(req, res);
-  const { nome, publico, carga, duracao, nivel, objetivos, modalidade, preRequisitos, proporcaoTeoricoPratico, pastaProjeto, orientacoes } = req.body;
+  const { nome, publico, carga, duracao, nivel, objetivos, modalidade, preRequisitos, proporcaoTeoricoPratico, pastaProjeto } = req.body;
   const pastaProjetoAnterior = (sess.config.pastaProjeto || '').trim();
   if (!modalidade) return res.status(400).json({ error: 'O campo modalidade é obrigatório.' });
   if (!proporcaoTeoricoPratico) return res.status(400).json({ error: 'O campo proporção teórico/prático é obrigatório.' });
@@ -2410,6 +2410,15 @@ app.post('/api/config', async (req, res) => {
   // Apenas registra se será necessário gerá-la na confirmação da metodologia.
   sess._precisaGerarEmenta = !sess.ementa || conteudoMudou;
 
+  res.json({ ok: true });
+});
+
+// ── POST /api/orientacoes — atualiza orientações sem re-submeter o config ────
+app.post('/api/orientacoes', (req, res) => {
+  const sess = getSession(req, res);
+  if (!sess.config?.nome) return res.status(400).json({ error: 'Configure o curso antes.' });
+  sess.config.orientacoes = (req.body.orientacoes || '').trim();
+  saveProject(sess);
   res.json({ ok: true });
 });
 

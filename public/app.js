@@ -482,7 +482,6 @@ async function salvarConfigEGerarMetodologia(triggerBtn) {
       ? document.getElementById('cargaSincronaPorAula').value.trim() : '',
     proporcaoTeoricoPratico: document.getElementById('proporcaoTeoricoPratico').value.trim(),
     preRequisitos: document.getElementById('preRequisitos').value.trim(),
-    orientacoes: document.getElementById('orientacoes').value.trim(),
     pastaProjeto: document.getElementById('pastaProjeto').value.trim()
   };
 
@@ -1111,6 +1110,14 @@ function precisaPreview() {
  * @returns {Promise<void>}
  */
 async function executarPreview() {
+  const orientacoesVal = (document.getElementById('orientacoes')?.value || '').trim();
+  try {
+    await fetch('/api/orientacoes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ orientacoes: orientacoesVal })
+    });
+  } catch { /* falha silenciosa — preview tenta mesmo assim */ }
   document.getElementById('previewCard').style.display = '';
   document.getElementById('previewAcoes').style.display = 'none';
   document.getElementById('resultPreview').innerHTML = '';
