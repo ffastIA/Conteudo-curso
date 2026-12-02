@@ -10,9 +10,10 @@
     "test:coverage": "jest --coverage",
     "env:encrypt": "node scripts/env-crypto.js encrypt",
     "env:decrypt": "node scripts/env-crypto.js decrypt",
-    "docs": "jsdoc -c jsdoc.json",
+    "docs": "node scripts/gerar-catalogo-prompts.js && jsdoc -c jsdoc.json",
     "docs:ver": "node scripts/servir-docs.js",
-    "lint:docs": "eslint ."
+    "lint:docs": "eslint .",
+    "docs:prompts": "node scripts/gerar-catalogo-prompts.js"
   },
   "dependencies": {
     "cookie-parser": "^1.4.6",

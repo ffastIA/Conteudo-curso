@@ -37,6 +37,7 @@
     "encoding": "utf8",
     "readme": "README.md",
     "template": "node_modules/clean-jsdoc-theme",
-    "siteName": "Gerador de Conteúdo Educacional — Documentação técnica"
+    "siteName": "Gerador de Conteúdo Educacional — Documentação técnica",
+    "tutorials": "docs/tutoriais"
   }
 }
