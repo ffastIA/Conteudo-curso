@@ -8,45 +8,45 @@ Os campos entre `{{chaves}}` são preenchidos em tempo de execução com os dado
 (ex.: `{{nome}}`, `{{ementa}}`, `{{aula.titulo}}`). Os blocos opcionais aparecem todos,
 como se cada campo estivesse preenchido. Números de exemplo: aula 1 de 8, 90 minutos, 40 horas.
 
-> Página gerada por `scripts/gerar-catalogo-prompts.js` a partir do código (2026-12-02).
+> Página gerada por `scripts/gerar-catalogo-prompts.js` a partir do código.
 > Não edite à mão: altere a skill em `skills.js` e rode `npm run docs`.
 
 ## Resumo
 
 | Prompt | Etapa | Usado em |
 |---|---|---|
-| [metodologiaSkill](#metodologiaskill) | Etapa 1 | `GET /api/metodologia` |
-| [ementaSkill](#ementaskill) | Etapa 1 | `POST /api/metodologia/confirmar` |
-| [pesquisaWebSkill](#pesquisawebskill) | Etapa 2 | `GET /api/search`, `GET /api/curadoria/extrair`, `GET /api/curadoria/pesquisa-complementar` |
-| [pesquisaFallbackSkill](#pesquisafallbackskill) | Etapa 2 | `GET /api/search` |
-| [pesquisaModuloSkill](#pesquisamoduloskill) | Etapa 2 | `GET /api/pesquisa-modulos` |
-| [extrairTopicosSkill](#extrairtopicosskill) | Etapa 2.5 | `GET /api/curadoria/extrair`, `GET /api/curadoria/pesquisa-complementar` |
-| [consolidarCatalogoSkill](#consolidarcatalogoskill) | Etapa 2.5 | `GET /api/curadoria/consolidar` |
-| [planoEnsinoSkill](#planoensinoskill) | Etapa 3 | `GET /api/plano-ensino` |
-| [planLessonsSkill](#planlessonsskill) | Etapa 4 | função `planLessons()` |
-| [planoAulaSkill](#planoaulaskill) | Etapa 4 | `GET /api/plano-aula` |
-| [roteiroAulaSkill](#roteiroaulaskill) | Etapa 5 | função `gerarAulaPorSecoes()` |
-| [secaoConteudoSkill](#secaoconteudoskill) | Etapa 5 | função `gerarAulaPorSecoes()` |
-| [expandirSecaoSkill](#expandirsecaoskill) | Etapa 5 | função `gerarAulaPorSecoes()` |
-| [conteudoSkill](#conteudoskill) | Etapa 5 | função `gerarAulaPassadaUnica()` |
-| [revisaoQualidadeSkill](#revisaoqualidadeskill) | Etapa 5★ | função `revisarAula()` |
-| [revisaoSecaoSkill](#revisaosecaoskill) | Etapa 5★ | função `revisarAula()` |
-| [coerenciaGlobalSkill](#coerenciaglobalskill) | Etapa 5★ | função `julgarVersoes()` |
-| [aplicarMelhoriasSkill](#aplicarmelhoriasskill) | Etapa 6 | `GET /api/aplicar-melhorias/confirmar` |
-| [scoreAulaSkill](#scoreaulaskill) | Etapa 6 | função `julgarVersoes()` |
-| [realinharPlanoAulaSkill](#realinharplanoaulaskill) | Etapa 6 | `GET /api/aplicar-melhorias/confirmar` |
-| [qualidadeSkill](#qualidadeskill) | Etapa 7 | função `montarContextoQualidade()` |
-| [qualidadeModuloSkill](#qualidademoduloskill) | Etapa 7 | função `montarContextoQualidade()` |
-| [recursosAulaSkill](#recursosaulaskill) | Etapa 7 | função `conteudoParaInfraestrutura()` |
-| [perfilEgressoSkill](#perfilegressoskill) | Etapa 7 | `GET /api/ppc` |
-| [competenciasSkill](#competenciasskill) | Etapa 7 | `GET /api/ppc` |
-| [perfilDocenteSkill](#perfildocenteskill) | Etapa 7 | `GET /api/ppc` |
-| [infraestruturaSkill](#infraestruturaskill) | Etapa 7 | `GET /api/ppc` |
-| [ppcAssemblySkill](#ppcassemblyskill) | Etapa 7 | `GET /api/ppc` |
+| [metodologiaSkill](#prompt-metodologiaskill) | Etapa 1 | `GET /api/metodologia` |
+| [ementaSkill](#prompt-ementaskill) | Etapa 1 | `POST /api/metodologia/confirmar` |
+| [pesquisaWebSkill](#prompt-pesquisawebskill) | Etapa 2 | `GET /api/search`, `GET /api/curadoria/extrair`, `GET /api/curadoria/pesquisa-complementar` |
+| [pesquisaFallbackSkill](#prompt-pesquisafallbackskill) | Etapa 2 | `GET /api/search` |
+| [pesquisaModuloSkill](#prompt-pesquisamoduloskill) | Etapa 2 | `GET /api/pesquisa-modulos` |
+| [extrairTopicosSkill](#prompt-extrairtopicosskill) | Etapa 2.5 | `GET /api/curadoria/extrair`, `GET /api/curadoria/pesquisa-complementar` |
+| [consolidarCatalogoSkill](#prompt-consolidarcatalogoskill) | Etapa 2.5 | `GET /api/curadoria/consolidar` |
+| [planoEnsinoSkill](#prompt-planoensinoskill) | Etapa 3 | `GET /api/plano-ensino` |
+| [planLessonsSkill](#prompt-planlessonsskill) | Etapa 4 | função `planLessons()` |
+| [planoAulaSkill](#prompt-planoaulaskill) | Etapa 4 | `GET /api/plano-aula` |
+| [roteiroAulaSkill](#prompt-roteiroaulaskill) | Etapa 5 | função `gerarAulaPorSecoes()` |
+| [secaoConteudoSkill](#prompt-secaoconteudoskill) | Etapa 5 | função `gerarAulaPorSecoes()` |
+| [expandirSecaoSkill](#prompt-expandirsecaoskill) | Etapa 5 | função `gerarAulaPorSecoes()` |
+| [conteudoSkill](#prompt-conteudoskill) | Etapa 5 | função `gerarAulaPassadaUnica()` |
+| [revisaoQualidadeSkill](#prompt-revisaoqualidadeskill) | Etapa 5★ | função `revisarAula()` |
+| [revisaoSecaoSkill](#prompt-revisaosecaoskill) | Etapa 5★ | função `revisarAula()` |
+| [coerenciaGlobalSkill](#prompt-coerenciaglobalskill) | Etapa 5★ | função `julgarVersoes()` |
+| [aplicarMelhoriasSkill](#prompt-aplicarmelhoriasskill) | Etapa 6 | `GET /api/aplicar-melhorias/confirmar` |
+| [scoreAulaSkill](#prompt-scoreaulaskill) | Etapa 6 | função `julgarVersoes()` |
+| [realinharPlanoAulaSkill](#prompt-realinharplanoaulaskill) | Etapa 6 | `GET /api/aplicar-melhorias/confirmar` |
+| [qualidadeSkill](#prompt-qualidadeskill) | Etapa 7 | função `montarContextoQualidade()` |
+| [qualidadeModuloSkill](#prompt-qualidademoduloskill) | Etapa 7 | função `montarContextoQualidade()` |
+| [recursosAulaSkill](#prompt-recursosaulaskill) | Etapa 7 | função `conteudoParaInfraestrutura()` |
+| [perfilEgressoSkill](#prompt-perfilegressoskill) | Etapa 7 | `GET /api/ppc` |
+| [competenciasSkill](#prompt-competenciasskill) | Etapa 7 | `GET /api/ppc` |
+| [perfilDocenteSkill](#prompt-perfildocenteskill) | Etapa 7 | `GET /api/ppc` |
+| [infraestruturaSkill](#prompt-infraestruturaskill) | Etapa 7 | `GET /api/ppc` |
+| [ppcAssemblySkill](#prompt-ppcassemblyskill) | Etapa 7 | `GET /api/ppc` |
 
 ## Etapa 1 — Configuração, metodologia e ementa
 
-### metodologiaSkill
+### Prompt `metodologiaSkill`
 
 **Aplica-se a:** Etapa 1 — deriva a metodologia pedagógica adequada ao perfil do curso.
 
@@ -86,7 +86,9 @@ Responda com:
 {{bnccContext}}
 ```
 
-### ementaSkill
+---
+
+### Prompt `ementaSkill`
 
 **Aplica-se a:** Etapa 1 — ementa do curso em dois parágrafos objetivos.
 
@@ -126,7 +128,7 @@ Pré-requisitos do curso: {{preRequisitos}}
 
 ## Etapa 2 — Pesquisa web
 
-### pesquisaWebSkill
+### Prompt `pesquisaWebSkill`
 
 **Aplica-se a:** Etapa 2 — uma consulta de pesquisa web (Responses API + `web_search`). O campo `consulta` (de `planejarConsultasPesquisa`) define o foco; sem ele o prompt cobre o tema de forma geral.
 
@@ -162,7 +164,9 @@ Responda apenas sobre esse foco, de forma objetiva, e informe a fonte de cada af
 {{bnccContext}}
 ```
 
-### pesquisaFallbackSkill
+---
+
+### Prompt `pesquisaFallbackSkill`
 
 **Aplica-se a:** Pesquisa sem busca web, executada só por decisão do usuário após falha da busca. O resultado é rotulado como `sem_web` e não pode inventar fontes.
 
@@ -195,7 +199,9 @@ Forneça: principais tópicos do mercado, referências bibliográficas recomenda
 {{bnccContext}}
 ```
 
-### pesquisaModuloSkill
+---
+
+### Prompt `pesquisaModuloSkill`
 
 **Aplica-se a:** Pesquisa web focada em um módulo do plano de ensino (título, objetivos das aulas, nível e público). Alimenta o dossiê de fontes das aulas do módulo.
 
@@ -230,7 +236,7 @@ Forneça: conceitos-chave e terminologia correta, versões e ferramentas atuais,
 
 ## Etapa 2.5 — Curadoria de temas
 
-### extrairTopicosSkill
+### Prompt `extrairTopicosSkill`
 
 **Aplica-se a:** Curadoria de temas (Etapa 2.5) — extrai de uma consulta de pesquisa os tópicos relevantes para o curso, com descrição, evidência e URL da fonte.
 
@@ -261,7 +267,9 @@ Resultado da consulta:
 Responda com JSON: { "pesquisa_id": "{{pesquisa_id}}", "topicos": [...] }
 ```
 
-### consolidarCatalogoSkill
+---
+
+### Prompt `consolidarCatalogoSkill`
 
 **Aplica-se a:** Curadoria de temas (Etapa 2.5) — consolida os tópicos de todas as consultas num catálogo único. Temas citados nos objetivos do curso entram obrigatoriamente.
 
@@ -307,7 +315,7 @@ Tópicos por consulta:
 
 ## Etapa 3 — Plano de ensino
 
-### planoEnsinoSkill
+### Prompt `planoEnsinoSkill`
 
 **Aplica-se a:** Etapa 3 — plano de ensino com módulos, metodologia, avaliação e bibliografia, usando a pesquisa web e os temas aprovados na curadoria.
 
@@ -359,7 +367,7 @@ Cada tema aprovado deve aparecer em ao menos um módulo do plano de ensino.
 
 ## Etapa 4 — Plano de aulas
 
-### planLessonsSkill
+### Prompt `planLessonsSkill`
 
 **Aplica-se a:** Divide o curso em aulas. A resposta é JSON (`LessonMeta[]`: `titulo`, `modulo`, `objetivos`).
 
@@ -396,7 +404,9 @@ Responda SOMENTE com um JSON no formato exato:
 O array "aulas" deve conter exatamente 8 itens, em ordem lógica de progressão pedagógica e alinhados, em sequência, aos módulos do plano de ensino. O campo "modulo" é obrigatório e deve corresponder a um módulo realmente existente no plano de ensino (permite auditar a aderência ao currículo).
 ```
 
-### planoAulaSkill
+---
+
+### Prompt `planoAulaSkill`
 
 **Aplica-se a:** Etapa 4 — plano detalhado de uma aula: sequência didática e tempos.
 
@@ -452,7 +462,7 @@ Inclua: objetivos, pré-requisitos, sequência didática com tempos (abertura/de
 
 ## Etapa 5 — Conteúdo das aulas
 
-### roteiroAulaSkill
+### Prompt `roteiroAulaSkill`
 
 **Aplica-se a:** Etapa 5, 1ª passada — roteiro da aula em JSON: uma seção por objetivo, mais a síntese, com metas de palavras. Lido por `conteudo-secoes.parseRoteiroAula`.
 
@@ -511,7 +521,9 @@ Responda SOMENTE com este JSON:
 {{orientacoes}}
 ```
 
-### secaoConteudoSkill
+---
+
+### Prompt `secaoConteudoSkill`
 
 **Aplica-se a:** Etapa 5, 2ª passada — redige uma seção da aula, com o dossiê de fontes e um teto de saída por seção (não por aula inteira).
 
@@ -571,10 +583,15 @@ Resumo das seções já escritas (não repita o que já foi dito):
 SEÇÃO A REDIGIR AGORA: "{{secao.titulo}}" — {{secao.objetivo}}
 Meta: cerca de 2700 palavras. Escreva a seção COMPLETA, sem interrompê-la, e não escreva outras seções.
 
+## Orientações do Instrutor
+{{orientacoes}}
+
 Formato: comece exatamente com a linha "## {{secao.titulo}}". Depois use as subseções "### Fundamentação técnica" (definições, princípios, terminologia correta), "### Exemplos práticos" (exemplos, analogias e casos reais do mercado) e "### Erros comuns e pontos de atenção".
 ```
 
-### expandirSecaoSkill
+---
+
+### Prompt `expandirSecaoSkill`
 
 **Aplica-se a:** Expande uma seção que ficou abaixo da meta de palavras, sem repetir o que já existe.
 
@@ -605,7 +622,9 @@ Seção atual:
 {{orientacoes}}
 ```
 
-### conteudoSkill
+---
+
+### Prompt `conteudoSkill`
 
 **Aplica-se a:** Etapa 5 (modo legado, `CONTEUDO_MODO=unico`) — conteúdo técnico completo de uma aula em passada única. O modo padrão é por seções (`roteiroAulaSkill` + `secaoConteudoSkill`).
 
@@ -662,7 +681,7 @@ Para CADA objetivo listado, produza individualmente: fundamentação técnica ap
 
 ## Etapa 5★ — Revisão de qualidade
 
-### revisaoQualidadeSkill
+### Prompt `revisaoQualidadeSkill`
 
 **Aplica-se a:** Etapa 5★ — relatório de revisão de qualidade de uma aula, com rubrica de 5 critérios, comparação com os documentos de referência, sobreposição com outras aulas (Jaccard) e espaço para as anotações do revisor.
 
@@ -757,7 +776,9 @@ Liste em bullets curtos, UM POR LINHA, cada melhoria concreta proposta nesta rev
 ### Observações do Revisor
 ```
 
-### revisaoSecaoSkill
+---
+
+### Prompt `revisaoSecaoSkill`
 
 **Aplica-se a:** Avaliação de uma seção da aula (map-reduce), quando a aula não cabe numa chamada. Resposta em JSON com notas por critério.
 
@@ -812,7 +833,9 @@ Responda SOMENTE com este JSON:
 {{secao.texto}}
 ```
 
-### coerenciaGlobalSkill
+---
+
+### Prompt `coerenciaGlobalSkill`
 
 **Aplica-se a:** Checagem de coerência da aula completa quando o texto não cabe numa chamada: o juiz vê o resumo de todas as seções das duas versões. Resposta em JSON.
 
@@ -842,7 +865,7 @@ Responda SOMENTE com: {"original": N, "candidato": N}
 
 ## Etapa 6 — Aplicação de melhorias
 
-### aplicarMelhoriasSkill
+### Prompt `aplicarMelhoriasSkill`
 
 **Aplica-se a:** Etapa 6 — aplica as melhorias anotadas pelo revisor como PATCH POR SEÇÃO (`<<<SECAO: título>>>…<<<FIM_SECAO>>>`), em vez de reescrever a aula inteira; o título é copiado literalmente do original. `mergeSecoesConteudo` (server.js) funde o patch; resposta sem nenhum `<<<SECAO:` é tratada como reescrita integral. Usa o modelo econômico (ver o histórico no comentário acima).
 
@@ -897,7 +920,9 @@ Ao final da resposta (depois do(s) bloco(s) <<<SECAO:>>>, fora deles), adicione 
 Liste em bullets curtos cada melhoria aplicada. Um bullet por melhoria. Não inclua texto explicativo — apenas a melhoria em si. Se uma observação não foi aplicada, inclua um bullet indicando "Não aplicado: <motivo em uma frase>".
 ```
 
-### scoreAulaSkill
+---
+
+### Prompt `scoreAulaSkill`
 
 **Aplica-se a:** Julgamento pareado original × candidato, gate de aceite do ciclo de melhorias (capability `quality-scoring`). As duas versões vão no mesmo prompt para que o viés de calibração do modelo seja o mesmo nos dois julgamentos. Resposta em JSON estrito.
 
@@ -944,7 +969,9 @@ Seções alteradas nesta versão (foco da comparação; o restante é idêntico)
 {{textoCandidato}}
 ```
 
-### realinharPlanoAulaSkill
+---
+
+### Prompt `realinharPlanoAulaSkill`
 
 **Aplica-se a:** Etapa 6 — realinha a seção do plano de aula de uma aula com o conteúdo melhorado. Nunca altera ementa nem plano de ensino: extrapolações de escopo saem como linhas "> ⚠️ ALERTA DE ESCOPO:", que o servidor extrai para o relatório.
 
@@ -993,7 +1020,7 @@ REGRAS DE SAÍDA:
 
 ## Etapa 7 — Qualidade pedagógica e PPC
 
-### qualidadeSkill
+### Prompt `qualidadeSkill`
 
 **Aplica-se a:** Etapa 7 — relatório técnico-pedagógico do curso (7 seções, persona especialista), o Agente de Qualidade Pedagógica.
 
@@ -1064,7 +1091,9 @@ Lista de pontos a melhorar, cada um com: localização, problema identificado e 
 Lista ordenada por impacto pedagógico: o que ajustar, em qual etapa e por quê.
 ```
 
-### qualidadeModuloSkill
+---
+
+### Prompt `qualidadeModuloSkill`
 
 **Aplica-se a:** Etapa 7, 1ª fase do relatório técnico-pedagógico em duas fases: análise de um módulo a partir do conteúdo integral das aulas dele (ou do resumo de todas as seções).
 
@@ -1092,7 +1121,9 @@ Analise o módulo "{{modulo.titulo}}" do curso "{{config.nome}}" (público: {{co
 Produza uma análise com: (1) cobertura dos objetivos de cada aula, (2) pontos fortes, (3) lacunas e problemas — cada um com aula e seção afetadas, (4) coerência e progressão dentro do módulo, (5) aderência à carga horária e à proporção teórico/prático. Seja específico: cite aula e seção.
 ```
 
-### recursosAulaSkill
+---
+
+### Prompt `recursosAulaSkill`
 
 **Aplica-se a:** Extrai de uma aula o resumo e os recursos mencionados (ferramentas, software, hardware, materiais). Alimenta a infraestrutura do PPC quando o conteúdo completo não cabe numa chamada. Resposta em JSON.
 
@@ -1117,7 +1148,9 @@ Da aula "{{aulaTitulo}}" abaixo, extraia um resumo de 2 a 3 frases e a lista de 
 Responda SOMENTE com: {"resumo": "string", "recursos": ["string"]}
 ```
 
-### perfilEgressoSkill
+---
+
+### Prompt `perfilEgressoSkill`
 
 **Aplica-se a:** PPC — perfil do egresso do curso.
 
@@ -1146,7 +1179,9 @@ Ementa: {{ementa}}
 Plano de ensino (referência): {{planoEnsino}}
 ```
 
-### competenciasSkill
+---
+
+### Prompt `competenciasSkill`
 
 **Aplica-se a:** PPC — competências e habilidades desenvolvidas, com alinhamento à BNCC se ativo.
 
@@ -1180,7 +1215,9 @@ Organize em:
 4. **Alinhamento BNCC** (como cada item selecionado é desenvolvido no curso)
 ```
 
-### perfilDocenteSkill
+---
+
+### Prompt `perfilDocenteSkill`
 
 **Aplica-se a:** PPC — formação e experiência recomendadas para o professor.
 
@@ -1208,7 +1245,9 @@ Ementa: {{ementa}}
 Inclua: formação mínima recomendada, experiência prática exigida, competências pedagógicas necessárias e perfil comportamental desejado.
 ```
 
-### infraestruturaSkill
+---
+
+### Prompt `infraestruturaSkill`
 
 **Aplica-se a:** PPC — recursos, equipamentos e ambiente necessários ao curso.
 
@@ -1243,7 +1282,9 @@ Organize em:
 5. **Recursos para EaD** (se aplicável à modalidade)
 ```
 
-### ppcAssemblySkill
+---
+
+### Prompt `ppcAssemblySkill`
 
 **Aplica-se a:** Etapa 7 — monta o PPC formal com 12 seções numeradas a partir das partes geradas. Não se aplica a cursos regulados (SENAI/SENAC, MEC) — non-goal do projeto.
 

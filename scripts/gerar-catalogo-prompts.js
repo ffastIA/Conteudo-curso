@@ -10,7 +10,8 @@
  * - "usado em": as chamadas `skills.<nome>(` em server.js e a rota ou função que as contém;
  * - prompts: a própria skill executada com campos de exemplo, exibidos como `{{campo}}`.
  *
- * Uso: `node scripts/gerar-catalogo-prompts.js` (já incluído em `npm run docs`).
+ * Uso: `node scripts/gerar-catalogo-prompts.js` (já incluído em `npm run docs`). O teste
+ * `tests/unit/documentacao.test.js` falha se o arquivo gravado estiver desatualizado.
  * Não chama a OpenAI nem lê dados de projetos.
  */
 const fs = require('node:fs');
@@ -126,6 +127,11 @@ const cerca = (texto) => {
   return `${'`'.repeat(crases)}text\n${t}\n${'`'.repeat(crases)}`;
 };
 
+/**
+ * Monta o Markdown do catálogo de prompts a partir do código atual.
+ * @returns {string} Conteúdo de `docs/tutoriais/catalogo-de-prompts.md`.
+ */
+function gerarCatalogo() {
 const nomes = Object.keys(skills).filter(k => /Skill$/.test(k) && typeof skills[k] === 'function');
 const agrupados = new Set(GRUPOS.flatMap(([, lista]) => lista));
 const grupos = GRUPOS
@@ -133,7 +139,8 @@ const grupos = GRUPOS
   .concat([['Outros prompts', nomes.filter(n => !agrupados.has(n))]])
   .filter(([, lista]) => lista.length);
 
-const ancora = (n) => n.toLowerCase();
+// Âncora do título "Prompt `nome`" (o tema gera o id a partir do texto).
+const ancora = (n) => `prompt-${n.toLowerCase()}`;
 let md = `# Catálogo de prompts
 
 Todos os prompts que o sistema envia à OpenAI, agrupados pela etapa a que se aplicam.
@@ -144,7 +151,7 @@ Os campos entre \`{{chaves}}\` são preenchidos em tempo de execução com os da
 (ex.: \`{{nome}}\`, \`{{ementa}}\`, \`{{aula.titulo}}\`). Os blocos opcionais aparecem todos,
 como se cada campo estivesse preenchido. Números de exemplo: aula 1 de 8, 90 minutos, 40 horas.
 
-> Página gerada por \`scripts/gerar-catalogo-prompts.js\` a partir do código (${new Date().toISOString().slice(0, 10)}).
+> Página gerada por \`scripts/gerar-catalogo-prompts.js\` a partir do código.
 > Não edite à mão: altere a skill em \`skills.js\` e rode \`npm run docs\`.
 
 ## Resumo
@@ -160,8 +167,10 @@ for (const [titulo, lista] of grupos) {
 
 for (const [titulo, lista] of grupos) {
   md += `\n## ${titulo}\n`;
-  for (const n of lista) {
-    md += `\n### ${n}\n\n`;
+  lista.forEach((n, k) => {
+    // Linha separando um prompt do anterior (estilizada no site por customCss em jsdoc.json).
+    if (k > 0) md += '\n---\n';
+    md += `\n### Prompt \`${n}\`\n\n`;
     const desc = descricao(n);
     if (desc) md += `**Aplica-se a:** ${desc}\n\n`;
     const u = usos(n);
@@ -169,15 +178,24 @@ for (const [titulo, lista] of grupos) {
     let s;
     try { s = skills[n](parametrosDeExemplo()); } catch (err) {
       md += `_Não foi possível montar o exemplo deste prompt (${err.message})._\n`;
-      continue;
+      return;
     }
     md += `**Modelo padrão:** \`${s.model}\`${s.searchContextSize ? ` com busca web (contexto ${s.searchContextSize})` : ''}` +
       `${s.response_format ? ` · resposta em ${s.response_format.type === 'json_schema' ? 'JSON com schema' : 'JSON'}` : ''}\n\n`;
     md += `**Prompt de sistema**\n\n${cerca(s.system)}\n\n`;
     md += `**Prompt do usuário**\n\n${cerca(s.user)}\n`;
-  }
+  });
 }
 
-fs.mkdirSync(path.dirname(destino), { recursive: true });
-fs.writeFileSync(destino, md, 'utf-8');
-console.log(`Catálogo de prompts: ${nomes.length} prompts → ${path.relative(raiz, destino)}`);
+return md;
+}
+
+module.exports = { gerarCatalogo, DESTINO: destino };
+
+if (require.main === module) {
+  const md = gerarCatalogo();
+  fs.mkdirSync(path.dirname(destino), { recursive: true });
+  fs.writeFileSync(destino, md, 'utf-8');
+  const total = (md.match(/^### Prompt /gm) || []).length;
+  console.log(`Catálogo de prompts: ${total} prompts → ${path.relative(raiz, destino)}`);
+}

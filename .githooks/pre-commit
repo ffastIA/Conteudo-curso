@@ -1,0 +1,14 @@
+#!/bin/sh
+# Pre-commit da documentação técnica (ativado por `npm install`, script "prepare").
+# 1. Regenera o catálogo de prompts e o inclui no commit.
+# 2. Bloqueia o commit se houver função exportada sem JSDoc ou bloco JSDoc inválido.
+# Para pular em uma emergência: git commit --no-verify
+
+npm run --silent docs:prompts || exit 1
+git add docs/tutoriais/catalogo-de-prompts.md
+
+if ! npm run --silent lint:docs; then
+  echo ""
+  echo "Commit bloqueado: documente as funções apontadas acima (comentário JSDoc) e tente de novo."
+  exit 1
+fi

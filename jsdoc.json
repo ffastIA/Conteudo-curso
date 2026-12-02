@@ -38,6 +38,7 @@
     "readme": "README.md",
     "template": "node_modules/clean-jsdoc-theme",
     "siteName": "Gerador de Conteúdo Educacional — Documentação técnica",
-    "tutorials": "docs/tutoriais"
+    "tutorials": "docs/tutoriais",
+    "customCss": "/* Catálogo de prompts: título de cada prompt maior, linha separando um prompt do outro e quebra de linha nos prompts longos (sem rolagem horizontal) */ h3[id^='prompt-'] { font-size: 1.75rem; line-height: 2.25rem; font-weight: 600; margin-top: 0.5rem; } hr:has(+ h3[id^='prompt-']) { border: 0; border-top: 2px solid var(--clean-fg-muted); opacity: 0.45; margin: 3rem 0 1.5rem; } main pre, main pre code { white-space: pre-wrap; overflow-wrap: anywhere; }"
   }
 }

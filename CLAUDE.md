@@ -8,6 +8,9 @@ código §8, gaps priorizados §9, non-goals §10).
 - `npm test` — suíte Jest (deve ficar verde antes e depois de qualquer mudança)
 - `npm run test:coverage` — cobertura com gate de 70% de linhas
 - `node server.js` — sobe em http://localhost:3000 (requer `.env`, ver `.env.example`)
+- `npm run lint:docs` — confere os comentários JSDoc (deve terminar sem avisos)
+- `npm run docs` — regenera o catálogo de prompts e o site da documentação (`docs/api`);
+  `npm run docs:ver` abre o site em http://localhost:4000
 
 ## Regras que sempre se aplicam (resumo do PROJECT.md §8/§10)
 - Nenhuma dependência npm nova sem aprovação explícita.
@@ -17,6 +20,21 @@ código §8, gaps priorizados §9, non-goals §10).
 - Commits em português.
 - Non-goals permanentes: códigos BNCC específicos, certificação oficial,
   PPC regulado (SENAI/SENAC/MEC), multi-tenancy/autenticação, WebSockets.
+
+## Documentação (obrigatória em todo código novo ou alterado)
+- Ao terminar qualquer mudança de código, use a skill `finalizar-mudanca`
+  (ou `/finalizar-mudanca`): ela roda `npm run lint:docs`, `npm run docs` e
+  `npm test` e só dá a tarefa por concluída com tudo verde.
+- Toda função, skill ou constante exportada nova ou alterada leva comentário JSDoc
+  em português: descrição (o quê e por quê), `@param`, `@returns` e `@example`
+  quando ajudar. Ao mudar a assinatura ou o comportamento, atualize o comentário.
+- Arquivo novo começa com um bloco `@module` descrevendo o seu papel.
+- Skill nova em `skills.js`: inclua-a em um grupo de `GRUPOS` em
+  `scripts/gerar-catalogo-prompts.js` (senão ela cai em "Outros prompts").
+- Ao terminar uma mudança, rode `npm run docs` e inclua
+  `docs/tutoriais/catalogo-de-prompts.md` no commit. O teste
+  `tests/unit/documentacao.test.js` falha se faltar comentário ou se o catálogo
+  estiver desatualizado; o hook de pre-commit (`.githooks/pre-commit`) faz o mesmo.
 
 ## Mudanças de funcionalidade
 Propostas via workflow OpenSpec (`openspec/`) — ver PROJECT.md §11.
