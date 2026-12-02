@@ -2425,6 +2425,21 @@ app.post('/api/orientacoes', (req, res) => {
 // ── GET /api/aulas — lista aulas do plano para seleção de preview ────────────
 app.get('/api/aulas', (req, res) => {
   const sess = getSession(req, res);
+  // Restauração lazy: quando sess.aulas não está em memória (p.ex. após reinício do
+  // servidor), tenta recuperar de projeto.json e, se necessário, dos arquivos de conteúdo.
+  if (!sess.aulas?.length && sess.config?.nome) {
+    try {
+      const p = JSON.parse(fs.readFileSync(path.join(courseScrDir(sess), 'projeto.json'), 'utf-8'));
+      if (p.aulas?.length) {
+        sess.aulas = p.aulas;
+        if (p.config) Object.assign(sess.config, p.config);
+      }
+    } catch { /* projeto.json ausente ou corrompido */ }
+    if (!sess.aulas?.length) {
+      const reconstruidas = reconstruirAulasApartirDosArquivos(sess);
+      if (reconstruidas.length) sess.aulas = reconstruidas;
+    }
+  }
   if (!sess.aulas?.length) return res.json({ aulas: [] });
   res.json({ aulas: sess.aulas.map((a, i) => ({ idx: i, titulo: a.titulo || `Aula ${i + 1}` })) });
 });

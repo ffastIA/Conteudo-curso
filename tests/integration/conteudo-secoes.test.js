@@ -519,6 +519,35 @@ describe('GET /api/aulas', () => {
     expect(res.status).toBe(200);
     expect(res.body.aulas).toEqual([]);
   });
+
+  test('restaura aulas do projeto.json quando sess.aulas está nulo', async () => {
+    const ag = request.agent(app);
+    await ag.post('/api/config').send({ ...CONFIG, pastaProjeto: PASTA });
+    fs.mkdirSync(SCR, { recursive: true });
+    fs.writeFileSync(
+      path.join(SCR, 'projeto.json'),
+      JSON.stringify({
+        config: CONFIG,
+        aulas: [
+          { titulo: 'Aula de JS', modulo: 'Módulo 1', objetivos: 'Aprender JS' },
+          { titulo: 'Aula de CSS', modulo: 'Módulo 2', objetivos: 'Aprender CSS' },
+        ],
+      }),
+      'utf-8'
+    );
+    const res = await ag.get('/api/aulas');
+    expect(res.status).toBe(200);
+    expect(res.body.aulas.length).toBe(2);
+    expect(res.body.aulas[0].titulo).toBe('Aula de JS');
+    expect(res.body.aulas[1].titulo).toBe('Aula de CSS');
+  });
+
+  test('retorna [] quando sess.config.nome está ausente (sessão completamente vazia)', async () => {
+    const ag = request.agent(app);
+    const res = await ag.get('/api/aulas');
+    expect(res.status).toBe(200);
+    expect(res.body.aulas).toEqual([]);
+  });
 });
 
 describe('preview com aulaIdx (GET /api/conteudo?preview=1&aulaIdx=N)', () => {

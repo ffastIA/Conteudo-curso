@@ -99,6 +99,23 @@ O sistema SHALL permitir ao usuário escolher qual aula deseja usar como exemplo
 - THEN o servidor retorna { aulas: [ { idx, titulo }, ... ] }
 - AND cada item contém o índice (idx) e o título (titulo) da aula
 
+#### Scenario: GET /api/aulas restaura aulas do disco quando sessão está vazia
+- WHEN o cliente chama GET /api/aulas
+- AND sess.aulas está vazio ou nulo
+- AND sess.config.nome está configurado (projeto carregado na sessão)
+- AND projeto.json no disco contém uma lista de aulas
+- THEN o servidor restaura sess.aulas a partir de projeto.json
+- AND retorna { aulas: [ { idx, titulo }, ... ] } com as aulas restauradas
+- AND o modal de seleção exibe as aulas corretamente
+
+#### Scenario: GET /api/aulas restaura aulas via reconstrução quando projeto.json não tem aulas
+- WHEN o cliente chama GET /api/aulas
+- AND sess.aulas está vazio
+- AND sess.config.nome está configurado
+- AND projeto.json não contém aulas mas existem arquivos aula*_conteudo.txt no disco
+- THEN o servidor reconstrói sess.aulas a partir dos arquivos de conteúdo
+- AND retorna a lista reconstruída
+
 #### Scenario: Novo Exemplo reabre o modal de seleção
 - WHEN o usuário clica em "Gerar Novo Exemplo"
 - THEN o modal de seleção de aula é exibido novamente
