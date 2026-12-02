@@ -1221,7 +1221,7 @@ document.getElementById('btnPrevisualizar').addEventListener('click', () => {
   abrirModalSelecionarAula((idx) => executarPreview(idx));
 });
 document.getElementById('btnConteudo').addEventListener('click', () => {
-  if (precisaPreview()) executarPreview();
+  if (precisaPreview()) abrirModalSelecionarAula((idx) => executarPreview(idx));
   else executarConteudo();
 });
 document.getElementById('btnConteudoRefazer').addEventListener('click', () => {
