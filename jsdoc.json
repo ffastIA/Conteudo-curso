@@ -1,0 +1,42 @@
+{
+  "source": {
+    "include": [
+      "server.js",
+      "skills.js",
+      "conteudo-secoes.js",
+      "fundamentacao.js",
+      "avaliacao.js",
+      "observabilidade.js",
+      "custo.js",
+      "orcamento.js",
+      "pesquisa-cache.js",
+      "logger.js",
+      "docx-markdown.js",
+      "bncc-data.js",
+      "config/modelos.js",
+      "public/app.js",
+      "public/markdown.js",
+      "public/orcamento.js"
+    ],
+    "includePattern": "\\.js$"
+  },
+  "plugins": [
+    "plugins/markdown"
+  ],
+  "markdown": {
+    "hardwrap": false
+  },
+  "templates": {
+    "cleverLinks": true,
+    "default": {
+      "useLongnameInNav": true
+    }
+  },
+  "opts": {
+    "destination": "docs/api",
+    "encoding": "utf8",
+    "readme": "README.md",
+    "template": "node_modules/clean-jsdoc-theme",
+    "siteName": "Gerador de Conteúdo Educacional — Documentação técnica"
+  }
+}

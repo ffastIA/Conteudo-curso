@@ -9,7 +9,9 @@
     "test": "jest",
     "test:coverage": "jest --coverage",
     "env:encrypt": "node scripts/env-crypto.js encrypt",
-    "env:decrypt": "node scripts/env-crypto.js decrypt"
+    "env:decrypt": "node scripts/env-crypto.js decrypt",
+    "docs": "jsdoc -c jsdoc.json",
+    "lint:docs": "eslint ."
   },
   "dependencies": {
     "cookie-parser": "^1.4.6",
@@ -22,7 +24,11 @@
     "uuid": "^9.0.0"
   },
   "devDependencies": {
+    "clean-jsdoc-theme": "^5.3.0",
+    "eslint": "^10.16.0",
+    "eslint-plugin-jsdoc": "^65.6.3",
     "jest": "^30.4.2",
+    "jsdoc": "^4.0.5",
     "supertest": "^7.2.2"
   }
 }

@@ -43,3 +43,6 @@ Thumbs.db
 
 # Última pasta escolhida no seletor nativo (estado local)
 .ultima-pasta.json
+
+# Documentação técnica gerada pelo JSDoc (npm run docs)
+docs/api/
