@@ -1107,9 +1107,11 @@ function precisaPreview() {
 
 /**
  * Gera a prévia de uma aula para aprovação do instrutor antes da geração completa.
+ * Antes, grava as orientações do instrutor no servidor (`POST /api/orientacoes`).
+ * @param {number} [aulaIdx=0] - Índice 0-based da aula usada na prévia.
  * @returns {Promise<void>}
  */
-async function executarPreview() {
+async function executarPreview(aulaIdx = 0) {
   const orientacoesVal = (document.getElementById('orientacoes')?.value || '').trim();
   try {
     await fetch('/api/orientacoes', {
@@ -1127,7 +1129,7 @@ async function executarPreview() {
     return;
   }
   const logPanel = initLog('logPreview');
-  streamSSE('/api/conteudo?preview=1', {
+  streamSSE(`/api/conteudo?preview=1&aulaIdx=${aulaIdx}`, {
     logPanel,
     resultEl: 'resultPreview',
     onDone(_texto, msg) {
@@ -1181,8 +1183,42 @@ async function executarConteudo({ aulas = null, refazer = false } = {}) {
   });
 }
 
+async function abrirModalSelecionarAula(onSelect) {
+  let aulas = [];
+  try {
+    const r = await fetch('/api/aulas');
+    const data = await r.json();
+    aulas = data.aulas || [];
+  } catch { /* ignora erro de rede */ }
+
+  if (aulas.length <= 1) {
+    onSelect(0);
+    return;
+  }
+
+  const modal = document.getElementById('modalSelecionarAula');
+  const lista = document.getElementById('listaAulasPreview');
+  lista.innerHTML = '';
+  aulas.forEach(({ idx, titulo }) => {
+    const btn = document.createElement('button');
+    btn.className = 'btn btn-ghost';
+    btn.style.cssText = 'text-align:left;justify-content:flex-start;padding:10px 14px;border:1px solid #e0e0e6;border-radius:8px';
+    btn.textContent = `Aula ${idx + 1} — ${titulo}`;
+    btn.addEventListener('click', () => {
+      modal.style.display = 'none';
+      onSelect(idx);
+    });
+    lista.appendChild(btn);
+  });
+  modal.style.display = 'flex';
+}
+
+document.getElementById('btnCancelarModalAula').addEventListener('click', () => {
+  document.getElementById('modalSelecionarAula').style.display = 'none';
+});
+
 document.getElementById('btnPrevisualizar').addEventListener('click', () => {
-  executarPreview();
+  abrirModalSelecionarAula((idx) => executarPreview(idx));
 });
 document.getElementById('btnConteudo').addEventListener('click', () => {
   if (precisaPreview()) executarPreview();
@@ -1208,7 +1244,7 @@ document.getElementById('btnAprovarPreview').addEventListener('click', async () 
 
 document.getElementById('btnNovoExemplo').addEventListener('click', () => {
   state._previewFullText = '';
-  executarPreview();
+  abrirModalSelecionarAula((idx) => executarPreview(idx));
 });
 
 document.getElementById('btnPularPreview').addEventListener('click', () => {

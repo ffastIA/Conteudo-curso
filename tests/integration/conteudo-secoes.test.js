@@ -501,6 +501,62 @@ describe('POST /api/orientacoes', () => {
   });
 });
 
+describe('GET /api/aulas', () => {
+  test('retorna lista de aulas com idx e titulo após plano gerado', async () => {
+    const ag = await sessaoComPlano();
+    const res = await ag.get('/api/aulas');
+    expect(res.status).toBe(200);
+    expect(Array.isArray(res.body.aulas)).toBe(true);
+    expect(res.body.aulas.length).toBeGreaterThan(0);
+    expect(typeof res.body.aulas[0].idx).toBe('number');
+    expect(typeof res.body.aulas[0].titulo).toBe('string');
+  });
+
+  test('retorna aulas vazio se plano não foi gerado', async () => {
+    const ag = request.agent(app);
+    await ag.post('/api/config').send({ ...CONFIG, pastaProjeto: PASTA });
+    const res = await ag.get('/api/aulas');
+    expect(res.status).toBe(200);
+    expect(res.body.aulas).toEqual([]);
+  });
+});
+
+describe('preview com aulaIdx (GET /api/conteudo?preview=1&aulaIdx=N)', () => {
+  test('preview com aulaIdx=0 funciona igual ao preview padrão', async () => {
+    const ag = await sessaoComPlano();
+    OpenAI.__setResponses([ROTEIRO, SEC1, SEC2, SEC3]);
+
+    const eventos = await sse(ag, '/api/conteudo?preview=1&aulaIdx=0');
+
+    const done = eventos.find(e => e.type === 'done');
+    expect(done).toBeDefined();
+    expect(done.preview).toBe(true);
+    expect(typeof done.fullText).toBe('string');
+  });
+
+  test('aulaIdx fora do range usa aula 0 sem erro', async () => {
+    const ag = await sessaoComPlano();
+    OpenAI.__setResponses([ROTEIRO, SEC1, SEC2, SEC3]);
+
+    const eventos = await sse(ag, '/api/conteudo?preview=1&aulaIdx=999');
+
+    const done = eventos.find(e => e.type === 'done');
+    expect(done).toBeDefined();
+    expect(done.preview).toBe(true);
+  });
+
+  test('aulaIdx é ignorado sem preview=1', async () => {
+    const ag = await sessaoComPlano();
+    OpenAI.__setResponses([ROTEIRO, SEC1, SEC2, SEC3, ROTEIRO, SEC1, SEC2, SEC3]);
+
+    // sem preview, não persiste conforme o comportamento de preview — mas não deve dar erro
+    const eventos = await sse(ag, '/api/conteudo?aulaIdx=0');
+    expect(eventos.some(e => e.type === 'done')).toBe(true);
+    const done = eventos.find(e => e.type === 'done');
+    expect(done?.preview).toBeUndefined();
+  });
+});
+
 describe('aprovação do preview (POST /api/conteudo/preview/aprovar)', () => {
   test('grava preview_aprovado.txt em scr/', async () => {
     const ag = await sessaoComPlano();

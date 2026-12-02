@@ -101,6 +101,7 @@ Acesse: [http://localhost:3000](http://localhost:3000)
 | GET    | `/api/plano-ensino`                     | SSE — gera plano de ensino (requer catálogo de curadoria) |
 | GET    | `/api/plano-aula`                       | SSE — gera plano de aulas, retomável (`?refazer=1`)     |
 | GET    | `/api/conteudo`                         | SSE — conteúdo por aula (`?aulas=N`, `?refazer=1`, `?preview=1`) |
+| GET    | `/api/aulas`                            | Lista aulas do plano (`[{ idx, titulo }]`) para seleção de preview              |
 | POST   | `/api/orientacoes`                      | Atualiza orientações do instrutor na sessão (sem re-submeter o config completo) |
 | POST   | `/api/conteudo/preview/aprovar`         | Persiste aprovação do preview em `projeto.json` e `scr/preview_aprovado.txt` |
 | GET    | `/api/estimativa`                       | Tokens e custo estimados antes de uma etapa pesada      |

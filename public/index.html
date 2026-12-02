@@ -615,5 +615,16 @@
     </div>
   </div>
 </div>
+<!-- ── Modal seleção de aula para preview ── -->
+<div id="modalSelecionarAula" style="display:none;position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center">
+  <div style="background:#fff;border-radius:12px;padding:28px 32px;max-width:520px;width:94%;max-height:80vh;overflow-y:auto;box-shadow:0 8px 32px rgba(0,0,0,.18)">
+    <h3 style="margin:0 0 8px;font-size:1.1rem">Escolha a aula para simular</h3>
+    <p style="font-size:.85rem;color:#666;margin:0 0 16px">Selecione qual aula deseja usar como exemplo de estilo e orientações.</p>
+    <div id="listaAulasPreview" style="display:flex;flex-direction:column;gap:6px;margin-bottom:20px"></div>
+    <div class="btn-row" style="justify-content:flex-end;gap:8px">
+      <button id="btnCancelarModalAula" class="btn btn-ghost btn-sm">Cancelar</button>
+    </div>
+  </div>
+</div>
 </body>
 </html>

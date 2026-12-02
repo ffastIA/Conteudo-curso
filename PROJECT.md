@@ -52,7 +52,7 @@ editado), `POST /api/export/:step` (exportar qualquer etapa),
 `POST /api/finalizar-conteudo` e `GET /api/dev/seed` (dados de exemplo, só
 com `ENABLE_DEV_SEED=true`).
 
-**Contagem de endpoints:** `server.js` registra 36 handlers (35 sempre ativos
+**Contagem de endpoints:** `server.js` registra 37 handlers (36 sempre ativos
 mais `/api/dev/seed`, condicional). Reproduza com
 `grep -cE "^\s*app\.(get|post|put|delete|patch)\(" server.js`. Um teste
 (`tests/unit/docs-sincronizadas.test.js`) falha se este número, o cookie ou a
@@ -109,7 +109,7 @@ estimativa de custo e no painel de observabilidade.
 ### 3.3 Mapa de arquivos
 
 ```
-server.js          — Express + 36 handlers REST/SSE + DOCX builder + persistência
+server.js          — Express + 37 handlers REST/SSE + DOCX builder + persistência
 skills.js          — 28 skills de prompt ({model, system, user})
 bncc-data.js       — 400+ competências/habilidades BNCC (EF1, EF2, EM)
 conteudo-secoes.js — geração do conteúdo por seções (roteiro da aula, seções, estado completa/curta/incompleta)
@@ -423,6 +423,7 @@ ${pedagCtxBlock(metodologia, bnccContext)}`
 - **Persistência dupla** em toda etapa que gera conteúdo: `.txt` (memória) + `.docx` (entregável)
 - **Sem truncamento por caracteres** ao montar prompts a partir de artefatos já gerados: respeite o orçamento de tokens (`avaliacao.js`) e, se não couber, divida por seção
 - **Commits em português**
+- **Código documentado**: toda função/skill exportada nova ou alterada leva JSDoc em português; `npm test` falha se faltar comentário ou se o catálogo de prompts (`docs/tutoriais/catalogo-de-prompts.md`, gerado por `npm run docs`) estiver desatualizado
 
 ---
 

@@ -2422,6 +2422,13 @@ app.post('/api/orientacoes', (req, res) => {
   res.json({ ok: true });
 });
 
+// ── GET /api/aulas — lista aulas do plano para seleção de preview ────────────
+app.get('/api/aulas', (req, res) => {
+  const sess = getSession(req, res);
+  if (!sess.aulas?.length) return res.json({ aulas: [] });
+  res.json({ aulas: sess.aulas.map((a, i) => ({ idx: i, titulo: a.titulo || `Aula ${i + 1}` })) });
+});
+
 // ── GET /api/search (SSE) ───────────────────────────────────────────────────
 // Pesquisa web real em 4–5 consultas focadas (mercado, ferramentas/documentação,
 // referências didáticas, certificações e, com BNCC ativa, referências
@@ -4367,7 +4374,12 @@ app.get('/api/conteudo', async (req, res) => {
     const refazer = req.query.refazer === '1';
     const preview = req.query.preview === '1';
     if (!preview && alvo) restoreConteudoPorAula(sess); // preserva o conteúdo já gravado das demais aulas
-    if (preview) alvo = new Set([0]); // preview: apenas aula 1, sem persistência
+    if (preview) {
+      const aulaIdxParam = parseInt(req.query.aulaIdx, 10);
+      const aulaIdx = Number.isFinite(aulaIdxParam) && aulaIdxParam >= 0 && aulaIdxParam < aulas.length
+        ? aulaIdxParam : 0;
+      alvo = new Set([aulaIdx]); // preview: apenas a aula escolhida, sem persistência
+    }
     if (refazer) sess.estadoAulas = {};
     sess.estadoAulas = sess.estadoAulas || {};
     const metaPalavrasAula = conteudoSecoes.estimarMetaPalavrasAula({ duracao, nivel });
