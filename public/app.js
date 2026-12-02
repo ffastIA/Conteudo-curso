@@ -1239,7 +1239,8 @@ document.getElementById('btnAprovarPreview').addEventListener('click', async () 
   } catch { /* aprovação persiste localmente mesmo se a gravação falhar */ }
   state.previewAprovado = { orientacoes: (document.getElementById('orientacoes')?.value || '').trim() };
   document.getElementById('previewCard').style.display = 'none';
-  executarConteudo();
+  const temAulasCompletas = Object.values(state.estadoAulas || {}).some(e => ['completa', 'curta'].includes(e.estado));
+  executarConteudo(temAulasCompletas ? { refazer: true } : {});
 });
 
 document.getElementById('btnNovoExemplo').addEventListener('click', () => {

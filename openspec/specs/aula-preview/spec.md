@@ -28,6 +28,19 @@ O sistema SHALL gerar uma pré-visualização da primeira aula via SSE antes de 
 - AND exibe botões "Aprovar e Gerar Todas as Aulas", "Gerar Novo Exemplo", "Pular Prévia"
 - AND a geração completa só é iniciada após o usuário clicar em um dos botões de aprovação
 
+#### Scenario: Aprovação com aulas existentes força regeneração completa
+- WHEN o usuário clica em "Aprovar e Gerar Todas as Aulas"
+- AND `state.estadoAulas` contém pelo menos uma aula com estado `completa` ou `curta`
+- THEN a UI chama `GET /api/conteudo?refazer=1` em vez de `GET /api/conteudo`
+- AND todas as aulas são regeneradas com as orientações atuais
+- AND o comportamento é equivalente a clicar em "Refazer Tudo"
+
+#### Scenario: Aprovação sem aulas existentes usa geração normal
+- WHEN o usuário clica em "Aprovar e Gerar Todas as Aulas"
+- AND `state.estadoAulas` está vazio (primeira geração)
+- THEN a UI chama `GET /api/conteudo` sem `refazer=1`
+- AND o comportamento de geração normal é preservado
+
 #### Scenario: Múltiplas tentativas de preview
 - WHEN o usuário clica em "Gerar Novo Exemplo"
 - THEN um novo preview é gerado chamando novamente `GET /api/conteudo?preview=1`
