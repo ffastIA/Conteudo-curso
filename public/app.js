@@ -1181,6 +1181,9 @@ async function executarConteudo({ aulas = null, refazer = false } = {}) {
   });
 }
 
+document.getElementById('btnPrevisualizar').addEventListener('click', () => {
+  executarPreview();
+});
 document.getElementById('btnConteudo').addEventListener('click', () => {
   if (precisaPreview()) executarPreview();
   else executarConteudo();
