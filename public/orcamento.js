@@ -1,3 +1,11 @@
+/**
+ * @module public/orcamento
+ * @description Orçamento e custo na interface (navegador): painel com saldo, gasto
+ * por etapa, perfil, modelos por papel e consumo; decisão do usuário depois de uma
+ * pausa por orçamento ou de um disparo do disjuntor; e confirmação quando a
+ * estimativa passa do saldo restante. Tudo via HTTP/SSE; a tela não guarda estado
+ * além do que `GET /api/orcamento` devolve.
+ */
 'use strict';
 
 // Orçamento e custo na interface (change governanca-de-custo): painel com saldo, gasto por
@@ -7,7 +15,17 @@
 
 const orcamentoUI = { estado: null, resolver: null };
 
+/**
+ * Escapa os caracteres especiais de HTML.
+ * @param {*} s
+ * @returns {string}
+ */
 const orcEsc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+/**
+ * Formata um valor em US$ (mais casas para valores pequenos); `—` se vazio.
+ * @param {?number} n
+ * @returns {string}
+ */
 const orcUsd = (n) => (n === null || n === undefined || !Number.isFinite(Number(n))
   ? '—'
   : 'US$ ' + Number(n).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: Math.abs(Number(n)) < 1 ? 4 : 2 }));
@@ -21,6 +39,13 @@ const ROTULO_MOTIVO = {
   limite_ciclos: 'o perfil de custo atingiu o máximo de ciclos de melhoria'
 };
 
+/**
+ * Faz uma requisição JSON à API do servidor.
+ * @param {string} rota - Ex.: `/api/orcamento`.
+ * @param {RequestInit} [opcoes] - Opções do `fetch`.
+ * @returns {Promise<Object>} Corpo da resposta.
+ * @throws {Error} Com a mensagem `error` do servidor quando a resposta não é 2xx.
+ */
 async function orcFetch(rota, opcoes) {
   const r = await fetch(rota, opcoes);
   const corpo = await r.json().catch(() => ({}));
@@ -28,7 +53,10 @@ async function orcFetch(rota, opcoes) {
   return corpo;
 }
 
-// Papéis de modelo (change selecao-de-modelo-na-tela): rótulo na tela, na ordem do pipeline.
+/**
+ * Rótulo de cada papel de modelo na tela, na ordem do pipeline.
+ * @type {Object<string, string>}
+ */
 const ROTULOS_PAPEL = {
   pesquisa: 'Pesquisa web',
   resumos: 'Resumos, roteiros e planos (demais etapas)',
@@ -37,6 +65,11 @@ const ROTULOS_PAPEL = {
   juiz: 'Juiz final'
 };
 
+/**
+ * HTML dos seletores de modelo por papel (só modelos permitidos; vazio = padrão do perfil).
+ * @param {Object} e - Estado de `GET /api/orcamento`.
+ * @returns {string}
+ */
 function orcSelectModelos(e) {
   const linhas = Object.entries(ROTULOS_PAPEL).map(([papel, rotulo]) => {
     const permitidos = e.modelosDisponiveis?.[papel] || [];
@@ -51,11 +84,22 @@ function orcSelectModelos(e) {
   return `<fieldset class="orcamento-modelos"><legend>Modelos da OpenAI (por papel)</legend>${linhas.join('')}</fieldset>`;
 }
 
+/**
+ * HTML do seletor de perfil de custo.
+ * @param {Object} e - Estado de `GET /api/orcamento`.
+ * @param {string} id - `id` do elemento `select`.
+ * @returns {string}
+ */
 function orcSelectPerfis(e, id) {
   return `<select id="${id}">${e.perfis.map(p => `<option value="${orcEsc(p.id)}"${p.id === e.perfil.id ? ' selected' : ''}>${orcEsc(p.rotulo)}</option>`).join('')}</select>`;
 }
 
 // ── Emblema do cabeçalho e painel ───────────────────────────────────────────
+/**
+ * Busca o estado do orçamento e o consumo e atualiza o emblema do cabeçalho e o painel.
+ * Falhas de rede são ignoradas (o painel é informativo).
+ * @returns {Promise<void>}
+ */
 async function atualizarOrcamento() {
   try {
     orcamentoUI.estado = await orcFetch('/api/orcamento');
@@ -78,13 +122,22 @@ const orcTarifa = (n) => (n === null || n === undefined ? '—' : Number(n).toLo
 const orcBrl = (n) => (n === null || n === undefined ? '' : Number(n).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
 const orcValor = (usd, brl) => (brl === null || brl === undefined ? orcUsd(usd) : `${orcUsd(usd)} · ${orcBrl(brl)}`);
 
-// Valor em US$ ao lado dos tokens no cabeçalho; sem consumo valorado mostra só os tokens.
+/**
+ * Mostra o valor em US$ (e R$, se houver cotação) ao lado do contador de tokens do cabeçalho.
+ * @param {Object} c - Relatório de `GET /api/consumo`.
+ */
 function renderValorContador(c) {
   const el = document.getElementById('tokenValor');
   if (!el) return;
   el.textContent = c && c.totalUsd > 0 ? ` · ${orcValor(c.totalUsd, c.totalBrl)}` : '';
 }
 
+/**
+ * Tabela HTML do consumo quebrado por etapa ou por dia.
+ * @param {string} rotuloColuna - Título da primeira coluna.
+ * @param {Object<string, Object>} mapa - Consumo por chave.
+ * @returns {string}
+ */
 function orcQuebra(rotuloColuna, mapa) {
   const linhas = Object.entries(mapa || {}).sort(([a], [b]) => a.localeCompare(b));
   if (!linhas.length) return '';
@@ -93,6 +146,12 @@ function orcQuebra(rotuloColuna, mapa) {
     `</tbody></table>`;
 }
 
+/**
+ * Monta o HTML da seção de consumo do painel: tokens por modelo, tarifa, valor e avisos
+ * (consumo parcial, divergência com o gasto registrado, modelos sem preço).
+ * @param {?Object} c - Relatório de `GET /api/consumo`.
+ * @returns {string} HTML da seção (vazio sem relatório).
+ */
 function renderConsumo(c) {
   const titulo = '<h3 class="orcamento-subtitulo">Consumo do projeto</h3>';
   if (!c) return '';
@@ -115,6 +174,10 @@ function renderConsumo(c) {
     `<p class="field-hint">Valor = tokens × tarifa de config/precos-modelos.json (vigência ${orcEsc(c.vigenciaPrecos || '—')}), em ${orcEsc(c.moeda)}. Conferência interna; a cobrança real é a da página de uso da OpenAI.${c.cambio ? ` Reais pela cotação de US$ 1 = ${orcBrl(c.cambio.usdBrl)}${c.cambio.data ? ` (${orcEsc(c.cambio.data)})` : ''}, de config/cambio.json.` : ''}</p>`;
 }
 
+/**
+ * Atualiza o emblema de orçamento do cabeçalho (gasto, saldo, pausa ou disjuntor).
+ * @param {Object} e - Estado de `GET /api/orcamento`.
+ */
 function renderEmblemaOrcamento(e) {
   const el = document.getElementById('orcamentoResumo');
   const btn = document.getElementById('btnOrcamento');
@@ -128,6 +191,10 @@ function renderEmblemaOrcamento(e) {
   btn.classList.toggle('orcamento-alerta', !!pendente);
 }
 
+/**
+ * Renderiza o painel de orçamento: tetos por escopo, perfil, modelos e alertas.
+ * @param {Object} e - Estado de `GET /api/orcamento`.
+ */
 function renderPainelOrcamento(e) {
   const corpo = document.getElementById('orcamentoCorpo');
   if (!corpo) return;
@@ -159,6 +226,10 @@ function renderPainelOrcamento(e) {
   document.getElementById('btnSalvarOrcamento').addEventListener('click', salvarOrcamento);
 }
 
+/**
+ * Envia os tetos, o perfil e os modelos escolhidos no painel (`POST /api/orcamento`).
+ * @returns {Promise<void>}
+ */
 async function salvarOrcamento() {
   const num = (id) => {
     const v = document.getElementById(id).value.trim();
@@ -186,11 +257,17 @@ async function salvarOrcamento() {
   }
 }
 
+/**
+ * Abre o painel de orçamento e atualiza os dados.
+ */
 function abrirPainelOrcamento() {
   document.getElementById('orcamentoOverlay').style.display = 'flex';
   atualizarOrcamento();
 }
 
+/**
+ * Fecha o painel de orçamento (resolve uma decisão pendente como "não seguir").
+ */
 function fecharPainelOrcamento() {
   document.getElementById('orcamentoOverlay').style.display = 'none';
   document.getElementById('orcamentoDecisao').style.display = 'none';
@@ -199,8 +276,14 @@ function fecharPainelOrcamento() {
   if (r) r(false);
 }
 
-// ── Decisões do usuário (pausa, disjuntor, estimativa acima do saldo) ───────
-// Mostra o bloco de decisão no painel e devolve uma promessa (true = seguir; false = não).
+/**
+ * Mostra o bloco de decisão no painel.
+ * @param {Object} decisao
+ * @param {string} decisao.titulo
+ * @param {string} decisao.mensagem
+ * @param {string} decisao.controles - HTML dos botões de decisão.
+ * @returns {Promise<boolean>} `true` para seguir, `false` para não seguir.
+ */
 function mostrarDecisaoOrcamento({ titulo, mensagem, controles }) {
   const caixa = document.getElementById('orcamentoDecisao');
   caixa.innerHTML = `<h3>${orcEsc(titulo)}</h3><p>${orcEsc(mensagem)}</p><div class="orcamento-decisao-acoes">${controles}</div><p id="orcamentoDecisaoMsg" class="field-hint"></p>`;
@@ -209,6 +292,11 @@ function mostrarDecisaoOrcamento({ titulo, mensagem, controles }) {
   return new Promise(resolver => { orcamentoUI.resolver = resolver; });
 }
 
+/**
+ * Resolve a decisão pendente e atualiza o painel.
+ * @param {boolean} valor - Resultado da decisão.
+ * @param {string} [mensagem] - Mensagem exibida no painel.
+ */
 function concluirDecisao(valor, mensagem) {
   const r = orcamentoUI.resolver;
   orcamentoUI.resolver = null;
@@ -218,6 +306,13 @@ function concluirDecisao(valor, mensagem) {
   if (r) r(valor);
 }
 
+/**
+ * Envia a decisão ao servidor (`POST /api/orcamento`) e conclui a decisão pendente.
+ * @param {Object} corpo - Ex.: `{ decisao: 'aumentar-limite', ... }`.
+ * @param {string} mensagemOk - Mensagem de sucesso.
+ * @param {boolean} [valor=true] - Resultado da decisão em caso de sucesso.
+ * @returns {Promise<void>}
+ */
 async function enviarDecisao(corpo, mensagemOk, valor = true) {
   try {
     await orcFetch('/api/orcamento', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) });
@@ -228,6 +323,12 @@ async function enviarDecisao(corpo, mensagemOk, valor = true) {
   }
 }
 
+/**
+ * Pergunta ao usuário o que fazer depois de uma pausa por orçamento (aumentar o teto,
+ * trocar de perfil ou parar).
+ * @param {Object} info - Evento SSE `pausado_orcamento`.
+ * @returns {Promise<boolean>} `true` para retomar a etapa.
+ */
 async function decidirPausaOrcamento(info) {
   await atualizarOrcamento();
   const e = orcamentoUI.estado;
@@ -253,6 +354,12 @@ async function decidirPausaOrcamento(info) {
   return promessa;
 }
 
+/**
+ * Pergunta ao usuário o que fazer depois de um disparo do disjuntor (liberar, pular a
+ * unidade ou parar).
+ * @param {Object} info - Evento SSE `disjuntor`.
+ * @returns {Promise<boolean>} `true` para retomar a etapa.
+ */
 async function decidirDisjuntor(info) {
   await atualizarOrcamento();
   const e = orcamentoUI.estado;
@@ -274,7 +381,12 @@ async function decidirDisjuntor(info) {
   return promessa;
 }
 
-// Antes de uma etapa pesada: se a faixa máxima da estimativa passa do saldo restante, pede confirmação.
+/**
+ * Antes de uma etapa pesada, pede confirmação se a faixa máxima da estimativa passar
+ * do saldo restante (sugerindo um novo teto).
+ * @param {string} etapa - Ex.: `conteudo`, `revisao`, `pesquisa-modulos`.
+ * @returns {Promise<boolean>} `true` para seguir (também quando a estimativa falha).
+ */
 async function confirmarEstimativa(etapa) {
   let e;
   try { e = await orcFetch(`/api/estimativa?etapa=${encodeURIComponent(etapa)}`); } catch { return true; }
@@ -299,7 +411,13 @@ async function confirmarEstimativa(etapa) {
   return seguir;
 }
 
-// Eventos SSE da governança. Devolve a decisão pendente (para abrir depois do evento de erro), se houver.
+/**
+ * Trata os eventos SSE da governança de custo (`alerta_orcamento`, `perfil_alterado`,
+ * `pausado_orcamento`, `disjuntor`), registrando-os no log da etapa.
+ * @param {Object} msg - Evento SSE.
+ * @param {HTMLElement} logPanel - Painel de log da etapa.
+ * @returns {?function(): Promise<boolean>} Decisão a abrir depois do evento de erro, ou `null`.
+ */
 function tratarEventoOrcamento(msg, logPanel) {
   if (msg.type === 'alerta_orcamento') {
     warnLog(logPanel, `Orçamento ${ROTULO_ESCOPO[msg.escopo] || msg.escopo} em ${msg.pct}% do teto (${orcUsd(msg.gastoUsd)} de ${orcUsd(msg.tetoUsd)}).`);

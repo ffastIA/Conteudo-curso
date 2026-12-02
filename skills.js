@@ -1,3 +1,14 @@
+/**
+ * @module skills
+ * @description Catálogo de skills de prompt. Cada skill é uma função pura que recebe
+ * os dados da etapa e devolve um {@link Skill} (`{ model, system, user }`), usado pelo
+ * servidor na chamada à OpenAI. A pesquisa web usa a Responses API com `web_search`;
+ * as demais etapas usam o modelo econômico. Todo prompt gerador recebe o contexto
+ * pedagógico via {@link pedagCtxBlock} (metodologia + BNCC), regra do projeto.
+ * @example
+ * const skill = ementaSkill({ nome, publico, carga, duracao, nivel, objetivos, metodologia, bnccContext });
+ * const texto = await streamSkillToClient(res, skill); // server.js
+ */
 // ── Skills específicas por etapa ─────────────────────────────────────────────
 // Cada skill define o modelo apropriado (pesquisa web → gpt-4o via Responses API + web_search;
 // demais etapas → gpt-4o-mini, mais econômico em tokens) e a estrutura de
@@ -7,8 +18,24 @@
 // OPENAI_CONTENT_MODEL, OPENAI_ECONOMY_MODEL), lidos na hora da chamada.
 const { MODEL_RESEARCH, MODEL_ECONOMY, modeloPesquisa, modeloEconomia, modeloConteudo } = require('./config/modelos');
 
-// Resumo enxuto (somente título + objetivos) de um conjunto de aulas — usado
-// para dar "consciência sequencial" sem sobrecarregar o prompt com texto integral.
+/**
+ * Definição de uma chamada ao LLM, devolvida por todas as skills.
+ * @typedef {Object} Skill
+ * @property {string} model - Modelo da OpenAI (ver `config/modelos.js`).
+ * @property {string} system - Instruções de sistema (papel, regras, formato).
+ * @property {string} user - Mensagem do usuário com os dados da etapa.
+ * @property {string} [searchContextSize] - Só na pesquisa web: `low` | `medium` | `high`.
+ * @property {Object} [response_format] - Formato de resposta estruturada (`json_object` ou `json_schema`).
+ */
+
+/**
+ * Resumo enxuto (título, módulo e objetivos) das aulas do curso, para dar
+ * "consciência sequencial" ao prompt sem enviar o texto integral.
+ * @param {Array<{titulo: string, modulo: (string|undefined), objetivos: string}>} aulas - Lista de `LessonMeta`.
+ * @param {Object} [opcoes]
+ * @param {number} [opcoes.excludeIndex=-1] - Índice da aula a omitir (a aula atual).
+ * @returns {string} Uma linha por aula: `Aula N: título [Módulo: …] — Objetivos: …`.
+ */
 function summarizeLessons(aulas, { excludeIndex = -1 } = {}) {
   return aulas
     .map((a, i) => ({ i, a }))
@@ -17,7 +44,13 @@ function summarizeLessons(aulas, { excludeIndex = -1 } = {}) {
     .join('\n');
 }
 
-// Helper interno: adiciona bloco de contexto pedagógico ao prompt quando presente.
+/**
+ * Bloco de contexto pedagógico (metodologia adotada + alinhamento BNCC) anexado ao
+ * prompt `user`. Toda skill geradora deve usá-lo (regra do PROJECT.md §8).
+ * @param {?string} metodologia - Metodologia pedagógica do curso (Etapa 1).
+ * @param {?string} bnccContext - Bloco montado por {@link bnccBlock}.
+ * @returns {string} Bloco iniciado por linha em branco, ou `''` se ambos estiverem vazios.
+ */
 function pedagCtxBlock(metodologia, bnccContext) {
   const parts = [];
   if (metodologia) parts.push(`## Metodologia Pedagógica Adotada\n${metodologia}`);
@@ -25,13 +58,21 @@ function pedagCtxBlock(metodologia, bnccContext) {
   return parts.length ? '\n\n' + parts.join('\n\n') : '';
 }
 
+/**
+ * Bloco "## Orientações do Instrutor" com instruções livres do usuário.
+ * @param {?string} orientacoes
+ * @returns {string} Bloco, ou `''`.
+ */
 function orientacoesBlock(orientacoes) {
   return orientacoes ? `\n\n## Orientações do Instrutor\n${orientacoes}` : '';
 }
 
-// Formato ÚNICO do contexto BNCC em todas as skills: o bloco é montado aqui a
-// partir de sess.bncc ({ ativo, nivel, itens }) e entra nos prompts somente via
-// pedagCtxBlock. Sem BNCC ativa devolve ''.
+/**
+ * Monta o bloco "## Alinhamento BNCC" a partir de `sess.bncc`. É o formato único do
+ * contexto BNCC em todas as skills e entra nos prompts só via {@link pedagCtxBlock}.
+ * @param {?{ativo: boolean, nivel: string, itens: Array<{codigo: (string|undefined), descricao: (string|undefined), titulo: (string|undefined)}>}} bncc
+ * @returns {string} Bloco, ou `''` sem BNCC ativa.
+ */
 function bnccBlock(bncc) {
   if (!bncc?.ativo || !bncc.itens?.length) return '';
   const itens = bncc.itens
@@ -45,6 +86,11 @@ function bnccBlock(bncc) {
 // Injetadas no bloco "## Modalidade do Curso" via buildPedagogicalContext
 // (server.js), que alcança todas as etapas geradoras. Em caso de conflito,
 // a Metodologia Pedagógica definida prevalece (regra incluída no próprio bloco).
+/**
+ * Diretrizes didáticas por modalidade (`presencial`, `ead`, `hibrido`), injetadas no
+ * bloco "## Modalidade do Curso" por `buildPedagogicalContext` (server.js).
+ * @type {Object<string, Object>}
+ */
 const MODALIDADE_DIRETRIZES = {
   presencial:
     '- Atividades: privilegie o que só o encontro físico oferece — prática supervisionada em ' +
@@ -82,12 +128,24 @@ const MODALIDADE_DIRETRIZES = {
 };
 
 // Lookup tolerante a caixa/acentuação ("EaD", "Híbrido", "presencial"...).
+/**
+ * Normaliza um texto para chave de busca (sem acentos, minúsculas). Usado para modalidade e nível.
+ * @param {*} v
+ * @returns {string}
+ */
 function normalizeModalidade(v) {
   return String(v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 }
 
-// Bloco "## Modalidade do Curso" para o contexto pedagógico. Retorna string
-// vazia para modalidade ausente/desconhecida (projetos legados não quebram).
+/**
+ * Bloco "## Modalidade do Curso" do contexto pedagógico. Em conflito, a metodologia
+ * pedagógica do curso prevalece (regra incluída no próprio bloco).
+ * @param {string} modalidade - `presencial`, `EaD` ou `híbrido`.
+ * @param {Object} [extras]
+ * @param {string} [extras.distribuicaoHibrida] - Só híbrido: divisão presencial/a distância.
+ * @param {string} [extras.cargaSincronaPorAula] - Só EaD: janela síncrona por aula.
+ * @returns {string} Bloco, ou `''` para modalidade ausente ou desconhecida.
+ */
 function modalidadeBlock(modalidade, { distribuicaoHibrida, cargaSincronaPorAula } = {}) {
   const diretrizes = MODALIDADE_DIRETRIZES[normalizeModalidade(modalidade)];
   if (!diretrizes) return '';
@@ -113,11 +171,13 @@ function modalidadeBlock(modalidade, { distribuicaoHibrida, cargaSincronaPorAula
   );
 }
 
-// ── Diretrizes por nível de conteúdo ─────────────────────────────────────────
-// O nível (básico/intermediário/avançado) define profundidade, vocabulário,
-// pré-requisitos assumíveis e o alvo na Taxonomia de Bloom. Variante `geral`
-// para as skills de geração; variante `pesquisa` para direcionar as buscas web.
-// Distinto do nível BNCC (ef1/ef2/em/competencias) — não confundir.
+/**
+ * Diretrizes por nível do curso (básico, intermediário, avançado): profundidade,
+ * vocabulário, pré-requisitos assumíveis e alvo na Taxonomia de Bloom. Variante
+ * `geral` para as skills geradoras e `pesquisa` para as buscas web. Não confundir
+ * com o nível BNCC (ef1/ef2/em/competencias).
+ * @type {Object<string, Object>}
+ */
 const NIVEL_DIRETRIZES = {
   basico: {
     geral:
@@ -173,6 +233,13 @@ const NIVEL_DIRETRIZES = {
 
 // Bloco de diretrizes de nível (vazio para nível ausente/desconhecido —
 // projetos legados não quebram). Reusa a normalização de caixa/acentos.
+/**
+ * Bloco "## Diretrizes de Nível" para o prompt. Aceita vários níveis separados por
+ * vírgula (ex.: `"básico, intermediário"`).
+ * @param {string} nivel - Nível do curso.
+ * @param {('geral'|'pesquisa')} [tipo='geral'] - Variante das diretrizes.
+ * @returns {string} Bloco, ou `''` para nível ausente ou desconhecido.
+ */
 function nivelBlock(nivel, tipo = 'geral') {
   const niveis = String(nivel || '').split(',').map(n => n.trim()).filter(Boolean);
   if (!niveis.length) return '';
@@ -201,8 +268,11 @@ function nivelBlock(nivel, tipo = 'geral') {
   return `\n\n## Diretrizes de Nível — ${label}\n${blocks.join('\n\n')}`;
 }
 
-// Declaração de peso do nível para o prompt `system` das skills geradoras
-// principais (instruções em system têm mais aderência que metadado em user).
+/**
+ * Frase anexada ao `system` das skills geradoras principais declarando o nível do
+ * curso como fator de PESO ALTO (instruções em `system` têm mais aderência).
+ * @type {string}
+ */
 const NIVEL_PESO_ALTO =
   ' O nível configurado do curso (básico, intermediário ou avançado) é um fator de PESO ALTO ' +
   'na definição de profundidade, vocabulário e complexidade do que você produzir — subordinado ' +
@@ -211,9 +281,20 @@ const NIVEL_PESO_ALTO =
 // Modelo de pesquisa web: ver config/modelos.js e docs/decisoes/pesquisa-api.md —
 // a Responses API com web_search funciona com gpt-4o.
 
-// Planeja de 4 a 5 consultas focadas (mercado/tendências, ferramentas e
-// documentação oficial, referências didáticas, certificações e — com BNCC
-// ativa — referências educacionais). O ano vem do relógio, nunca fixo no texto.
+/**
+ * Planeja de 4 a 5 consultas focadas para a pesquisa web geral: mercado e tendências,
+ * ferramentas e documentação oficial, referências didáticas, certificações e, com
+ * BNCC ativa, referências educacionais. O ano vem do relógio, nunca fixo no texto.
+ * @param {Object} curso
+ * @param {string} curso.nome
+ * @param {string} curso.nivel
+ * @param {string} curso.publico
+ * @param {string} [curso.topicos] - Tópicos extras pedidos pelo usuário.
+ * @param {string} [curso.objetivos]
+ * @param {boolean} [curso.bnccAtivo=false]
+ * @param {number} [curso.ano] - Ano corrente.
+ * @returns {Array<{id: string, titulo: string, foco: string}>} Consultas para {@link pesquisaWebSkill}.
+ */
 function planejarConsultasPesquisa({ nome, nivel, publico, topicos, objetivos, bnccAtivo = false, ano = new Date().getFullYear() }) {
   const extra = topicos && String(topicos).trim() ? ` Tópicos extras a cobrir: ${String(topicos).trim()}.` : '';
   const nivelLabel = String(nivel || '').includes(',')
@@ -263,8 +344,15 @@ function planejarConsultasPesquisa({ nome, nivel, publico, topicos, objetivos, b
   return consultas;
 }
 
-// Uma consulta por chamada: `consulta` (de planejarConsultasPesquisa) define o
-// foco; sem ela o prompt cobre o tema de forma geral (compatibilidade).
+/**
+ * Etapa 2 — uma consulta de pesquisa web (Responses API + `web_search`). O campo
+ * `consulta` (de {@link planejarConsultasPesquisa}) define o foco; sem ele o prompt
+ * cobre o tema de forma geral.
+ * @param {Object} dados - Configuração do curso (`nome`, `nivel`, `publico`, `objetivos`,
+ *   `preRequisitos`, `modalidade`), `ementa`, `topicos`, `metodologia`, `bnccContext`,
+ *   `consulta` e `ano`.
+ * @returns {Skill}
+ */
 const pesquisaWebSkill = ({ nome, nivel, publico, topicos, ementa, objetivos, preRequisitos, metodologia, bnccContext, modalidade, consulta, ano = new Date().getFullYear() }) => ({
   model: modeloPesquisa(),
   searchContextSize: 'medium',
@@ -290,6 +378,12 @@ const pesquisaWebSkill = ({ nome, nivel, publico, topicos, ementa, objetivos, pr
     pedagCtxBlock(metodologia, bnccContext)
 });
 
+/**
+ * Pesquisa sem busca web, executada só por decisão do usuário após falha da busca.
+ * O resultado é rotulado como `sem_web` e não pode inventar fontes.
+ * @param {Object} dados - `nome`, `nivel`, `publico`, `topicos`, `ementa`, `metodologia`, `bnccContext`, `modalidade`.
+ * @returns {Skill}
+ */
 const pesquisaFallbackSkill = ({ nome, nivel, publico, topicos, ementa, metodologia, bnccContext, modalidade }) => ({
   model: modeloEconomia(),
   system:
@@ -311,6 +405,12 @@ const pesquisaFallbackSkill = ({ nome, nivel, publico, topicos, ementa, metodolo
     pedagCtxBlock(metodologia, bnccContext)
 });
 
+/**
+ * Etapa 1 — ementa do curso em dois parágrafos objetivos.
+ * @param {Object} dados - `CourseConfig` (`nome`, `publico`, `carga`, `duracao`, `nivel`,
+ *   `objetivos`, `proporcaoTeoricoPratico`, `modalidade`, `preRequisitos`), `metodologia` e `bnccContext`.
+ * @returns {Skill}
+ */
 const ementaSkill = ({ nome, publico, carga, duracao, nivel, objetivos, proporcaoTeoricoPratico, metodologia, bnccContext, modalidade, preRequisitos }) => ({
   model: modeloEconomia(),
   system:
@@ -333,6 +433,13 @@ const ementaSkill = ({ nome, publico, carga, duracao, nivel, objetivos, proporca
     pedagCtxBlock(metodologia, bnccContext)
 });
 
+/**
+ * Etapa 3 — plano de ensino com módulos, metodologia, avaliação e bibliografia, usando
+ * a pesquisa web e os temas aprovados na curadoria.
+ * @param {Object} dados - `CourseConfig`, `ementa`, `pesquisa`, `pesquisaBloco`, `ajustes` (pedido do
+ *   usuário), `numAulas`, `temas_selecionados` (curadoria), `metodologia` e `bnccContext`.
+ * @returns {Skill}
+ */
 const planoEnsinoSkill = ({ nome, publico, carga, duracao, nivel, objetivos, ementa, pesquisa, ajustes, metodologia, bnccContext, proporcaoTeoricoPratico, modalidade, preRequisitos, numAulas, pesquisaBloco = '', temas_selecionados = [] }) => {
   const temasBloco = temas_selecionados.length > 0
     ? `\n\n## Temas aprovados para o plano\n` +
@@ -377,6 +484,12 @@ const planoEnsinoSkill = ({ nome, publico, carga, duracao, nivel, objetivos, eme
   };
 };
 
+/**
+ * Divide o curso em aulas. A resposta é JSON (`LessonMeta[]`: `titulo`, `modulo`, `objetivos`).
+ * @param {Object} dados - `nome`, `carga`, `duracao`, `nivel`, `publico`, `modalidade`, `planoEnsino`,
+ *   `numAulas` (quantidade esperada) e `correcao` (feedback de uma tentativa inválida).
+ * @returns {Skill}
+ */
 const planLessonsSkill = ({ nome, carga, duracao, nivel, publico, planoEnsino, numAulas, correcao, modalidade }) => ({
   model: modeloEconomia(),
   system:
@@ -410,11 +523,24 @@ const planLessonsSkill = ({ nome, carga, duracao, nivel, publico, planoEnsino, n
 
 // Trunca o conteúdo da aula usado como fonte — mesmo limite de 1.500 chars já
 // usado em truncate() (server.js) para as demais skills que citam texto extenso.
+/**
+ * Encurta um texto para exibição em prompt de contexto auxiliar.
+ * @param {string} texto
+ * @param {number} [max=1500] - Máximo de caracteres.
+ * @returns {string}
+ */
 function truncateAula(texto, max = 1500) {
   if (!texto) return '';
   return texto.length > max ? texto.slice(0, max) + '...' : texto;
 }
 
+/**
+ * Etapa 4 — plano detalhado de uma aula: sequência didática e tempos.
+ * @param {Object} dados - Dados do curso, `aula` (`LessonMeta`), `index`, `total`, `ementa`,
+ *   `planoEnsino`, `lessonSummaries` (de {@link summarizeLessons}), `observacoes`,
+ *   `objetivosCurso`, `pesquisaBloco`, `metodologia` e `bnccContext`.
+ * @returns {Skill}
+ */
 const planoAulaSkill = ({ nome, duracao, nivel, publico, aula, index, total, ementa, planoEnsino, lessonSummaries, observacoes, objetivosCurso, metodologia, bnccContext, proporcaoTeoricoPratico, modalidade, preRequisitos, pesquisaBloco = '' }) => ({
   model: modeloEconomia(),
   system:
@@ -449,6 +575,13 @@ const planoAulaSkill = ({ nome, duracao, nivel, publico, aula, index, total, eme
     pedagCtxBlock(metodologia, bnccContext)
 });
 
+/**
+ * Etapa 5 (modo legado, `CONTEUDO_MODO=unico`) — conteúdo técnico completo de uma aula
+ * em passada única. O modo padrão é por seções ({@link roteiroAulaSkill} + {@link secaoConteudoSkill}).
+ * @param {Object} dados - Dados do curso, `aula`, `index`, `total`, `ementa`, `planoAulaTrecho`,
+ *   `lessonSummaries`, `objetivosCurso`, `metodologia`, `bnccContext`, `pesquisaBloco` e `orientacoes`.
+ * @returns {Skill}
+ */
 const conteudoSkill = ({ nome, duracao, nivel, publico, aula, index, total, ementa, planoAulaTrecho, lessonSummaries, objetivosCurso, metodologia, bnccContext, proporcaoTeoricoPratico, modalidade, preRequisitos, pesquisaBloco = '', orientacoes }) => ({
   model: modeloConteudo(),
   system:
@@ -490,12 +623,17 @@ const conteudoSkill = ({ nome, duracao, nivel, publico, aula, index, total, emen
 
 // ── Fundamentação do conteúdo em pesquisa (change conteudo-fundamentado-em-pesquisa) ──
 
-// Bloco "## Fontes e achados da pesquisa" para os prompts — IDs locais [F1],
-// [F2]…, título, domínio e resumo. `achados`/`fontes` já vêm selecionados (ver
-// selecionarFontesParaAula): nada é cortado no meio de um achado. Sempre usado
-// junto com pedagCtxBlock (o contexto pedagógico nunca é omitido).
-// `citar: true` acrescenta as regras de citação (skills geradoras de conteúdo);
-// em modo 'sem_web' devolve a regra oposta (não citar nem simular referências).
+/**
+ * Bloco "## Fontes e achados da pesquisa" para os prompts, com IDs locais `[F1]`, `[F2]`…
+ * Os achados já chegam selecionados (ver `fundamentacao.selecionarFontesParaAula`).
+ * @param {Array<{tema: string, resumo: string, fonteIds: string[]}>} achados
+ * @param {Array<{id: string, titulo: string, dominio: (string|undefined)}>} fontes
+ * @param {Object} [opcoes]
+ * @param {('web'|'legado'|'sem_web')} [opcoes.modo='web'] - Em `sem_web` devolve a regra oposta:
+ *   não citar nem simular referências.
+ * @param {boolean} [opcoes.citar=false] - Acrescenta as regras de citação `[F#]` (skills de conteúdo).
+ * @returns {string} Bloco, ou `''` sem achados.
+ */
 function pesquisaBlock(achados, fontes, { modo = 'web', citar = false } = {}) {
   if (modo === 'sem_web') {
     return citar
@@ -520,13 +658,21 @@ function pesquisaBlock(achados, fontes, { modo = 'web', citar = false } = {}) {
   return `\n\n## Fontes e achados da pesquisa\n\n### Fontes\n${linhasFontes}\n\n### Achados\n${linhasAchados}${regras}`;
 }
 
-// Linha de pré-requisitos do curso (ementa, plano de ensino, plano de aula e
-// conteúdo passam a considerá-los, não só o PPC).
+/**
+ * Linha "Pré-requisitos do curso" para ementa, planos e conteúdo.
+ * @param {?string} preRequisitos
+ * @returns {string} Linha terminada em `\n`, ou `''`.
+ */
 const blocoPreRequisitos = (preRequisitos) =>
   (preRequisitos && String(preRequisitos).trim() ? `Pré-requisitos do curso: ${String(preRequisitos).trim()}\n` : '');
 
-// Pesquisa focada em UM módulo do plano de ensino: título do módulo, objetivos
-// das aulas, nível e público. Compatível com executarPesquisaWeb.
+/**
+ * Pesquisa web focada em um módulo do plano de ensino (título, objetivos das aulas,
+ * nível e público). Alimenta o dossiê de fontes das aulas do módulo.
+ * @param {Object} dados - `nome`, `nivel`, `publico`, `modulo` (`{titulo, objetivos: string[]}`), `ano`,
+ *   `metodologia`, `bnccContext` e `modalidade`.
+ * @returns {Skill}
+ */
 const pesquisaModuloSkill = ({ nome, nivel, publico, modulo, ano = new Date().getFullYear(), metodologia, bnccContext, modalidade }) => ({
   model: modeloPesquisa(),
   searchContextSize: 'medium',
@@ -551,7 +697,13 @@ const pesquisaModuloSkill = ({ nome, nivel, publico, modulo, ano = new Date().ge
 // mais a síntese — com títulos estáveis. 2ª passada: cada seção é redigida em
 // sua própria chamada, com teto de saída por seção (não por aula inteira).
 
-// Contexto comum às duas passadas (dados da aula, plano, mapa das demais aulas).
+/**
+ * Contexto comum às duas passadas da geração de conteúdo: dados da aula, trecho do plano
+ * de aula, mapa das demais aulas e limites de escopo.
+ * @param {Object} ctx - Dados do curso e da aula (`aula`, `index`, `total`, `ementa`,
+ *   `planoAulaTrecho`, `lessonSummaries`, `objetivosCurso`…).
+ * @returns {string}
+ */
 function contextoAulaConteudo({ nome, duracao, nivel, publico, aula, index, total, ementa, planoAulaTrecho, lessonSummaries, objetivosCurso, proporcaoTeoricoPratico, modalidade, preRequisitos }) {
   return (
     `Curso: ${nome}\nAula ${index + 1} de ${total}: ${aula.titulo}\n` +
@@ -571,6 +723,12 @@ function contextoAulaConteudo({ nome, duracao, nivel, publico, aula, index, tota
   );
 }
 
+/**
+ * Etapa 5, 1ª passada — roteiro da aula em JSON: uma seção por objetivo, mais a síntese,
+ * com metas de palavras. Lido por `conteudo-secoes.parseRoteiroAula`.
+ * @param {Object} dados - `metaPalavras` (meta total da aula) e o contexto de {@link contextoAulaConteudo}.
+ * @returns {Skill}
+ */
 const roteiroAulaSkill = ({ metaPalavras, ...ctx }) => ({
   model: modeloConteudo(),
   system:
@@ -591,6 +749,16 @@ const roteiroAulaSkill = ({ metaPalavras, ...ctx }) => ({
     orientacoesBlock(ctx.orientacoes)
 });
 
+/**
+ * Etapa 5, 2ª passada — redige uma seção da aula, com o dossiê de fontes e um teto de
+ * saída por seção (não por aula inteira).
+ * @param {Object} dados
+ * @param {{titulo: string, objetivo: string, tipo: string}} dados.secao - Seção a escrever.
+ * @param {Object[]} dados.secoesPlanejadas - Todas as seções do roteiro.
+ * @param {string} dados.resumoEscritas - Resumo do que já foi escrito nas seções anteriores.
+ * @param {number} dados.metaPalavras - Meta de palavras da seção.
+ * @returns {Skill}
+ */
 const secaoConteudoSkill = ({ secao, secoesPlanejadas, resumoEscritas, metaPalavras, ...ctx }) => {
   const sintese = /s[ií]ntese/i.test(secao.titulo);
   return {
@@ -623,6 +791,12 @@ const secaoConteudoSkill = ({ secao, secoesPlanejadas, resumoEscritas, metaPalav
   };
 };
 
+/**
+ * Expande uma seção que ficou abaixo da meta de palavras, sem repetir o que já existe.
+ * @param {Object} dados - `secao`, `textoAtual`, `metaPalavras`, `palavrasAtuais`, `aulaTitulo`,
+ *   `nivel`, `metodologia`, `bnccContext` e `orientacoes`.
+ * @returns {Skill}
+ */
 const expandirSecaoSkill = ({ secao, textoAtual, metaPalavras, palavrasAtuais, aulaTitulo, nivel, metodologia, bnccContext, orientacoes }) => ({
   model: modeloConteudo(),
   system:
@@ -643,11 +817,22 @@ const expandirSecaoSkill = ({ secao, textoAtual, metaPalavras, palavrasAtuais, a
 // Map: cada seção da aula é avaliada com os 5 critérios da rubrica. Reduce: uma
 // chamada final consolida (ver revisaoQualidadeSkill com `avaliacoesSecoes`).
 
+/**
+ * Formato JSON das notas por critério da rubrica, pedido às skills de avaliação.
+ * @type {string}
+ */
 const CRITERIOS_JSON =
   `{"criterios": {"planoAula": N, "planoEnsinoEmenta": N, "nivelPublicoModalidade": N, ` +
   `"qualidadeDidatica": N, "clarezaEstrutura": N}, "observacoes": "1 a 3 frases", ` +
   `"melhorias": ["ação concreta", "..."], "citacoesFracas": ["trecho ou [F#] que a fonte não sustenta"]}`;
 
+/**
+ * Avaliação de uma seção da aula (map-reduce), quando a aula não cabe numa chamada.
+ * Resposta em JSON com notas por critério.
+ * @param {Object} dados - `config`, `ementa`, `planoEnsino`, `planoAulaTrecho`, `aulaTitulo`,
+ *   `aulaObjetivos`, `secao`, `indice`, `total`, `metodologia`, `bnccContext` e `pesquisaBloco`.
+ * @returns {Skill}
+ */
 const revisaoSecaoSkill = ({ config, ementa, planoEnsino, planoAulaTrecho, aulaTitulo, aulaObjetivos, secao, indice, total, metodologia, bnccContext, pesquisaBloco = '' }) => ({
   model: modeloEconomia(),
   response_format: { type: 'json_object' },
@@ -678,8 +863,13 @@ const revisaoSecaoSkill = ({ config, ementa, planoEnsino, planoAulaTrecho, aulaT
     `## Seção a avaliar (seção ${indice + 1} de ${total}: "${secao.titulo}")\n${secao.texto}\n`
 });
 
-// Checagem global de coerência da aula completa quando o texto não cabe inteiro
-// numa chamada: o juiz vê o resumo de TODAS as seções das duas versões.
+/**
+ * Checagem de coerência da aula completa quando o texto não cabe numa chamada: o juiz
+ * vê o resumo de todas as seções das duas versões. Resposta em JSON.
+ * @param {Object} dados - `aulaTitulo`, `aulaObjetivos`, `resumoOriginal`, `resumoCandidato`
+ *   (de `avaliacao.resumoSecoes`).
+ * @returns {Skill}
+ */
 const coerenciaGlobalSkill = ({ aulaTitulo, aulaObjetivos, resumoOriginal, resumoCandidato }) => ({
   model: modeloEconomia(),
   response_format: { type: 'json_object' },
@@ -693,8 +883,12 @@ const coerenciaGlobalSkill = ({ aulaTitulo, aulaObjetivos, resumoOriginal, resum
     `Responda SOMENTE com: {"original": N, "candidato": N}`
 });
 
-// Etapa 1 do relatório técnico-pedagógico em duas etapas: análise de UM módulo
-// a partir do conteúdo integral das aulas dele (ou do resumo de todas as seções).
+/**
+ * Etapa 7, 1ª fase do relatório técnico-pedagógico em duas fases: análise de um módulo
+ * a partir do conteúdo integral das aulas dele (ou do resumo de todas as seções).
+ * @param {Object} dados - `config`, `modulo`, `conteudoModulo` e `notasAulas`.
+ * @returns {Skill}
+ */
 const qualidadeModuloSkill = ({ config, modulo, conteudoModulo, notasAulas }) => ({
   model: modeloEconomia(),
   system:
@@ -710,9 +904,13 @@ const qualidadeModuloSkill = ({ config, modulo, conteudoModulo, notasAulas }) =>
     `(5) aderência à carga horária e à proporção teórico/prático. Seja específico: cite aula e seção.`
 });
 
-// Extrai, de UMA aula, o resumo e os recursos mencionados (ferramentas, software,
-// hardware, materiais) — alimenta a infraestrutura do PPC quando o conteúdo
-// completo não cabe numa chamada.
+/**
+ * Extrai de uma aula o resumo e os recursos mencionados (ferramentas, software,
+ * hardware, materiais). Alimenta a infraestrutura do PPC quando o conteúdo completo
+ * não cabe numa chamada. Resposta em JSON.
+ * @param {{aulaTitulo: string, texto: string}} dados
+ * @returns {Skill}
+ */
 const recursosAulaSkill = ({ aulaTitulo, texto }) => ({
   model: modeloEconomia(),
   response_format: { type: 'json_object' },
@@ -724,8 +922,15 @@ const recursosAulaSkill = ({ aulaTitulo, texto }) => ({
     `Responda SOMENTE com: {"resumo": "string", "recursos": ["string"]}`
 });
 
-// Analisa a qualidade de uma aula individualmente comparando com os documentos
-// de referência do curso. Usa Jaccard como reporte e inclui espaço para revisor.
+/**
+ * Etapa 5★ — relatório de revisão de qualidade de uma aula, com rubrica de 5 critérios,
+ * comparação com os documentos de referência, sobreposição com outras aulas (Jaccard)
+ * e espaço para as anotações do revisor.
+ * @param {Object} dados - `config`, `ementa`, `planoEnsino`, `planoAulaTrecho`, `aulaIndex`,
+ *   `aulaTitulo`, `aulaObjetivos`, `aulaConteudo`, `sobreposicoes` (`{indice, titulo, similaridade}[]`),
+ *   `metodologia`, `bnccContext`, `pesquisaBloco`, `avaliacoesSecoes` (map-reduce) e `notasFixas`.
+ * @returns {Skill}
+ */
 const revisaoQualidadeSkill = ({ config, ementa, planoEnsino, planoAulaTrecho, aulaIndex, aulaTitulo, aulaObjetivos, aulaConteudo, sobreposicoes, metodologia, bnccContext, pesquisaBloco = '', avaliacoesSecoes = '', notasFixas = null }) => {
   const sobreposicoesStr = sobreposicoes && sobreposicoes.length > 0
     ? sobreposicoes.map(s => `- Aula ${s.indice}: ${s.titulo} (similaridade: ${s.similaridade}%)`).join('\n')
@@ -849,6 +1054,24 @@ const revisaoQualidadeSkill = ({ config, ementa, planoEnsino, planoAulaTrecho, a
 // a aula inteira. server.js (mergeSecoesConteudo) funde o patch no texto
 // original; resposta sem nenhum "<<<SECAO:" é tratada como reescrita integral
 // (fallback, mesmo comportamento de antes desta mudança).
+/**
+ * Etapa 6 — aplica as melhorias anotadas pelo revisor como PATCH POR SEÇÃO
+ * (`<<<SECAO: título>>>…<<<FIM_SECAO>>>`), em vez de reescrever a aula inteira; o título
+ * é copiado literalmente do original. `mergeSecoesConteudo` (server.js) funde o patch;
+ * resposta sem nenhum `<<<SECAO:` é tratada como reescrita integral. Usa o modelo econômico
+ * (ver o histórico no comentário acima).
+ * @param {Object} dados
+ * @param {Object} dados.config - `CourseConfig`.
+ * @param {number} dados.aulaIndex
+ * @param {string} dados.aulaTitulo
+ * @param {string} dados.aulaObjetivos
+ * @param {string} dados.conteudoAtual - Conteúdo atual da aula.
+ * @param {?string} [dados.observacoesRevisor] - Texto livre (modo legado).
+ * @param {?string[]} [dados.melhorias] - Itens da seção "Melhorias a serem Aplicadas"; têm precedência.
+ * @param {string} [dados.metodologia]
+ * @param {string} [dados.bnccContext]
+ * @returns {Skill}
+ */
 const aplicarMelhoriasSkill = ({ config, aulaIndex, aulaTitulo, aulaObjetivos, conteudoAtual, observacoesRevisor, melhorias, metodologia, bnccContext }) => ({
   model: modeloEconomia(),
   system:
@@ -910,6 +1133,15 @@ const aplicarMelhoriasSkill = ({ config, aulaIndex, aulaTitulo, aulaObjetivos, c
 // comparar dois scores de chamadas separadas (uma antes, uma depois) é
 // exatamente o padrão que se mostrou pouco confiável antes desta mudança.
 // Machine-only: sem prosa, JSON estrito, existe só para alimentar o gate.
+/**
+ * Julgamento pareado original × candidato, gate de aceite do ciclo de melhorias
+ * (capability `quality-scoring`). As duas versões vão no mesmo prompt para que o viés
+ * de calibração do modelo seja o mesmo nos dois julgamentos. Resposta em JSON estrito.
+ * @param {Object} dados - `aulaTitulo`, `aulaObjetivos`, `textoOriginal`, `textoCandidato`,
+ *   `planoAulaTrecho`, `ementa`, `planoEnsino`, `nivel`, `publico`, `modalidade`, `pesquisaBloco` e
+ *   `secoesAlteradas` (só as seções que mudaram, quando a aula não cabe inteira).
+ * @returns {Skill}
+ */
 const scoreAulaSkill = ({ aulaTitulo, aulaObjetivos, textoOriginal, textoCandidato, planoAulaTrecho, ementa, planoEnsino, nivel, publico, modalidade, pesquisaBloco = '', secoesAlteradas = null }) => ({
   model: modeloEconomia(),
   response_format: { type: 'json_object' },
@@ -957,6 +1189,14 @@ const scoreAulaSkill = ({ aulaTitulo, aulaObjetivos, textoOriginal, textoCandida
 // não tem como corrigir isso porque edita só o conteúdo; sem essa lista aqui,
 // a melhoria nunca era aplicada em lugar nenhum e a mesma observação reaparecia
 // em todo ciclo de revisão seguinte.
+/**
+ * Etapa 6 — realinha a seção do plano de aula de uma aula com o conteúdo melhorado.
+ * Nunca altera ementa nem plano de ensino: extrapolações de escopo saem como linhas
+ * "> ⚠️ ALERTA DE ESCOPO:", que o servidor extrai para o relatório.
+ * @param {Object} dados - Dados do curso, `aula`, `index`, `total`, `planoAulaTrechoAtual`,
+ *   `conteudoMelhorado`, `ementa`, `planoEnsinoResumo` e `melhorias` (itens que só existem no plano).
+ * @returns {Skill}
+ */
 const realinharPlanoAulaSkill = ({ nome, duracao, nivel, publico, aula, index, total, planoAulaTrechoAtual, conteudoMelhorado, ementa, planoEnsinoResumo, melhorias, metodologia, bnccContext }) => ({
   model: modeloEconomia(),
   system:
@@ -1000,6 +1240,12 @@ const realinharPlanoAulaSkill = ({ nome, duracao, nivel, publico, aula, index, t
 
 // ── Skills novas — Base Pedagógica e PPC ──────────────────────────────────────
 
+/**
+ * Etapa 1 — deriva a metodologia pedagógica adequada ao perfil do curso.
+ * @param {Object} dados - `CourseConfig` (`nome`, `publico`, `carga`, `duracao`, `nivel`,
+ *   `proporcaoTeoricoPratico`, `modalidade`, `objetivos`, `preRequisitos`) e `bnccContext`.
+ * @returns {Skill}
+ */
 const metodologiaSkill = ({ nome, publico, carga, duracao, nivel, proporcaoTeoricoPratico, modalidade, objetivos, preRequisitos, bnccContext }) => ({
   model: modeloEconomia(),
   system:
@@ -1035,6 +1281,13 @@ const metodologiaSkill = ({ nome, publico, carga, duracao, nivel, proporcaoTeori
     pedagCtxBlock(null, bnccContext)
 });
 
+/**
+ * Etapa 7 — relatório técnico-pedagógico do curso (7 seções, persona especialista),
+ * o Agente de Qualidade Pedagógica.
+ * @param {Object} dados - `config`, `ementa`, `planoEnsino`, `planoAula`, `resumosAulas`,
+ *   `metodologia`, `bncc`, `pesquisaBloco`, `rotuloConteudo` e `notasAulas`.
+ * @returns {Skill}
+ */
 const qualidadeSkill = ({ config, ementa, planoEnsino, planoAula, resumosAulas, metodologia, bncc, pesquisaBloco = '', rotuloConteudo = 'Conteúdo Integral das Aulas', notasAulas = '' }) => {
   return {
     model: modeloEconomia(),
@@ -1074,6 +1327,11 @@ const qualidadeSkill = ({ config, ementa, planoEnsino, planoAula, resumosAulas, 
   };
 };
 
+/**
+ * PPC — perfil do egresso do curso.
+ * @param {{config: Object, ementa: string, planoEnsino: string}} dados
+ * @returns {Skill}
+ */
 const perfilEgressoSkill = ({ config, ementa, planoEnsino }) => ({
   model: modeloEconomia(),
   system:
@@ -1090,6 +1348,11 @@ const perfilEgressoSkill = ({ config, ementa, planoEnsino }) => ({
     `Plano de ensino (referência): ${planoEnsino || 'não gerado'}`
 });
 
+/**
+ * PPC — competências e habilidades desenvolvidas, com alinhamento à BNCC se ativo.
+ * @param {{config: Object, ementa: string, planoEnsino: string, bncc: ?Object}} dados
+ * @returns {Skill}
+ */
 const competenciasSkill = ({ config, ementa, planoEnsino, bncc }) => {
   return {
     model: modeloEconomia(),
@@ -1111,6 +1374,11 @@ const competenciasSkill = ({ config, ementa, planoEnsino, bncc }) => {
   };
 };
 
+/**
+ * PPC — formação e experiência recomendadas para o professor.
+ * @param {{config: Object, ementa: string}} dados
+ * @returns {Skill}
+ */
 const perfilDocenteSkill = ({ config, ementa }) => ({
   model: modeloEconomia(),
   system:
@@ -1125,6 +1393,12 @@ const perfilDocenteSkill = ({ config, ementa }) => ({
     `competências pedagógicas necessárias e perfil comportamental desejado.`
 });
 
+/**
+ * PPC — recursos, equipamentos e ambiente necessários ao curso.
+ * @param {{config: Object, conteudo: string}} dados - `conteudo` pode ser o texto das aulas
+ *   ou os recursos extraídos por {@link recursosAulaSkill}.
+ * @returns {Skill}
+ */
 const infraestruturaSkill = ({ config, conteudo }) => ({
   model: modeloEconomia(),
   system:
@@ -1144,6 +1418,13 @@ const infraestruturaSkill = ({ config, conteudo }) => ({
     `5. **Recursos para EaD** (se aplicável à modalidade)`
 });
 
+/**
+ * Etapa 7 — monta o PPC formal com 12 seções numeradas a partir das partes geradas.
+ * Não se aplica a cursos regulados (SENAI/SENAC, MEC) — non-goal do projeto.
+ * @param {Object} dados - `config`, `ementa`, `pesquisa`, `planoEnsino`, `planoAula`, `metodologia`,
+ *   `bncc`, `perfilEgresso`, `competencias`, `perfilDocente`, `infraestrutura` e `pesquisaBloco`.
+ * @returns {Skill}
+ */
 const ppcAssemblySkill = ({ config, ementa, pesquisa, planoEnsino, planoAula, metodologia, bncc, perfilEgresso, competencias, perfilDocente, infraestrutura, pesquisaBloco = '' }) => {
   return {
     model: modeloEconomia(),
@@ -1184,6 +1465,10 @@ const ppcAssemblySkill = ({ config, ementa, pesquisa, planoEnsino, planoAula, me
 
 // --- Curadoria de Temas (inserida entre Etapas 2 e 3) ---
 
+/**
+ * JSON Schema da resposta de {@link extrairTopicosSkill}.
+ * @type {Object}
+ */
 const SCHEMA_TOPICOS = {
   type: 'object',
   properties: {
@@ -1207,6 +1492,10 @@ const SCHEMA_TOPICOS = {
   additionalProperties: false
 };
 
+/**
+ * JSON Schema do catálogo de temas devolvido por {@link consolidarCatalogoSkill}.
+ * @type {Object}
+ */
 const SCHEMA_CATALOGO = {
   type: 'object',
   properties: {
@@ -1235,6 +1524,16 @@ const SCHEMA_CATALOGO = {
   additionalProperties: false
 };
 
+/**
+ * Curadoria de temas (Etapa 2.5) — extrai de uma consulta de pesquisa os tópicos
+ * relevantes para o curso, com descrição, evidência e URL da fonte.
+ * @param {Object} dados
+ * @param {string} dados.pesquisa_id - ID da consulta (ex.: `c1`).
+ * @param {string} dados.conteudo_pesquisa - Texto da resposta da pesquisa.
+ * @param {string} dados.nome - Nome do curso.
+ * @param {string} [dados.nivel]
+ * @returns {Skill} Com `response_format` em `json_schema` ({@link SCHEMA_TOPICOS}).
+ */
 const extrairTopicosSkill = ({ pesquisa_id, conteudo_pesquisa, nome, nivel }) => ({
   model: modeloEconomia(),
   response_format: {
@@ -1257,6 +1556,17 @@ const extrairTopicosSkill = ({ pesquisa_id, conteudo_pesquisa, nome, nivel }) =>
     `Responda com JSON: { "pesquisa_id": "${pesquisa_id}", "topicos": [...] }`
 });
 
+/**
+ * Curadoria de temas (Etapa 2.5) — consolida os tópicos de todas as consultas num
+ * catálogo único. Temas citados nos objetivos do curso entram obrigatoriamente.
+ * @param {Object} dados
+ * @param {Object[]} dados.topicos_por_pesquisa - Saídas de {@link extrairTopicosSkill}.
+ * @param {string} dados.nome
+ * @param {string} [dados.nivel]
+ * @param {string[]} [dados.niveis_selecionados]
+ * @param {string} [dados.objetivos]
+ * @returns {Skill}
+ */
 const consolidarCatalogoSkill = ({ topicos_por_pesquisa, nome, nivel, niveis_selecionados, objetivos }) => {
   const niveis = (niveis_selecionados && niveis_selecionados.length > 0)
     ? niveis_selecionados

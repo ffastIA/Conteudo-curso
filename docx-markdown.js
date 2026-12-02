@@ -1,3 +1,10 @@
+/**
+ * @module docx-markdown
+ * @description Converte o Markdown das aulas em elementos do pacote `docx` (v9).
+ * Usa a mesma análise da interface (`public/markdown.js`), então o .docx e a tela
+ * mostram os mesmos elementos: títulos, listas, tabelas, blocos de código,
+ * negrito, itálico, código inline e links clicáveis.
+ */
 'use strict';
 
 // Converte o Markdown das aulas em elementos do pacote `docx` (v9). Usa a mesma
@@ -21,7 +28,11 @@ const NIVEIS_TITULO = {
   3: HeadingLevel.HEADING_3, 4: HeadingLevel.HEADING_4
 };
 
-// Configuração de numeração do Document (necessária para listas numeradas).
+/**
+ * Configuração de numeração do `Document`, necessária para as listas numeradas
+ * (3 níveis, formato decimal).
+ * @returns {{config: Object[]}} Valor para a opção `numbering` de `new Document()`.
+ */
 const configNumeracao = () => ({
   config: [{
     reference: REFERENCIA_NUMERACAO,
@@ -35,6 +46,13 @@ const configNumeracao = () => ({
   }]
 });
 
+/**
+ * Cria um hiperlink externo azul e sublinhado.
+ * @param {string} url - Endereço de destino.
+ * @param {string} texto - Texto exibido.
+ * @param {Object} [opcoes={}] - Propriedades extras do `TextRun` (ex.: negrito).
+ * @returns {ExternalHyperlink}
+ */
 function linkDocx(url, texto, opcoes = {}) {
   return new ExternalHyperlink({
     link: url,
@@ -42,7 +60,12 @@ function linkDocx(url, texto, opcoes = {}) {
   });
 }
 
-// Trechos inline → runs/hiperlinks. `base` repassa estilo (ex.: negrito do cabeçalho da tabela).
+/**
+ * Converte trechos inline de Markdown (negrito, itálico, código, links) em runs do docx.
+ * @param {string} texto - Linha de Markdown.
+ * @param {Object} [base={}] - Estilo aplicado a todos os runs (ex.: `{ bold: true }` no cabeçalho de tabela).
+ * @returns {Array<TextRun|ExternalHyperlink>}
+ */
 function runsInline(texto, base = {}) {
   return analisarInline(texto).map(p => {
     switch (p.t) {
@@ -55,6 +78,11 @@ function runsInline(texto, base = {}) {
   });
 }
 
+/**
+ * Monta uma tabela docx com cabeçalho sombreado e colunas de largura igual.
+ * @param {{cabecalho: string[], linhas: string[][]}} b - Bloco do tipo `tabela` vindo de `analisarBlocos`.
+ * @returns {Table}
+ */
 function tabelaDocx(b) {
   const colunas = b.cabecalho.length;
   const celula = (texto, cabecalho) => new TableCell({
@@ -71,7 +99,14 @@ function tabelaDocx(b) {
   });
 }
 
-// Markdown → lista de elementos (Paragraph/Table) para o corpo do documento.
+/**
+ * Converte um texto Markdown na lista de elementos do corpo de um documento.
+ * Cada lista numerada recomeça em 1.
+ * @param {string} conteudo - Markdown da aula ou do documento.
+ * @returns {Array<Paragraph|Table>} Elementos para a propriedade `children` de uma seção.
+ * @example
+ * const doc = new Document({ numbering: configNumeracao(), sections: [{ children: blocosParaDocx(md) }] });
+ */
 function blocosParaDocx(conteudo) {
   const elementos = [];
   let instancia = 0; // cada lista numerada recomeça em 1
@@ -128,7 +163,11 @@ function blocosParaDocx(conteudo) {
   return elementos;
 }
 
-// Lista "Fontes Consultadas": título + hiperlink para a URL de cada fonte.
+/**
+ * Gera a lista "Fontes Consultadas": um parágrafo por fonte, com título e hiperlink para a URL.
+ * @param {Array<{url: (string|undefined), title: (string|undefined)}>} [sites=[]] - Fontes citadas na pesquisa.
+ * @returns {Paragraph[]}
+ */
 function fontesParaDocx(sites = []) {
   const elementos = [];
   for (const site of sites) {

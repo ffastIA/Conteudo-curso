@@ -1,3 +1,10 @@
+/**
+ * @module fundamentacao
+ * @description Funções puras da fundamentação do conteúdo em pesquisa: agrupamento
+ * das aulas por módulo, seleção de achados e fontes por aula (IDs `[F#]` locais à
+ * aula), verificação mecânica de citações, montagem do bloco de referências e
+ * limpeza do texto para slides, roteiros e vídeo. Sem I/O e sem chamadas à OpenAI.
+ */
 'use strict';
 
 // Funções puras da fundamentação do conteúdo em pesquisa (change
@@ -6,19 +13,60 @@
 // bloco de referências e limpeza do texto para slides/roteiros/vídeo.
 // Sem I/O e sem chamadas à OpenAI.
 
+/**
+ * Normaliza um texto para comparação (sem acentos, pontuação e caixa).
+ * @param {*} s
+ * @returns {string}
+ */
 const norm = (s) => String(s || '')
   .normalize('NFD').replace(/[̀-ͯ]/g, '')
   .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
+/**
+ * Nome do módulo atribuído às aulas sem módulo definido.
+ * @type {string}
+ */
 const MODULO_PADRAO = 'Módulo único';
+/**
+ * Quantidade máxima de achados de pesquisa entregues a cada aula.
+ * @type {number}
+ */
 const MAX_ACHADOS_POR_AULA = 6;
 
+/**
+ * Fonte citada no dossiê de uma aula.
+ * @typedef {Object} Fonte
+ * @property {string} id - Identificador local à aula (`F1`, `F2`…), usado como `[F#]` no texto.
+ * @property {string} url - Endereço da fonte.
+ * @property {string} titulo - Título da página (ou a própria URL).
+ * @property {string} dominio - Domínio da URL, sem "www.".
+ */
+
+/**
+ * Achado da pesquisa (tema + resumo) com as fontes que o sustentam.
+ * @typedef {Object} Achado
+ * @property {string} tema - Assunto do achado.
+ * @property {string} resumo - Síntese do que foi encontrado.
+ * @property {string[]} fonteIds - IDs das fontes (`Fonte.id`).
+ * @property {string} [moduloId] - Módulo de origem, na pesquisa por módulo.
+ */
+
+/**
+ * Extrai o domínio de uma URL, sem o prefixo "www.".
+ * @param {string} url
+ * @returns {string} Domínio, ou string vazia se a URL for inválida.
+ */
 function dominioDe(url) {
   try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; }
 }
 
-// Agrupa as aulas por módulo (na ordem do primeiro aparecimento). Aula sem
-// módulo cai em "Módulo único".
+/**
+ * Agrupa as aulas por módulo, na ordem do primeiro aparecimento. Aula sem módulo
+ * cai em {@link MODULO_PADRAO}.
+ * @param {Array<{modulo: (string|undefined), titulo: (string|undefined), objetivos: (string|undefined)}>} aulas - Lista de `LessonMeta`.
+ * @returns {Array<{id: string, titulo: string, aulas: number[], objetivos: string[]}>}
+ *   Módulos com IDs `m1`, `m2`…, índices das aulas e objetivos de cada aula.
+ */
 function agruparModulos(aulas) {
   const porChave = new Map();
   (aulas || []).forEach((aula, indice) => {
@@ -32,12 +80,21 @@ function agruparModulos(aulas) {
   return [...porChave.values()];
 }
 
+/**
+ * Conjunto de termos normalizados com mais de 3 letras.
+ * @param {string} texto
+ * @returns {Set<string>}
+ */
 function termos(texto) {
   return new Set(norm(texto).split(' ').filter(t => t.length > 3));
 }
 
-// Sobreposição de termos (Jaccard) entre dois textos — mesmo espírito do
-// textSimilarity usado no restante do sistema.
+/**
+ * Similaridade de Jaccard entre os termos de dois textos.
+ * @param {string} a
+ * @param {string} b
+ * @returns {number} Valor de 0 (nada em comum) a 1 (mesmos termos).
+ */
 function similaridade(a, b) {
   const A = termos(a);
   const B = termos(b);
@@ -47,11 +104,19 @@ function similaridade(a, b) {
   return inter / (A.size + B.size - inter);
 }
 
-// Seleciona, para UMA aula, os achados do módulo dela e — havendo espaço — os
-// achados gerais (pesquisa geral e de outros módulos) mais próximos por
-// sobreposição de termos. Nunca corta um achado no meio. Reatribui IDs locais
-// F1..Fk (por ordem de primeiro uso) às fontes escolhidas, de modo que `[F#]`
-// no texto da aula sempre aponte para o dossiê DESTA aula.
+/**
+ * Seleciona os achados de pesquisa de uma aula: primeiro os do módulo dela e, havendo
+ * espaço, os gerais mais próximos por similaridade de termos. Reatribui IDs locais
+ * F1..Fk às fontes escolhidas, para que `[F#]` no texto aponte sempre para o dossiê
+ * desta aula. Nunca corta um achado no meio.
+ * @param {Object} entrada
+ * @param {{titulo: (string|undefined), modulo: (string|undefined), objetivos: (string|undefined)}} entrada.aula - Aula alvo.
+ * @param {Object[]} entrada.aulas - Todas as aulas do curso.
+ * @param {?{modulos: Object[], achados: Achado[], fontes: Object[]}} [entrada.pesquisaModulos=null] - Pesquisa por módulo.
+ * @param {?{achados: Achado[], fontes: Object[]}} [entrada.pesquisaGeral=null] - Pesquisa geral.
+ * @param {number} [entrada.maxAchados=MAX_ACHADOS_POR_AULA]
+ * @returns {{achados: Achado[], fontes: Fonte[]}} Dossiê da aula.
+ */
 function selecionarFontesParaAula({ aula, aulas, pesquisaModulos = null, pesquisaGeral = null, maxAchados = MAX_ACHADOS_POR_AULA }) {
   const tituloModulo = String(aula?.modulo || '').trim() || MODULO_PADRAO;
   const modulo = (pesquisaModulos?.modulos || []).find(m => norm(m.titulo) === norm(tituloModulo));
@@ -93,15 +158,31 @@ function selecionarFontesParaAula({ aula, aulas, pesquisaModulos = null, pesquis
 }
 
 // ── Verificação mecânica de citações ────────────────────────────────────────
+/**
+ * Reconhece dados numéricos que deveriam ter citação: percentuais, valores em R$/US$,
+ * anos (19xx/20xx) e números com 3 ou mais dígitos.
+ * @type {RegExp}
+ */
 const RE_NUMERO = /\d+(?:[.,]\d+)?\s*%|\bR\$|\bUS\$|\b(?:19|20)\d{2}\b|\b\d{3,}\b/;
 
+/**
+ * Parágrafos do texto, ignorando blocos de código e títulos.
+ * @param {string} texto
+ * @returns {string[]}
+ */
 function paragrafosForaDeCodigo(texto) {
   const semCodigo = String(texto || '').replace(/```[\s\S]*?```/g, '\n');
   return semCodigo.split(/\n{2,}/).map(p => p.trim()).filter(p => p && !/^#{1,6}\s/.test(p));
 }
 
-// Todo [F#] existe no dossiê? Quantas fontes distintas foram usadas? Há dado
-// numérico sem citação? Só informa — nunca bloqueia a gravação.
+/**
+ * Verifica as citações `[F#]` de uma aula. Apenas informa; nunca bloqueia a gravação.
+ * @param {string} texto - Conteúdo da aula.
+ * @param {Fonte[]} fontes - Dossiê da aula.
+ * @returns {{idsInvalidos: string[], usadas: string[], distintas: number, numerosSemCitacao: number, minimoAtingido: boolean}}
+ *   IDs citados que não existem no dossiê, IDs válidos usados, quantidade de URLs
+ *   distintas, frases com dado numérico sem citação e se ao menos 2 fontes foram usadas.
+ */
 function verificarCitacoes(texto, fontes) {
   const permitidos = new Set((fontes || []).map(f => f.id));
   const citados = [...String(texto || '').matchAll(/\[F(\d+)\]/g)].map(m => `F${m[1]}`);
@@ -123,10 +204,15 @@ function verificarCitacoes(texto, fontes) {
   };
 }
 
-// Componente determinístico de fundamentação (0 a 1): média de (a) proporção de
-// frases com dado numérico que estão citadas, (b) fontes distintas usadas
-// (2 ou mais = 1) e (c) proporção de [F#] válidos. Só faz sentido com pesquisa
-// em `web` — quem chama decide; a seção de referências não conta como citação.
+/**
+ * Componente determinístico de fundamentação do score (0 a 1): média de (a) proporção
+ * de frases com dado numérico citadas, (b) fontes distintas usadas (2 ou mais = 1) e
+ * (c) proporção de `[F#]` válidos. Só faz sentido com pesquisa web real; a seção de
+ * referências não conta como citação.
+ * @param {string} texto - Conteúdo da aula.
+ * @param {Fonte[]} fontes - Dossiê da aula.
+ * @returns {{score: number, proporcaoCitada: number, fontesDistintas: number, idsInvalidos: string[], numerosSemCitacao: number}}
+ */
 function calcularFundamentacao(texto, fontes) {
   const corpo = removerSecaoReferencias(texto);
   const v = verificarCitacoes(corpo, fontes);
@@ -145,32 +231,63 @@ function calcularFundamentacao(texto, fontes) {
 }
 
 // ── Referências e limpeza do texto ──────────────────────────────────────────
+/**
+ * Localiza a seção "Referências da aula" (títulos de nível 2 a 4) até o próximo título.
+ * @type {RegExp}
+ */
 const RE_SECAO_REFERENCIAS = /^#{2,4}\s*Refer[eê]ncias da aula\b[^\n]*\n[\s\S]*?(?=^#{1,4}\s|(?![\s\S]))/gim;
 
+/**
+ * Remove a seção "Referências da aula" do texto.
+ * @param {string} texto
+ * @returns {string}
+ */
 function removerSecaoReferencias(texto) {
   return String(texto || '').replace(RE_SECAO_REFERENCIAS, '').replace(/\n{3,}/g, '\n\n').trimEnd();
 }
 
-// Bloco "### Referências da aula" montado a partir do dossiê (autoridade
-// determinística: URL e título reais, só das fontes efetivamente citadas).
+/**
+ * Monta o bloco "### Referências da aula" a partir do dossiê, apenas com as fontes
+ * efetivamente citadas (URL e título reais, nunca inventados pelo modelo).
+ * @param {Fonte[]} fontes - Dossiê da aula.
+ * @param {string[]} usadas - IDs citados no texto.
+ * @returns {string} Markdown do bloco de referências.
+ */
 function montarReferencias(fontes, usadas) {
   const citadas = (fontes || []).filter(f => (usadas || []).includes(f.id));
   if (!citadas.length) return '### Referências da aula\n\nNenhuma fonte do dossiê de pesquisa foi citada nesta aula.';
   return '### Referências da aula\n\n' + citadas.map(f => `- [${f.id}] ${f.titulo} — ${f.url}`).join('\n');
 }
 
+/**
+ * Troca a seção de referências do texto pela montada a partir do dossiê.
+ * @param {string} texto
+ * @param {Fonte[]} fontes
+ * @param {string[]} usadas
+ * @returns {string}
+ */
 function substituirReferencias(texto, fontes, usadas) {
   return `${removerSecaoReferencias(texto)}\n\n${montarReferencias(fontes, usadas)}\n`;
 }
 
-// Slides, roteiros e vídeos recebem o texto sem marcadores [F#] e sem a seção de
-// referências — material falado ou projetado não deve ter citações em linha.
+/**
+ * Remove os marcadores `[F#]` (inclusive agrupados, como `[F1, F2]`) e ajusta a
+ * pontuação. Usado no material falado ou projetado.
+ * @param {string} texto
+ * @returns {string}
+ */
 function removerMarcadoresFonte(texto) {
   return String(texto || '')
     .replace(/[ \t]*\[F\d+(?:\s*[,;]\s*F\d+)*\]/g, '')
     .replace(/[ \t]+([.,;:!?])/g, '$1');
 }
 
+/**
+ * Prepara o texto da aula para slides, roteiros e vídeo: sem seção de referências
+ * e sem marcadores `[F#]`.
+ * @param {string} texto
+ * @returns {string}
+ */
 function limparParaMidia(texto) {
   return removerMarcadoresFonte(removerSecaoReferencias(texto));
 }

@@ -1,3 +1,12 @@
+/**
+ * @module observabilidade
+ * @description Observabilidade das chamadas ao LLM com Langfuse (autohospedado,
+ * opcional). Sem dependência npm: envia spans OTLP/HTTP JSON por `fetch` nativo.
+ * Desligada quando `LANGFUSE_ENABLED`, as chaves ou o host não existem. Uma falha do
+ * Langfuse nunca interrompe nem atrasa uma geração: o envio é assíncrono, em lote,
+ * com timeout curto, e o erro vira só um aviso no log. Também calcula o custo em US$
+ * de cada chamada a partir de `config/precos-modelos.json`.
+ */
 'use strict';
 
 // Observabilidade das chamadas ao LLM com Langfuse (change observabilidade-langfuse).
@@ -14,6 +23,10 @@ const path = require('node:path');
 
 const als = new AsyncLocalStorage();
 
+/**
+ * Tamanho máximo da fila de spans aguardando envio.
+ * @type {number}
+ */
 const FILA_MAX = 1000;
 const LOTE_MAX = 50;
 const INTERVALO_FLUSH_MS = 5_000;
@@ -21,6 +34,11 @@ const TIMEOUT_ENVIO_MS = 3_000;
 const AVISO_INTERVALO_MS = 30_000;
 
 // ── Preços e custo ──────────────────────────────────────────────────────────
+/**
+ * Lê a tabela de preços em `config/precos-modelos.json`.
+ * @returns {{porMilhaoDeTokens: Object<string, {entrada: number, saida: number, entradaEmCache: (number|undefined)}>, moeda: (string|undefined), vigencia: (string|undefined), buscaWebPorChamadaUsd: (number|undefined)}}
+ *   Tabela de preços, ou uma tabela vazia se o arquivo não puder ser lido.
+ */
 function carregarPrecos() {
   try {
     return JSON.parse(fs.readFileSync(path.join(__dirname, 'config', 'precos-modelos.json'), 'utf-8'));
@@ -29,9 +47,13 @@ function carregarPrecos() {
   }
 }
 
-// Tokens de entrada atendidos pelo cache de prompt da OpenAI. Aceita o usage já
-// normalizado (cached_tokens), o de chat (prompt_tokens_details) e o da Responses
-// API (input_tokens_details). Ausente vale 0; nunca passa do total de entrada.
+/**
+ * Tokens de entrada atendidos pelo cache de prompt da OpenAI. Aceita o usage
+ * normalizado (`cached_tokens`), o de chat (`prompt_tokens_details`) e o da
+ * Responses API (`input_tokens_details`).
+ * @param {?Object} usage
+ * @returns {number} Tokens em cache (0 se ausente; nunca maior que o total de entrada).
+ */
 function tokensEmCache(usage) {
   const n = Number(usage?.cached_tokens ?? usage?.prompt_tokens_details?.cached_tokens ?? usage?.input_tokens_details?.cached_tokens);
   if (!Number.isFinite(n) || n <= 0) return 0;
@@ -39,9 +61,14 @@ function tokensEmCache(usage) {
   return Number.isFinite(total) ? Math.min(n, Math.max(0, total)) : n;
 }
 
-// Custo em USD de uma resposta a partir do usage normalizado
-// ({ prompt_tokens, completion_tokens }). Tokens de entrada em cache saem pelo
-// preço entradaEmCache do modelo (sem ele, pelo preço de entrada). Modelo sem preço → null.
+/**
+ * Custo em US$ de uma resposta a partir do usage normalizado. Tokens de entrada em
+ * cache saem pelo preço `entradaEmCache` do modelo (sem ele, pelo preço de entrada).
+ * @param {?{prompt_tokens: number, completion_tokens: number, cached_tokens: (number|undefined)}} usage
+ * @param {string} modelo - Nome do modelo (casado por prefixo na tabela de preços).
+ * @param {Object} [precos=carregarPrecos()]
+ * @returns {?number} Custo em US$, ou `null` se o modelo não tiver preço.
+ */
 function calcularCusto(usage, modelo, precos = carregarPrecos()) {
   if (!usage || !modelo) return null;
   const tabela = precos.porMilhaoDeTokens || {};
@@ -55,8 +82,11 @@ function calcularCusto(usage, modelo, precos = carregarPrecos()) {
   return ((total - emCache) * entrada + emCache * entradaEmCache + (usage.completion_tokens || 0) * saida) / 1_000_000;
 }
 
-// ── Mascaramento de dados sensíveis ─────────────────────────────────────────
-// E-mails, tokens/chaves e caminhos de pastas do usuário nunca saem da máquina.
+/**
+ * Padrões de dados sensíveis (e-mails, tokens/chaves e caminhos de pastas do
+ * usuário) que nunca saem da máquina.
+ * @type {Array<Array<(RegExp|string)>>}
+ */
 const PADROES_MASCARA = [
   [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]'],
   [/\b(?:pk|sk)-lf-[A-Za-z0-9-]+/g, '[token]'],
@@ -67,15 +97,35 @@ const PADROES_MASCARA = [
   [/\/(?:home|Users|root)\/[^\s"'<>|]+/g, '[caminho]']
 ];
 
+/**
+ * Oculta dados sensíveis de um texto antes do envio ao Langfuse.
+ * @param {*} texto
+ * @returns {string}
+ */
 function mascarar(texto) {
   if (typeof texto !== 'string') return texto;
   return PADROES_MASCARA.reduce((t, [re, sub]) => t.replace(re, sub), texto);
 }
 
 // ── Utilidades OTLP ─────────────────────────────────────────────────────────
+/**
+ * Converte milissegundos em nanossegundos (string), formato de tempo do OTLP.
+ * @param {number} ms
+ * @returns {string}
+ */
 const nanos = (ms) => String(Math.round(ms * 1e6));
+/**
+ * Gera um ID de span OTLP (8 bytes em hexadecimal).
+ * @returns {string}
+ */
 const novoSpanId = () => crypto.randomBytes(8).toString('hex');
 
+/**
+ * Converte um par chave/valor em atributo OTLP (`stringValue`, `intValue`, `doubleValue`, `boolValue` ou array).
+ * @param {string} chave
+ * @param {*} valor
+ * @returns {?{key: string, value: Object}}
+ */
 function atributo(chave, valor) {
   if (valor === undefined || valor === null) return null;
   if (typeof valor === 'boolean') return { key: chave, value: { boolValue: valor } };
@@ -93,13 +143,25 @@ function atributo(chave, valor) {
   return { key: chave, value: { stringValue: String(valor) } };
 }
 
+/**
+ * Converte um objeto em lista de atributos OTLP, ignorando valores vazios.
+ * @param {Object} obj
+ * @returns {Object[]}
+ */
 function atributos(obj) {
   return Object.entries(obj).map(([k, v]) => atributo(k, v)).filter(Boolean);
 }
 
-// Formato aceito pelo Langfuse para `langfuse.environment`.
+/**
+ * Formato aceito pelo Langfuse para `langfuse.environment`.
+ * @type {RegExp}
+ */
 const AMBIENTE_RE = /^(?!langfuse)[a-z0-9_-]{1,40}$/;
 
+/**
+ * Versão do app lida do `package.json` (enviada como `release`).
+ * @returns {?string}
+ */
 function versaoDoApp() {
   try {
     return JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf-8')).version || null;
@@ -108,6 +170,15 @@ function versaoDoApp() {
   }
 }
 
+/**
+ * Lê a configuração do Langfuse a partir do ambiente.
+ * @param {Object<string, string>} env
+ * @returns {{enabled: boolean, habilitada: boolean, environment: string, ambienteInvalido: boolean,
+ *   release: ?string, host: string, publicKey: string, secretKey: string,
+ *   capture: ('completo'|'metadados'), sampleRate: number}}
+ *   `enabled` só é verdadeiro com `LANGFUSE_ENABLED`, host e as duas chaves;
+ *   `capture = 'completo'` envia prompts e respostas, `metadados` envia só tamanhos.
+ */
 function lerConfig(env) {
   const habilitada = /^(1|true|yes|sim)$/i.test(String(env.LANGFUSE_ENABLED || ''));
   // LANGFUSE_BASE_URL é o nome que o próprio Langfuse sugere ao criar as chaves de API.
@@ -131,13 +202,39 @@ function lerConfig(env) {
   };
 }
 
-// Amostragem determinística por trace (mesmo trace → mesma decisão).
+/**
+ * Amostragem determinística por trace: o mesmo trace sempre recebe a mesma decisão.
+ * @param {string} traceId - ID hexadecimal do trace.
+ * @param {number} taxa - Taxa de amostragem de 0 a 1 (`LANGFUSE_SAMPLE_RATE`).
+ * @returns {boolean}
+ */
 function amostrado(traceId, taxa) {
   if (taxa >= 1) return true;
   if (taxa <= 0) return false;
   return (parseInt(traceId.slice(0, 8), 16) / 0xffffffff) < taxa;
 }
 
+/**
+ * Cria a instância de observabilidade. O contexto de cada operação (trace) é
+ * propagado por `AsyncLocalStorage`, então as funções de registro não precisam
+ * recebê-lo explicitamente.
+ * @param {Object} [opcoes]
+ * @param {Object<string, string>} [opcoes.env=process.env] - Configuração do Langfuse.
+ * @param {Function} [opcoes.fetchImpl=fetch] - Implementação de fetch (injetável nos testes).
+ * @param {{warn: Function}} [opcoes.logger=console]
+ * @param {Object} [opcoes.precos] - Tabela de preços (padrão: {@link carregarPrecos}).
+ * @returns {{config: Object, enabled: boolean, contexto: Function, criarContexto: Function,
+ *   executar: Function, definirContexto: Function, definirMetadadoTrace: Function,
+ *   finalizarContexto: Function, registrarGeneration: Function, registrarSpan: Function,
+ *   registrarScore: Function, envolverStream: Function, flush: Function, shutdown: Function,
+ *   urlTrace: function(string): ?string}}
+ * @example
+ * const ctx = obs.criarContexto({ etapa: 'conteudo', sessionId });
+ * await obs.executar(ctx, async () => {
+ *   // chamadas ao LLM aqui dentro são registradas no mesmo trace
+ * });
+ * obs.finalizarContexto(ctx);
+ */
 function criarObservabilidade({ env = process.env, fetchImpl = (...a) => fetch(...a), logger = console, precos } = {}) {
   const cfg = lerConfig(env);
   if (cfg.habilitada && !cfg.enabled) {
@@ -154,6 +251,10 @@ function criarObservabilidade({ env = process.env, fetchImpl = (...a) => fetch(.
   let enviando = Promise.resolve();
   let ultimoAviso = 0;
 
+  /**
+   * Registra um aviso no log, no máximo uma vez a cada 30 s.
+   * @param {string} msg
+   */
   function avisar(msg) {
     const agora = Date.now();
     if (agora - ultimoAviso < AVISO_INTERVALO_MS) return;
@@ -173,6 +274,10 @@ function criarObservabilidade({ env = process.env, fetchImpl = (...a) => fetch(.
     if (timer.unref) timer.unref();
   }
 
+  /**
+   * Coloca um span na fila de envio (descarta o mais antigo se a fila estiver cheia).
+   * @param {Object} span
+   */
   function enfileirar(span) {
     if (!cfg.enabled) return;
     if (fila.length >= FILA_MAX) {
@@ -185,6 +290,11 @@ function criarObservabilidade({ env = process.env, fetchImpl = (...a) => fetch(.
     if (fila.length >= LOTE_MAX) setImmediate(() => { flush(); });
   }
 
+  /**
+   * Envia um lote de spans ao endpoint OTLP do Langfuse, com timeout curto. Nunca rejeita.
+   * @param {Object[]} lote
+   * @returns {Promise<void>}
+   */
   async function enviarLote(lote) {
     const corpo = {
       resourceSpans: [{
@@ -205,7 +315,10 @@ function criarObservabilidade({ env = process.env, fetchImpl = (...a) => fetch(.
     }
   }
 
-  // Envia tudo o que está na fila (em lotes). Nunca rejeita.
+  /**
+   * Envia tudo o que está na fila, em lotes. Nunca rejeita.
+   * @returns {Promise<void>}
+   */
   function flush() {
     if (!cfg.enabled) return Promise.resolve();
     enviando = enviando.then(async () => {
@@ -215,7 +328,11 @@ function criarObservabilidade({ env = process.env, fetchImpl = (...a) => fetch(.
     return enviando;
   }
 
-  // Encerramento: esvazia a fila com limite de tempo, sem travar a saída.
+  /**
+   * Esvazia a fila no encerramento do processo, com limite de tempo, sem travar a saída.
+   * @param {number} [limiteMs=4000]
+   * @returns {Promise<void>}
+   */
   async function shutdown(limiteMs = 4_000) {
     if (timer) { clearInterval(timer); timer = null; }
     if (!cfg.enabled) return;
@@ -223,6 +340,17 @@ function criarObservabilidade({ env = process.env, fetchImpl = (...a) => fetch(.
   }
 
   // ── Contexto por operação (trace) ─────────────────────────────────────────
+  /**
+   * Cria o contexto (trace) de uma operação: uma requisição, uma etapa ou uma aula.
+   * Acumula tokens e custo das chamadas, mesmo com o Langfuse desligado.
+   * @param {Object} opcoes
+   * @param {string} opcoes.etapa - Nome da etapa (vira o nome do trace).
+   * @param {?(string|function(): string)} [opcoes.sessionId=null] - Sessão do usuário; pode
+   *   ser uma função, porque a sessão só é conhecida depois que o handler roda.
+   * @param {string} [opcoes.traceId] - ID do trace (padrão: UUID sem hífens).
+   * @param {Object} [opcoes.props={}] - Campos extras do contexto.
+   * @returns {Object} Contexto com `traceId`, `etapa`, `tokens`, `custoUsd`, `meta` e `traceMeta`.
+   */
   function criarContexto({ etapa, sessionId = null, traceId = crypto.randomUUID().replace(/-/g, ''), props = {} }) {
     descobrirProjeto();
     const ctx = {
@@ -250,20 +378,44 @@ function criarObservabilidade({ env = process.env, fetchImpl = (...a) => fetch(.
     return ctx;
   }
 
+  /**
+   * Contexto (trace) da operação em andamento, ou `null` fora de uma.
+   * @returns {?Object}
+   */
   const contexto = () => als.getStore() || null;
+  /**
+   * Executa `fn` dentro do contexto `ctx` (propagado por `AsyncLocalStorage`).
+   * @param {Object} ctx - Criado por `criarContexto`.
+   * @param {function(): *} fn
+   * @returns {*} O retorno de `fn`.
+   */
   const executar = (ctx, fn) => als.run(ctx, fn);
+  /**
+   * Acrescenta campos ao `meta` do contexto atual (ex.: `{ aula: 3 }`), usados nos logs e spans.
+   * @param {Object} patch
+   */
   function definirContexto(patch) {
     const ctx = contexto();
     if (ctx) Object.assign(ctx.meta, patch);
   }
 
-  // Metadado do TRACE (não de cada span): aparece em langfuse.trace.metadata.<chave>
-  // no span raiz, enviado ao fechar a resposta. Só valores numéricos/booleanos/texto curtos.
+  /**
+   * Define um metadado do trace (não de cada span), exibido em `langfuse.trace.metadata.<chave>`
+   * no span raiz. Aceita só números, booleanos e textos curtos.
+   * @param {string} chave
+   * @param {(number|boolean|string)} valor
+   */
   function definirMetadadoTrace(chave, valor) {
     const ctx = contexto();
     if (ctx && valor !== undefined && valor !== null) ctx.traceMeta[chave] = valor;
   }
 
+  /**
+   * Atributos presentes em todos os spans: etapa, sessão e metadados do contexto.
+   * @param {Object} ctx
+   * @param {Object} [extra={}]
+   * @returns {Object}
+   */
   function atributosComuns(ctx, extra = {}) {
     const meta = { etapa: ctx.etapa, ...ctx.meta, ...extra };
     const out = {};
@@ -273,10 +425,13 @@ function criarObservabilidade({ env = process.env, fetchImpl = (...a) => fetch(.
     return out;
   }
 
-  // Atributos de TRACE copiados para cada span (Langfuse v4 consulta por observação e
-  // não herda do span raiz). Só entra o que já se conhece na criação do span; valores
-  // finais (tokens_total, custo_usd, traceMeta) ficam só no raiz, porque reexportar um
-  // span já enviado duplicaria observações. Nunca leva user.id nem trace.input/output.
+  /**
+   * Atributos de trace copiados para cada span (o Langfuse v4 consulta por observação e
+   * não herda do span raiz). Valores finais, como tokens e custo totais, ficam só no
+   * span raiz; nunca inclui `user.id` nem entrada/saída do trace.
+   * @param {Object} ctx
+   * @returns {Object}
+   */
   function atributosDeTrace(ctx) {
     try {
       const sessao = ctx.sessionId ? mascarar(String(ctx.sessionId)) : undefined;
@@ -294,6 +449,18 @@ function criarObservabilidade({ env = process.env, fetchImpl = (...a) => fetch(.
     }
   }
 
+  /**
+   * Monta um span OTLP.
+   * @param {Object} dados
+   * @param {Object} dados.ctx - Contexto do trace.
+   * @param {string} dados.nome - Nome do span.
+   * @param {number} dados.inicio - Início em epoch ms.
+   * @param {number} dados.fim - Fim em epoch ms.
+   * @param {Object} dados.attrs - Atributos.
+   * @param {?Error} [dados.erro=null] - Marca o span com status de erro.
+   * @param {boolean} [dados.root=false] - Span raiz do trace.
+   * @returns {Object}
+   */
   function span({ ctx, nome, inicio, fim, attrs, erro = null, root = false }) {
     return {
       traceId: ctx.traceId,
@@ -308,20 +475,48 @@ function criarObservabilidade({ env = process.env, fetchImpl = (...a) => fetch(.
     };
   }
 
-  // Retorna true quando o evento deve ser enviado (amostrado ou falha/incompleto).
+  /**
+   * Decide se o evento deve ser enviado: trace amostrado, ou falha/resposta incompleta
+   * (que força o envio do trace inteiro).
+   * @param {Object} ctx
+   * @param {boolean} forcar
+   * @returns {boolean}
+   */
   function deveEnviar(ctx, forcar) {
     if (forcar) ctx.forcado = true;
     return cfg.enabled && (ctx.amostrado || ctx.forcado);
   }
 
+  /**
+   * Converte entrada/saída em texto mascarado para o Langfuse.
+   * @param {*} valor
+   * @returns {string}
+   */
   function texto(valor) {
     const s = typeof valor === 'string' ? valor : JSON.stringify(valor ?? '');
     return mascarar(s);
   }
 
-  // Registra uma chamada ao LLM como generation. `usage` normalizado:
-  // { prompt_tokens, completion_tokens, total_tokens }. Sempre acumula
-  // tokens/custo no contexto (UI e geracao_log.json), mesmo sem Langfuse.
+  /**
+   * Registra uma chamada ao LLM como generation do trace atual. Sempre acumula tokens e
+   * custo no contexto (exibidos na UI e gravados em `geracao_log.json`), mesmo sem Langfuse.
+   * @param {Object} dados
+   * @param {string} dados.nome - Nome no formato `etapa.acao` (ex.: `conteudo.secao`).
+   * @param {string} dados.modelo
+   * @param {Object} [dados.parametros={}] - Parâmetros da chamada (temperatura, max_tokens…).
+   * @param {*} [dados.input] - Prompt (enviado só com `LANGFUSE_CAPTURE=completo`).
+   * @param {*} [dados.output] - Resposta (idem).
+   * @param {?{prompt_tokens: number, completion_tokens: number, total_tokens: number}} dados.usage - Usage normalizado.
+   * @param {string} [dados.finishReason] - `length` marca a resposta como incompleta.
+   * @param {number} dados.inicio - Início em epoch ms.
+   * @param {number} [dados.fim=Date.now()]
+   * @param {?Error} [dados.erro=null]
+   * @param {Object} [dados.extra={}] - Campos extras do resumo e dos atributos.
+   * @param {number} [dados.tarifaUsd=0] - Cobrança fixa por chamada (ex.: busca web), somada ao custo dos tokens.
+   * @returns {?{traceId: string, nome: string, modelo: string, usage: Object, finishReason: string,
+   *   custoUsd: ?number, tarifaUsd: number, latenciaMs: number, erro: ?string}}
+   *   Resumo da chamada, ou `null` fora de um contexto.
+   */
   function registrarGeneration({ nome, modelo, parametros = {}, input, output, usage, finishReason, inicio, fim = Date.now(), erro = null, extra = {}, tarifaUsd = 0 }) {
     const ctx = contexto();
     if (!ctx) return null;
@@ -365,7 +560,16 @@ function criarObservabilidade({ env = process.env, fetchImpl = (...a) => fetch(.
     return resumo;
   }
 
-  // Chamada externa que não é LLM (Gamma, HeyGen, downloads).
+  /**
+   * Registra uma chamada externa que não é LLM (Gamma, HeyGen, downloads).
+   * @param {Object} dados
+   * @param {string} dados.nome
+   * @param {number} dados.inicio - Início em epoch ms.
+   * @param {number} [dados.fim=Date.now()]
+   * @param {?(number|string)} [dados.status=null] - Status HTTP ou resultado.
+   * @param {?Error} [dados.erro=null]
+   * @param {Object} [dados.extra={}]
+   */
   function registrarSpan({ nome, inicio, fim = Date.now(), status = null, erro = null, extra = {} }) {
     const ctx = contexto();
     if (!ctx || !deveEnviar(ctx, !!erro)) return;
@@ -379,7 +583,13 @@ function criarObservabilidade({ env = process.env, fetchImpl = (...a) => fetch(.
     enfileirar(span({ ctx, nome, inicio, fim, attrs, erro }));
   }
 
-  // Fecha o trace: envia o span raiz (nome da etapa, sessão e metadados).
+  /**
+   * Fecha o trace enviando o span raiz (nome da etapa, sessão, tokens, custo e metadados).
+   * Não faz nada se o Langfuse estiver desligado ou se o trace não teve spans.
+   * @param {Object} ctx
+   * @param {Object} [opcoes]
+   * @param {?Error} [opcoes.erro=null] - Marca o trace com erro.
+   */
   function finalizarContexto(ctx, { erro = null } = {}) {
     if (!ctx || !cfg.enabled || !ctx.filhos || !(ctx.amostrado || ctx.forcado)) return;
     const attrs = {
@@ -393,7 +603,15 @@ function criarObservabilidade({ env = process.env, fetchImpl = (...a) => fetch(.
     enfileirar(span({ ctx, nome: ctx.etapa, inicio: ctx.inicio, fim: Date.now(), attrs, erro, root: true }));
   }
 
-  // Nota de qualidade anexada ao trace atual (POST /api/public/scores).
+  /**
+   * Anexa uma nota de qualidade ao trace (`POST /api/public/scores` do Langfuse).
+   * Envio assíncrono; falhas viram aviso no log.
+   * @param {string} nome - Nome do score (ex.: `score_aula`).
+   * @param {number} valor
+   * @param {Object} [opcoes]
+   * @param {?string} [opcoes.comentario=null]
+   * @param {Object} [opcoes.ctx=contexto()] - Trace alvo.
+   */
   function registrarScore(nome, valor, { comentario = null, ctx = contexto() } = {}) {
     if (!cfg.enabled || !ctx || typeof valor !== 'number' || !Number.isFinite(valor)) return;
     if (!(ctx.amostrado || ctx.forcado)) return;
@@ -423,8 +641,13 @@ function criarObservabilidade({ env = process.env, fetchImpl = (...a) => fetch(.
     pendentes.add(p);
   }
 
-  // Envolve um stream de chat.completions: repassa os chunks sem alterá-los e,
-  // ao terminar (ou falhar), entrega o resumo (texto, usage, finish_reason).
+  /**
+   * Envolve um stream de `chat.completions`: repassa os chunks sem alterá-los e, ao
+   * terminar ou falhar, chama `aoTerminar` com o resumo.
+   * @param {AsyncIterable<Object>} stream - Stream da OpenAI.
+   * @param {function({texto: string, usage: ?Object, finishReason: ?string, erro: ?Error}): void} aoTerminar
+   * @returns {AsyncGenerator<Object>}
+   */
   function envolverStream(stream, aoTerminar) {
     return (async function* () {
       let texto = '';
@@ -451,6 +674,10 @@ function criarObservabilidade({ env = process.env, fetchImpl = (...a) => fetch(.
   // GET /api/public/projects (a chave pertence a um único projeto) e é guardado em memória.
   let projetoId = null;
   let descobrindoProjeto = false;
+  /**
+   * Descobre (uma vez) o ID do projeto no Langfuse via `GET /api/public/projects`,
+   * necessário para montar o link de um trace no Langfuse v4.
+   */
   function descobrirProjeto() {
     if (projetoId || descobrindoProjeto || !cfg.enabled) return;
     descobrindoProjeto = true;
@@ -468,6 +695,11 @@ function criarObservabilidade({ env = process.env, fetchImpl = (...a) => fetch(.
     pendentes.add(p);
   }
 
+  /**
+   * Link para abrir um trace no Langfuse.
+   * @param {string} traceId
+   * @returns {?string} URL do trace, ou `null` se o Langfuse estiver desligado.
+   */
   const urlTrace = (traceId) => {
     if (!cfg.enabled) return null;
     return projetoId ? `${cfg.host}/project/${projetoId}/traces/${traceId}` : `${cfg.host}/trace/${traceId}`;
@@ -483,6 +715,11 @@ function criarObservabilidade({ env = process.env, fetchImpl = (...a) => fetch(.
   };
 }
 
+/**
+ * Instância única usada pelo servidor, configurada pelo `process.env`
+ * (retorno de `criarObservabilidade()`).
+ * @type {Object}
+ */
 const obs = criarObservabilidade();
 
 // Esvazia a fila ao encerrar o processo (sem segurar o evento de saída).

@@ -1,3 +1,9 @@
+/**
+ * @module logger
+ * @description Logger estruturado em JSON (uma linha por evento) com contexto da
+ * requisição (etapa, aula, reqId) e máscara automática de segredos. Nível
+ * controlado por `LOG_LEVEL` (debug | info | warn | error | silent).
+ */
 'use strict';
 
 // Logger estruturado (change custo-e-logs): uma linha JSON por evento com
@@ -20,15 +26,41 @@ const PADROES_SEGREDO = [
 
 const NOME_SEGREDO = /(key|token|secret|password|senha|passphrase|authorization|cookie)/i;
 
+/**
+ * Lista os valores das variáveis de ambiente cujo nome indica segredo
+ * (key, token, secret, password…), para que sejam ocultados nos logs.
+ * Valores com menos de 8 caracteres são ignorados.
+ * @param {Object<string, string>} env - Variáveis de ambiente (ex.: `process.env`).
+ * @returns {string[]} Valores literais que nunca podem aparecer em um log.
+ */
 function valoresSecretosDoAmbiente(env) {
   return Object.entries(env)
     .filter(([nome, valor]) => NOME_SEGREDO.test(nome) && typeof valor === 'string' && valor.length >= 8)
     .map(([, valor]) => valor);
 }
 
+/**
+ * Cria uma instância do logger estruturado.
+ * @param {Object} [opcoes]
+ * @param {Object<string, string>} [opcoes.env=process.env] - Fonte de `LOG_LEVEL` e dos segredos a ocultar.
+ * @param {function(): ?{etapa: (string|undefined), meta: ({aula: (number|undefined)}|undefined), traceId: (string|undefined)}} [opcoes.contexto] -
+ *   Devolve o contexto da requisição atual, incluído em cada linha.
+ * @param {Console} [opcoes.saida=console] - Destino das linhas (stdout para info/debug, stderr para warn/error).
+ * @returns {{debug: Function, info: Function, warn: Function, error: Function, log: Function, ocultar: function(string): string}}
+ *   Métodos por nível; `log(nivel, msg, ...resto)` é o genérico e `ocultar` aplica a máscara de segredos.
+ * @example
+ * const logger = criarLogger({ contexto: () => ({ etapa: 'conteudo', traceId: 'abc' }) });
+ * logger.info('Aula gerada', { palavras: 2300 });
+ * // {"ts":"…","nivel":"info","etapa":"conteudo","reqId":"abc","mensagem":"Aula gerada","palavras":2300}
+ */
 function criarLogger({ env = process.env, contexto = () => null, saida = console } = {}) {
   const nivelAtual = () => NIVEIS[String(env.LOG_LEVEL || 'info').toLowerCase()] ?? NIVEIS.info;
 
+  /**
+   * Substitui segredos (valores do ambiente, tokens Bearer, chaves sk-/pk-, cookies) por `[oculto]`.
+   * @param {*} texto - Texto a mascarar (convertido para string).
+   * @returns {string} Texto sem segredos.
+   */
   function ocultar(texto) {
     let t = String(texto);
     for (const v of valoresSecretosDoAmbiente(env)) t = t.split(v).join('[oculto]');
@@ -36,15 +68,26 @@ function criarLogger({ env = process.env, contexto = () => null, saida = console
     return t;
   }
 
+  /**
+   * Converte um valor qualquer em texto para a mensagem do log.
+   * @param {*} valor - Erro, string ou objeto.
+   * @returns {string} Mensagem do erro, a própria string ou o JSON do valor.
+   */
   function normalizar(valor) {
     if (valor instanceof Error) return valor.message;
     if (typeof valor === 'string') return valor;
     try { return JSON.stringify(valor); } catch { return String(valor); }
   }
 
-  // log(nivel, mensagem, ...resto): `resto` aceita strings/erros (juntados à
-  // mensagem, compatível com o antigo console.warn(msg, err.message)) e objetos
-  // simples (viram campos extras do JSON).
+  /**
+   * Emite uma linha JSON no nível indicado, se o nível estiver habilitado.
+   * Strings e erros em `resto` são juntados à mensagem (compatível com o antigo
+   * `console.warn(msg, err.message)`); objetos simples viram campos extras do JSON.
+   * @param {'debug'|'info'|'warn'|'error'} nivel - Nível do evento.
+   * @param {*} mensagem - Mensagem principal.
+   * @param {...*} resto - Complementos da mensagem ou campos extras.
+   * @returns {void}
+   */
   function emitir(nivel, mensagem, ...resto) {
     if (NIVEIS[nivel] < nivelAtual()) return;
     const extras = {};

@@ -1,3 +1,13 @@
+/**
+ * @module orcamento
+ * @description Governança de custo: tetos por escopo (projeto, dia e etapa) com
+ * reserva antes da chamada e acerto depois, alertas, pausa, gasto persistido em
+ * `scr/uso.json`, calibração da estimativa, perfis (Econômico/Padrão/Premium),
+ * modelo por papel e gatilhos do disjuntor. Sem nenhum teto configurado, a
+ * governança só contabiliza: nada é barrado, degradado ou reservado. O módulo não
+ * conhece o Express; o servidor injeta a pasta do projeto e como emitir eventos SSE.
+ * Ver `docs/governanca-de-custo.md`.
+ */
 'use strict';
 
 // Governança de custo (change governanca-de-custo): tetos por escopo com reserva
@@ -19,8 +29,18 @@ const FATOR_MAX = 3;
 const ALFA_CALIBRACAO = 0.3;
 const RESERVA_TTL_MS = 15 * 60_000;
 const MAX_DISPAROS_GUARDADOS = 100;
+/**
+ * Ganho mínimo de nota para um ciclo de melhoria contar como ganho (mesmo limiar do gate de score).
+ * @type {number}
+ */
 const EPSILON_GANHO_PADRAO = 0.02; // mesmo limiar do gate de ganho de nota (EPSILON_CONVERGENCIA)
 
+/**
+ * Perfis de custo embutidos, usados quando `config/perfis-custo.json` não existe ou é inválido.
+ * Cada perfil define consultas de pesquisa, contexto de busca, modelo de redação,
+ * limite de ciclos de melhoria, achados por dossiê e política do juiz forte.
+ * @type {{padrao: string, ordem: string[], perfis: Object<string, Object>}}
+ */
 const PERFIS_PADRAO = {
   padrao: 'padrao',
   ordem: ['economico', 'padrao', 'premium'],
@@ -31,6 +51,11 @@ const PERFIS_PADRAO = {
   }
 };
 
+/**
+ * Converte em número positivo.
+ * @param {*} v
+ * @returns {?number} O número, ou `null` se não for finito e maior que zero.
+ */
 const numPositivo = (v) => {
   if (v === undefined || v === null || v === '') return null;
   const n = Number(v);
@@ -38,9 +63,19 @@ const numPositivo = (v) => {
 };
 const arred = (n, casas = 6) => Number(Number(n).toFixed(casas));
 const pad = (n) => String(n).padStart(2, '0');
+/**
+ * Data local no formato `AAAA-MM-DD`.
+ * @param {Date} [d=new Date()]
+ * @returns {string}
+ */
 const hojeLocal = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const limitar = (v, min, max) => Math.min(max, Math.max(min, v));
 
+/**
+ * Estrutura inicial de `scr/uso.json`: gasto por dia/etapa/modelo, calibração, tetos,
+ * perfil, alertas, pausa, disjuntor, unidades puladas, modelos escolhidos e consumo bruto.
+ * @returns {Object}
+ */
 function usoVazio() {
   return {
     versao: 1,
@@ -54,7 +89,11 @@ function usoVazio() {
 
 const ehObjeto = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
-// Garante a forma de `uso.consumo` (arquivo antigo, sem o campo, ou com tipo inválido, vira consumo vazio).
+/**
+ * Garante a forma de `uso.consumo`: arquivo antigo, sem o campo ou com tipo inválido vira consumo vazio.
+ * @param {Object} uso
+ * @returns {Object} O próprio `uso`, corrigido.
+ */
 function garantirConsumo(uso) {
   if (!ehObjeto(uso.consumo)) uso.consumo = {};
   if (!ehObjeto(uso.consumo.porEtapa)) uso.consumo.porEtapa = {};
@@ -62,6 +101,10 @@ function garantirConsumo(uso) {
   return uso.consumo;
 }
 
+/**
+ * Lê os perfis de custo de `config/perfis-custo.json` (ou de `PERFIS_CUSTO_PATH`).
+ * @returns {{padrao: string, ordem: string[], perfis: Object<string, Object>}} Perfis do arquivo ou {@link PERFIS_PADRAO}.
+ */
 function lerPerfisConfig() {
   try {
     const filePath = process.env.PERFIS_CUSTO_PATH || path.join(__dirname, 'config', 'perfis-custo.json');
@@ -71,6 +114,10 @@ function lerPerfisConfig() {
   return PERFIS_PADRAO;
 }
 
+/**
+ * Lê a tabela de capacidades dos modelos (`config/modelos-capacidades.json`).
+ * @returns {{modelos: Object, exigencias: Object<string, string[]>}}
+ */
 function lerCapacidades() {
   try {
     return JSON.parse(fs.readFileSync(path.join(__dirname, 'config', 'modelos-capacidades.json'), 'utf-8'));
@@ -79,7 +126,14 @@ function lerCapacidades() {
   }
 }
 
-// Confere cada papel com a tabela de capacidades. Só devolve avisos (nunca erro).
+/**
+ * Confere o modelo de cada papel com a tabela de capacidades (inclusive o modelo de
+ * pesquisa definido pelos perfis). Só devolve avisos, nunca erro.
+ * @param {Object<string, string>} [porPapel=modelos.modelosPorPapel()]
+ * @param {Object} [tabela=lerCapacidades()]
+ * @param {Object} [perfis=lerPerfisConfig().perfis]
+ * @returns {string[]} Avisos para o log.
+ */
 function validarModelos(porPapel = modelos.modelosPorPapel(), tabela = lerCapacidades(), perfis = lerPerfisConfig().perfis) {
   const avisos = [];
   // O modelo de pesquisa que um perfil define (modeloPesquisa) também é conferido, como papel "pesquisa".
@@ -103,8 +157,14 @@ function validarModelos(porPapel = modelos.modelosPorPapel(), tabela = lerCapaci
   return avisos;
 }
 
-// Modelos que o usuário pode escolher para um papel (change selecao-de-modelo-na-tela): com preço
-// (senão o custo ficaria cego) e capacidades conhecidos, cumprindo as exigências do papel.
+/**
+ * Modelos que o usuário pode escolher na tela para um papel: com preço na tabela
+ * (senão o custo ficaria cego) e capacidades conhecidas que cumprem as exigências do papel.
+ * @param {string} papel - `pesquisa`, `resumos`, `redacao`, `avaliacao` ou `juiz`.
+ * @param {Object} [precos] - Tabela de preços.
+ * @param {Object} [tabela=lerCapacidades()]
+ * @returns {string[]}
+ */
 function modelosPermitidos(papel, precos = require('./observabilidade').carregarPrecos(), tabela = lerCapacidades()) {
   const exigidas = (tabela.exigencias || {})[papel] || [];
   return Object.keys(precos.porMilhaoDeTokens || {}).filter(m => {
@@ -113,6 +173,24 @@ function modelosPermitidos(papel, precos = require('./observabilidade').carregar
   });
 }
 
+/**
+ * Cria a governança de custo usada pelo servidor em cada chamada ao LLM.
+ * @param {Object} [opcoes]
+ * @param {function(Object): ?string} [opcoes.courseScrDir] - Pasta `scr/` do projeto da sessão.
+ * @param {function(Object): void} [opcoes.emitir] - Emite um evento SSE (alerta, pausa, disjuntor, troca de perfil).
+ * @param {{warn: Function}} [opcoes.logger=console]
+ * @param {Object<string, string>} [opcoes.env=process.env] - Tetos (`ORCAMENTO_*`), `CUSTO_PERFIL` etc.
+ * @param {function(): Date} [opcoes.agora] - Relógio (injetável nos testes).
+ * @param {string} [opcoes.arquivoDiarioPadrao] - Arquivo global do gasto diário (`.uso-diario.json`).
+ * @returns {Object} API da governança: estado e persistência (`usoDe`, `carregarUso`, `gravarUso`,
+ *   `estado`, `saldoRestante`, `ajustar`, `consumoDe`), fluxo de cada chamada (`antes`, `depois`,
+ *   `registrarErro`, `emUnidade`), perfis e papéis (`perfil`, `modeloPara`, `modeloDoPapel`…)
+ *   e disjuntor (`gatilhoContinuacoes`, `gatilhoSemGanho`, `gatilhoLimiteCiclos`, `disparar`…).
+ * @example
+ * const reserva = governanca.antes(sess, 'conteudo', params);   // pode lançar (pausa/disjuntor)
+ * const resp = await openai.chat.completions.create(params);
+ * governanca.depois(sess, 'conteudo', reserva, { modelo, custoUsd, usage: resp.usage });
+ */
 function criarGovernanca({
   courseScrDir = () => null,
   emitir = () => {},
@@ -132,6 +210,11 @@ function criarGovernanca({
   const errosSeguidos = new Map(); // etapa -> { codigo, n }
 
   // ── Estado de uso por projeto ───────────────────────────────────────────────
+  /**
+   * Chave do projeto da sessão: a pasta `scr/` do projeto ou, sem projeto, um ID aleatório fixado na sessão.
+   * @param {Object} sess
+   * @returns {string}
+   */
   function chaveProjeto(sess) {
     const dir = courseScrDir(sess);
     if (dir) return dir;
@@ -144,7 +227,11 @@ function criarGovernanca({
     return dir ? path.join(dir, 'uso.json') : null;
   }
 
-  // Lê scr/uso.json para a sessão (carregar-projeto, importar, projeto recém-nomeado).
+  /**
+   * Lê `scr/uso.json` para a sessão (ao carregar, importar ou nomear um projeto).
+   * @param {Object} sess
+   * @returns {Object} Estado de uso.
+   */
   function carregarUso(sess) {
     const arquivo = arquivoUso(sess);
     if (!arquivo || !fs.existsSync(arquivo)) return sess.uso || null;
@@ -160,12 +247,20 @@ function criarGovernanca({
     return sess.uso;
   }
 
+  /**
+   * Estado de uso da sessão (carrega do disco na primeira vez).
+   * @param {Object} sess
+   * @returns {Object}
+   */
   function usoDe(sess) {
     if (!sess.uso) sess.uso = usoVazio();
     return sess.uso;
   }
 
-  // Gravação atômica: arquivo temporário e renomeação.
+  /**
+   * Grava `scr/uso.json` de forma atômica (arquivo temporário + rename).
+   * @param {Object} sess
+   */
   function gravarUso(sess) {
     const arquivo = arquivoUso(sess);
     if (!arquivo) return;
@@ -184,6 +279,11 @@ function criarGovernanca({
   let diarioDesligado = false;
   const arquivoDiario = () => (env.USO_DIARIO_FILE || arquivoDiarioPadrao);
 
+  /**
+   * Gasto do dia somando todos os projetos (arquivo global relido a cada uso).
+   * @returns {number} Total em US$ (0 se for outro dia ou se o arquivo estiver inacessível,
+   *   caso em que o teto diário é desligado com aviso).
+   */
   function totalDiario() {
     if (diarioDesligado) return 0;
     const hoje = hojeLocal(agora());
@@ -198,6 +298,10 @@ function criarGovernanca({
     }
   }
 
+  /**
+   * Soma um valor ao gasto diário global.
+   * @param {number} usd
+   */
   function somarDiario(usd) {
     const total = totalDiario();
     if (diarioDesligado) return;
@@ -220,6 +324,12 @@ function criarGovernanca({
     return n;
   }
 
+  /**
+   * Tetos efetivos da sessão: ajustes feitos na tela vencem as variáveis de ambiente.
+   * @param {Object} sess
+   * @returns {{projeto: ?number, dia: ?number, etapa: ?number, alertaPct: number, margemPct: number}}
+   *   Tetos em US$ (`null` = sem teto), percentual de alerta (padrão 80) e margem da reserva (padrão 15%).
+   */
   function tetosDe(sess) {
     const ajustes = usoDe(sess).tetos || {};
     let projetoEnv = lerTetoEnv('ORCAMENTO_MAX_USD');
@@ -240,6 +350,13 @@ function criarGovernanca({
 
   const temTeto = (t) => t.projeto !== null || t.dia !== null || t.etapa !== null;
 
+  /**
+   * Escopos com teto que uma chamada da etapa consome (projeto, dia, etapa), com gasto e reservas.
+   * @param {Object} sess
+   * @param {string} etapa
+   * @param {Object} [tetos=tetosDe(sess)]
+   * @returns {Object[]}
+   */
   function escoposDe(sess, etapa, tetos = tetosDe(sess)) {
     const uso = usoDe(sess);
     const proj = chaveProjeto(sess);
@@ -266,6 +383,12 @@ function criarGovernanca({
     return soma;
   }
 
+  /**
+   * Reserva um valor em todos os escopos, se couber em todos.
+   * @param {Object[]} escopos
+   * @param {number} valor - US$ estimados da chamada.
+   * @returns {{ok: boolean, token: (string|undefined), escopo: (Object|undefined)}} Token da reserva ou o escopo que estourou.
+   */
   function reservar(escopos, valor) {
     for (const e of escopos) {
       if (e.tetoUsd === null) continue;
@@ -281,6 +404,13 @@ function criarGovernanca({
   const fatorDe = (uso, etapa) => limitar(Number(uso.calibracao?.[etapa]?.fator) || 1, FATOR_MIN, FATOR_MAX);
 
   // ── Pausa ───────────────────────────────────────────────────────────────────
+  /**
+   * Pausa a geração porque um teto seria ultrapassado: grava a pausa, emite o evento SSE e lança o erro.
+   * @param {Object} sess
+   * @param {Object} escopo - Escopo que estourou.
+   * @param {number} estimativaUsd
+   * @throws {Error} Sempre, com a mensagem de teto atingido.
+   */
   function pausar(sess, escopo, estimativaUsd) {
     const uso = usoDe(sess);
     const info = {
@@ -307,6 +437,11 @@ function criarGovernanca({
   }
 
   // ── Disjuntor: limites e disparo ────────────────────────────────────────────
+  /**
+   * Limites dos gatilhos do disjuntor (fator de custo, erros seguidos, continuações e ciclos extras liberados).
+   * @param {Object} sess
+   * @returns {Object}
+   */
   function limitesDisjuntor(sess) {
     const l = usoDe(sess).limites || {};
     return {
@@ -318,6 +453,15 @@ function criarGovernanca({
     };
   }
 
+  /**
+   * Dispara o disjuntor: registra o disparo, emite o evento SSE e devolve o erro para o chamador lançar.
+   * @param {Object} sess
+   * @param {('custo'|'erro_repetido'|'continuacoes'|'sem_ganho'|'limite_ciclos')} motivo
+   * @param {Object} [opcoes]
+   * @param {?string} [opcoes.unidade=null] - Aula ou módulo afetado.
+   * @param {Object} [opcoes.valores={}] - Números exibidos na mensagem.
+   * @returns {Error}
+   */
   function disparar(sess, motivo, { unidade = null, valores = {} } = {}) {
     const uso = usoDe(sess);
     const registro = { motivo, unidade, valores, desde: agora().toISOString() };
@@ -332,6 +476,13 @@ function criarGovernanca({
     return err;
   }
 
+  /**
+   * Mensagem legível do disparo do disjuntor.
+   * @param {string} motivo
+   * @param {?string} unidade
+   * @param {Object} valores
+   * @returns {string}
+   */
   function mensagemDisjuntor(motivo, unidade, valores) {
     const onde = unidade ? ` em ${unidade}` : '';
     const fim = ' Decida na tela (aumentar o limite, trocar o perfil ou pular) e execute a etapa de novo.';
@@ -346,11 +497,27 @@ function criarGovernanca({
   }
 
   // ── Unidades de trabalho (aula/módulo) ──────────────────────────────────────
+  /**
+   * Executa `fn` como uma unidade de trabalho (aula ou módulo), acumulando o custo dela
+   * para o gatilho de custo do disjuntor.
+   * @param {Object} sess
+   * @param {Object} [unidade]
+   * @param {string} [unidade.tipo='aula']
+   * @param {?number} [unidade.numero=null]
+   * @param {number} [unidade.estimativaUsd=0] - Custo esperado da unidade.
+   * @param {function(): *} fn
+   * @returns {*} O retorno de `fn`.
+   */
   function emUnidade(sess, { tipo = 'aula', numero = null, estimativaUsd = 0 } = {}, fn) {
     const store = { tipo, numero, estimativaUsd, custo: 0, rotulo: numero !== null ? `${tipo} ${numero}` : tipo };
     return unidadeAls.run(store, fn);
   }
 
+  /**
+   * Dispara o disjuntor se a unidade atual já custou mais que `fatorCusto` × a estimativa.
+   * @param {Object} sess
+   * @throws {Error} Erro do disjuntor.
+   */
   function verificarUnidade(sess) {
     const u = unidadeAls.getStore();
     if (!u || !(u.estimativaUsd > 0)) return;
@@ -364,6 +531,10 @@ function criarGovernanca({
   }
 
   // ── Perfis ──────────────────────────────────────────────────────────────────
+  /**
+   * Perfil padrão: `CUSTO_PERFIL`, se válido, ou o padrão da configuração.
+   * @returns {string}
+   */
   function perfilPadraoId() {
     const cfg = lerPerfisConfig();
     const pedido = (env.CUSTO_PERFIL || '').trim();
@@ -373,13 +544,23 @@ function criarGovernanca({
     return 'padrao' in cfg.perfis ? 'padrao' : cfg.ordem[0];
   }
 
+  /**
+   * Perfil de custo ativo da sessão.
+   * @param {Object} sess
+   * @returns {Object} Configuração do perfil (ver {@link PERFIS_PADRAO}) acrescida do `id`.
+   */
   function perfil(sess) {
     const cfg = lerPerfisConfig();
     const id = usoDe(sess).perfil && usoDe(sess).perfil in cfg.perfis ? usoDe(sess).perfil : perfilPadraoId();
     return { id, ...cfg.perfis[id] };
   }
 
-  // Escolha do usuário para o papel, se existir e ainda for permitida (senão é ignorada, com aviso).
+  /**
+   * Modelo escolhido pelo usuário para o papel, se ainda for permitido (senão é ignorado, com aviso).
+   * @param {Object} sess
+   * @param {string} papel
+   * @returns {?string}
+   */
   function escolhaDoPapel(sess, papel) {
     const escolhido = usoDe(sess).modelosEscolhidos?.[papel];
     if (!escolhido) return null;
@@ -388,7 +569,13 @@ function criarGovernanca({
     return null;
   }
 
-  // Modelo efetivo do papel: escolha do usuário > resolução do perfil e das variáveis (como antes).
+  /**
+   * Modelo efetivo do papel: escolha do usuário > perfil e variáveis de ambiente > modelo original.
+   * @param {Object} sess
+   * @param {string} papel
+   * @param {string} original
+   * @returns {string}
+   */
   function modeloDoPapel(sess, papel, original) {
     const escolhido = escolhaDoPapel(sess, papel);
     if (escolhido) return escolhido;
@@ -397,7 +584,12 @@ function criarGovernanca({
     return modelos.resolverModelo(papel, { modeloRedacao: perfil(sess).modeloRedacao, original: padrao });
   }
 
-  // Desce um nível quando um alerta marcou a degradação; só entre unidades de trabalho.
+  /**
+   * Desce um nível de perfil quando um alerta marcou a degradação. Só é aplicado entre unidades de trabalho.
+   * Pode ser desligado com `CUSTO_DEGRADACAO_AUTOMATICA=false`.
+   * @param {Object} sess
+   * @returns {?string} ID do novo perfil, ou `null` se nada mudou.
+   */
   function aplicarDegradacao(sess) {
     const uso = usoDe(sess);
     if (!uso.degradarPendente) return null;
@@ -415,8 +607,11 @@ function criarGovernanca({
     return novo;
   }
 
-  // ── Antes e depois de cada chamada ──────────────────────────────────────────
-  // Disparo anterior ainda sem decisão do usuário: devolve o erro (e reemite o evento) em vez de gastar.
+  /**
+   * Disparo do disjuntor ainda sem decisão do usuário: devolve o erro (e reemite o evento) em vez de gastar.
+   * @param {Object} sess
+   * @returns {?Error}
+   */
   function bloqueioPendente(sess) {
     const uso = usoDe(sess);
     if (!uso.disjuntor || uso.disjuntor.resolvido) return null;
@@ -427,6 +622,16 @@ function criarGovernanca({
     return err;
   }
 
+  /**
+   * Chamado antes de cada chamada ao LLM: bloqueia se houver disjuntor pendente ou
+   * unidade estourada, estima o custo e reserva o valor nos escopos com teto
+   * (ou pausa a geração se não couber).
+   * @param {Object} sess
+   * @param {string} etapa
+   * @param {Object} params - Parâmetros da chamada à OpenAI.
+   * @returns {{token: ?string, base: number, valor: number}} Reserva, a passar para {@link depois}.
+   * @throws {Error} Pausa por teto ou disjuntor.
+   */
   function antes(sess, etapa, params) {
     const uso = usoDe(sess);
     const pendente = bloqueioPendente(sess);
@@ -444,6 +649,17 @@ function criarGovernanca({
     return { token: r.token, base, valor };
   }
 
+  /**
+   * Soma o custo real ao gasto por dia, etapa e modelo e atualiza a calibração da estimativa.
+   * @param {Object} sess
+   * @param {string} etapa
+   * @param {Object} dados
+   * @param {string} dados.modelo
+   * @param {number} dados.custoUsd - Custo real da chamada.
+   * @param {Object} dados.usage - Usage normalizado.
+   * @param {number} dados.base - Custo estimado (para a calibração).
+   * @param {number} [dados.tarifaUsd=0] - Cobrança fixa por chamada.
+   */
   function contabilizar(sess, etapa, { modelo, custoUsd, usage, base, tarifaUsd = 0 }) {
     const uso = usoDe(sess);
     const hoje = hojeLocal(agora());
@@ -468,6 +684,11 @@ function criarGovernanca({
     if (unidade) unidade.custo += custoUsd;
   }
 
+  /**
+   * Emite alerta ao passar de 80% de um teto e marca a degradação de perfil, se aplicável.
+   * @param {Object} sess
+   * @param {string} etapa
+   */
   function verificarAlertas(sess, etapa) {
     const uso = usoDe(sess);
     const tetos = tetosDe(sess);
@@ -485,9 +706,15 @@ function criarGovernanca({
     }
   }
 
-  // Acerta uma chamada: libera a reserva e contabiliza o custo real (se houve).
-  // Soma os tokens da chamada (por etapa e por dia, em cada modelo) em uso.consumo. Vale também para
-  // modelo sem preço (custoUsd nulo): os tokens aparecem no relatório, só o valor fica indisponível.
+  /**
+   * Soma os tokens da chamada em `uso.consumo` (por etapa e por dia, em cada modelo).
+   * Vale também para modelo sem preço: os tokens entram no relatório, só o valor fica indisponível.
+   * @param {Object} sess
+   * @param {string} etapa
+   * @param {string} modelo
+   * @param {Object} usage
+   * @param {number} buscasWeb
+   */
   function registrarConsumo(sess, etapa, modelo, usage, buscasWeb) {
     const consumo = garantirConsumo(usoDe(sess));
     const dia = hojeLocal(agora());
@@ -504,6 +731,20 @@ function criarGovernanca({
     }
   }
 
+  /**
+   * Chamado depois de cada chamada ao LLM: libera a reserva, registra o consumo,
+   * contabiliza o custo real, verifica alertas e grava `scr/uso.json`.
+   * @param {Object} sess
+   * @param {string} etapa
+   * @param {?Object} reserva - Retorno de {@link antes}.
+   * @param {Object} [resultado]
+   * @param {string} [resultado.modelo]
+   * @param {?number} [resultado.custoUsd] - Custo real (US$).
+   * @param {Object} [resultado.usage]
+   * @param {number} [resultado.tarifaUsd=0] - Cobrança fixa por chamada.
+   * @param {number} [resultado.buscasWeb=0]
+   * @param {boolean} [resultado.erro=false] - A chamada falhou (não zera a contagem de erros seguidos).
+   */
   function depois(sess, etapa, reserva, { modelo, custoUsd, usage, tarifaUsd = 0, buscasWeb = 0, erro = false } = {}) {
     if (reserva?.token) liberar(reserva.token);
     const ok = typeof custoUsd === 'number' && custoUsd >= 0 && !Number.isNaN(custoUsd);
@@ -520,8 +761,13 @@ function criarGovernanca({
     if (!erro) errosSeguidos.delete(`${chaveProjeto(sess)}:${etapa}`);
   }
 
-  // Erro repetido: o mesmo código N vezes em sequência na mesma etapa. Devolve o erro do
-  // disjuntor (para o chamador lançar) ou null.
+  /**
+   * Gatilho de erro repetido: o mesmo código de erro N vezes seguidas na mesma etapa.
+   * @param {Object} sess
+   * @param {string} etapa
+   * @param {Error} err
+   * @returns {?Error} Erro do disjuntor para o chamador lançar, ou `null`.
+   */
   function registrarErro(sess, etapa, err) {
     if (!err || err.code === 'ORCAMENTO_EXCEDIDO' || err.code === 'DISJUNTOR_DISPARADO' || err.name === 'APIUserAbortError') return null;
     const codigo = String(err.status ?? err.code ?? err.name ?? 'erro');
@@ -538,6 +784,14 @@ function criarGovernanca({
   }
 
   // ── Política do juiz em cascata ─────────────────────────────────────────────
+  /**
+   * Política do juiz em cascata: decide se a comparação de versões usa o juiz forte.
+   * Perfis "nunca"/"sempre" decidem direto; "duvidoso" usa o juiz forte quando o ganho
+   * está perto do limiar ou quando as avaliações divergem muito.
+   * @param {Object} sess
+   * @param {{ganho: number, divergencia: number}} medidas
+   * @returns {boolean}
+   */
   function decidirJuizForte(sess, { ganho, divergencia }) {
     const politica = perfil(sess).juizForte;
     if (politica === 'nunca') return false;
@@ -549,11 +803,22 @@ function criarGovernanca({
   }
 
   // ── Gatilhos explícitos (continuações, ciclo sem ganho) ─────────────────────
+  /**
+   * Gatilho de continuações: dispara o disjuntor quando uma unidade precisou de continuações demais.
+   * @param {Object} sess
+   * @param {string} unidade
+   * @returns {Error}
+   */
   function gatilhoContinuacoes(sess, unidade) {
     return disparar(sess, 'continuacoes', { unidade });
   }
 
-  // Ciclo de melhoria sem ganho: interrompe nos perfis Econômico/Padrão, só avisa no Premium.
+  /**
+   * Ciclo de melhoria sem ganho: interrompe nos perfis Econômico/Padrão e só avisa no Premium.
+   * @param {Object} sess
+   * @param {number} ganhoMedio
+   * @returns {{interrompe: boolean, aviso: (boolean|undefined), erro: (Error|undefined), ganhoMedio: (number|undefined), ganhoMin: (number|undefined)}}
+   */
   function gatilhoSemGanho(sess, ganhoMedio) {
     const { ganhoMin } = limitesDisjuntor(sess);
     if (!(ganhoMedio < ganhoMin)) return { interrompe: false };
@@ -561,9 +826,14 @@ function criarGovernanca({
     return { interrompe: true, erro: disparar(sess, 'sem_ganho', { unidade: 'ciclo de melhoria', valores: { ganhoMedio: arred(ganhoMedio, 4), ganhoMin } }) };
   }
 
-  // Limite de ciclos de melhoria do perfil ativo (mais os que o usuário liberou). Devolve o erro ou null.
-  // Só vale com algum teto configurado ou com um perfil escolhido de propósito (CUSTO_PERFIL ou a tela):
-  // sem isso o comportamento anterior (ciclos ilimitados) é mantido.
+  /**
+   * Limite de ciclos de melhoria do perfil ativo (mais os liberados pelo usuário). Só vale
+   * com algum teto configurado ou com um perfil escolhido de propósito; sem isso os ciclos
+   * continuam ilimitados.
+   * @param {Object} sess
+   * @param {number} ciclos - Ciclos já executados.
+   * @returns {?Error}
+   */
   function gatilhoLimiteCiclos(sess, ciclos) {
     const explicito = !!usoDe(sess).perfil || !!(env.CUSTO_PERFIL || '').trim();
     if (!explicito && !temTeto(tetosDe(sess))) return null;
@@ -578,6 +848,11 @@ function criarGovernanca({
   const rotuloUnidade = () => unidadeAls.getStore()?.rotulo || null;
 
   // ── Consulta e ajuste (GET/POST /api/orcamento) ─────────────────────────────
+  /**
+   * Linha de um escopo para a tela de orçamento (teto, gasto, reservado e percentual).
+   * @param {Object} e
+   * @returns {Object}
+   */
   function linhaEscopo(e) {
     return {
       tetoUsd: e.tetoUsd,
@@ -586,6 +861,13 @@ function criarGovernanca({
     };
   }
 
+  /**
+   * Estado completo da governança para a tela (`GET /api/orcamento`): tetos, gasto,
+   * perfil, modelos por papel, pausa, disjuntor e alertas.
+   * @param {Object} sess
+   * @param {?string} [etapaAtual=null]
+   * @returns {Object}
+   */
   function estado(sess, etapaAtual = null) {
     const uso = usoDe(sess);
     const tetos = tetosDe(sess);
@@ -625,13 +907,22 @@ function criarGovernanca({
     };
   }
 
-  // Insumos do relatório de consumo (GET /api/consumo): contadores brutos e gasto registrado por modelo.
+  /**
+   * Insumos do relatório de consumo (`GET /api/consumo`): contadores brutos e gasto registrado por modelo.
+   * @param {Object} sess
+   * @returns {{consumo: Object, registrado: Object}}
+   */
   function consumoDe(sess) {
     const uso = usoDe(sess);
     return { consumo: garantirConsumo(uso), registrado: { modelos: uso.modelos } };
   }
 
-  // Saldo restante mínimo entre os escopos com teto (null sem nenhum teto).
+  /**
+   * Menor saldo restante entre os escopos com teto.
+   * @param {Object} sess
+   * @param {string} etapa
+   * @returns {?number} US$, ou `null` sem nenhum teto.
+   */
   function saldoRestante(sess, etapa) {
     const lista = escoposDe(sess, etapa).filter(e => e.tetoUsd !== null)
       .map(e => ({ escopo: e.nome, restanteUsd: Math.max(0, e.tetoUsd - e.gastoUsd - reservadoEm(e.chave)) }));
@@ -641,6 +932,14 @@ function criarGovernanca({
 
   const DECISOES = ['aumentar-limite', 'trocar-perfil', 'pular'];
 
+  /**
+   * Aplica os ajustes feitos na tela (`POST /api/orcamento`): tetos, perfil, modelos por
+   * papel e decisões sobre pausa/disjuntor (`aumentar-limite`, `trocar-perfil`, `pular`).
+   * Valida tudo antes de alterar: se algo for inválido, nada muda.
+   * @param {Object} sess
+   * @param {Object} [corpo={}] - Corpo da requisição.
+   * @returns {{ok: true, avisos: (string[]|undefined)}|{erro: string}} Sucesso (com avisos, se houver) ou a mensagem de validação.
+   */
   function ajustar(sess, corpo = {}) {
     const uso = usoDe(sess);
     const cfg = lerPerfisConfig();

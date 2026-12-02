@@ -1,8 +1,37 @@
+/**
+ * @module bncc-data
+ * @description Dados da BNCC (homologada em 2017/2018) restritos a letramento e
+ * cultura digital: Competências Gerais C2 e C5 e habilidades por segmento
+ * (EF1, EF2 e Ensino Médio). Usados na Etapa 0 (Base Pedagógica). Por decisão do
+ * projeto, o sistema orienta pelo alinhamento à BNCC mas não certifica conformidade.
+ */
 // Dados BNCC — Letramento Digital e Cultura Digital
 // Referência: Base Nacional Comum Curricular (homologada 2017/2018)
 // Escopo: apenas habilidades relacionadas a letramento digital e cultura digital
 // + Competências Gerais C2 e C5
 
+/**
+ * Competência ou habilidade da BNCC.
+ * @typedef {Object} ItemBncc
+ * @property {string} id - Identificador (ex.: `C2`).
+ * @property {string} titulo - Título curto.
+ * @property {string} descricao - Texto da BNCC.
+ */
+
+/**
+ * Habilidade da BNCC de um segmento.
+ * @typedef {Object} HabilidadeBncc
+ * @property {string} id - Identificador interno (ex.: `ef1_lp_01`).
+ * @property {string} codigo - Código da BNCC (ex.: `EF15LP01`), mantido como referência.
+ * @property {string} componente - Componente curricular (ex.: Língua Portuguesa).
+ * @property {string} ano - Anos a que se aplica.
+ * @property {string} descricao - Texto da habilidade.
+ */
+
+/**
+ * Competências Gerais da BNCC usadas pelo sistema (C2 e C5).
+ * @type {ItemBncc[]}
+ */
 const competenciasGerais = [
   {
     id: 'C2',
@@ -24,6 +53,10 @@ const competenciasGerais = [
   }
 ];
 
+/**
+ * Habilidades de letramento digital do Ensino Fundamental — anos iniciais.
+ * @type {HabilidadeBncc[]}
+ */
 const habilidadesEF1 = [
   {
     id: 'ef1_lp_01',
@@ -102,6 +135,10 @@ const habilidadesEF1 = [
   }
 ];
 
+/**
+ * Habilidades de letramento digital do Ensino Fundamental — anos finais.
+ * @type {HabilidadeBncc[]}
+ */
 const habilidadesEF2 = [
   {
     id: 'ef2_lp_01',
@@ -238,6 +275,10 @@ const habilidadesEF2 = [
   }
 ];
 
+/**
+ * Habilidades de letramento digital do Ensino Médio.
+ * @type {HabilidadeBncc[]}
+ */
 const habilidadesEM = [
   {
     id: 'em_lp_01',

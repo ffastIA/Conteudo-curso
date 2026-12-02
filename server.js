@@ -1,4 +1,20 @@
-﻿// Auto-descriptografia: se .env não existe mas .env.encrypted + .env.key existem,
+﻿/**
+ * @module server
+ * @description Servidor Express do Gerador de Conteúdo Educacional: rotas REST/SSE
+ * das Etapas 0–7 (BNCC, configuração, pesquisa, curadoria, planos, conteúdo, revisão,
+ * melhorias, qualidade e PPC), sessões em memória, persistência em disco
+ * (`.txt`/`.json` em `scr/` + entregáveis `.docx`), geração de .docx, integração com a
+ * OpenAI (espera de rate limit, governança de custo e observabilidade) e importação
+ * de .docx editados.
+ *
+ * Toda operação assíncrona usa Server-Sent Events (eventos `progress`, `site`,
+ * `token`, `warning`, `done` e `error`). A lista completa de rotas está no README
+ * (seção mantida em sincronia com o código pelo teste `docs-sincronizadas`).
+ *
+ * Execução: `node server.js` (http://localhost:3000, requer `.env`).
+ * Nos testes, o módulo exporta o `app` do Express e funções internas.
+ */
+// Auto-descriptografia: se .env não existe mas .env.encrypted + .env.key existem,
 // descriptografa em memória e injeta em process.env antes de qualquer outro código.
 (function autoDecryptEnv() {
   const path = require('node:path');
@@ -73,6 +89,12 @@ const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, maxRetries: 0 })
 // abortável. Erros transitórios (5xx e falhas de conexão) ganham até 2 novas
 // tentativas curtas, já que o SDK deixou de repetir sozinho; os demais (400, 401…)
 // nunca são repetidos.
+/**
+ * Configuração da espera de rate limit (429), lida do ambiente a cada uso.
+ * @returns {{maxRetentativas: number, baseMs: number, tetoMs: number}} Novas tentativas em 429
+ *   (`RATE_LIMIT_MAX_RETENTATIVAS`, padrão 4), base do backoff (`RATE_LIMIT_BACKOFF_BASE_MS`,
+ *   padrão 2 s) e espera máxima (`RATE_LIMIT_ESPERA_MAX_MS`, padrão 60 s).
+ */
 const rateLimitConfig = () => {
   const n = parseInt(process.env.RATE_LIMIT_MAX_RETENTATIVAS, 10);
   return {
@@ -82,6 +104,12 @@ const rateLimitConfig = () => {
   };
 };
 
+/**
+ * Espera `ms` milissegundos, interrompendo se o sinal for abortado.
+ * @param {number} ms
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<void>} Rejeita com o motivo do abort.
+ */
 function esperarAbortavel(ms, signal) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new OpenAI.APIUserAbortError());
@@ -91,13 +119,23 @@ function esperarAbortavel(ms, signal) {
   });
 }
 
+/**
+ * Lê um cabeçalho HTTP da resposta anexada a um erro da OpenAI.
+ * @param {Error} err
+ * @param {string} nome - Nome do cabeçalho.
+ * @returns {?string}
+ */
 function cabecalhoDoErro(err, nome) {
   const h = err?.headers;
   if (!h) return undefined;
   return typeof h.get === 'function' ? h.get(nome) : h[nome];
 }
 
-// Tempo de espera pedido pela API (ms) ou undefined quando não informado.
+/**
+ * Tempo de espera pedido pela API (ms) ou undefined quando não informado.
+ * @param {Error} err - Erro 429 da OpenAI (`retry-after-ms` / `retry-after`).
+ * @returns {number|undefined}
+ */
 function esperaPedidaPelaApi(err) {
   const brutoMs = cabecalhoDoErro(err, 'retry-after-ms');
   if (brutoMs !== undefined && brutoMs !== null && brutoMs !== '') {
@@ -112,15 +150,37 @@ function esperaPedidaPelaApi(err) {
   return Number.isNaN(data) ? undefined : Math.max(0, data - Date.now());
 }
 
+/**
+ * Indica se o erro é um 429 (rate limit) da OpenAI.
+ * @param {Error} err
+ * @returns {boolean}
+ */
 function ehRateLimit(err) {
   return err?.status === 429 || (typeof OpenAI.RateLimitError === 'function' && err instanceof OpenAI.RateLimitError);
 }
 
+/**
+ * Indica se o erro é transitório (5xx ou falha de conexão) e pode ser repetido.
+ * @param {Error} err
+ * @returns {boolean}
+ */
 function ehErroTransitorio(err) {
   if (typeof err?.status === 'number') return err.status >= 500;
   return typeof OpenAI.APIConnectionError === 'function' && err instanceof OpenAI.APIConnectionError;
 }
 
+/**
+ * Executa uma chamada à OpenAI com espera adaptativa de rate limit (ver o comentário
+ * da seção acima): em 429 espera o tempo pedido pela API ou faz backoff exponencial;
+ * erros transitórios ganham até 2 novas tentativas curtas; os demais nunca são repetidos.
+ * @param {function(): Promise<*>} fn - Abre a chamada (o stream só é repetido antes do primeiro token).
+ * @param {Object} [opcoes]
+ * @param {AbortSignal} [opcoes.signal] - Cancela a espera e a chamada.
+ * @param {function({ms: number, tentativa: number}): void} [opcoes.aoEsperar] - Avisa a espera
+ *   (o servidor a mostra no log da etapa via SSE).
+ * @returns {Promise<*>} O resultado de `fn`.
+ * @throws {Error} O último erro, se não puder ou não dever ser repetido.
+ */
 async function comRateLimit(fn, { signal, aoEsperar } = {}) {
   const cfg = rateLimitConfig();
   let tentativas429 = 0;
@@ -171,6 +231,18 @@ const governanca = orcamento.criarGovernanca({
   logger
 });
 
+/**
+ * Ponto único das chamadas à OpenAI: escolhe o modelo do papel (perfil de custo ou
+ * escolha do usuário), passa pela governança de custo (reserva antes, acerto depois),
+ * aplica a espera de rate limit e registra a generation na observabilidade
+ * (tokens, custo e `geracao_log.json`).
+ * @param {('chat'|'responses')} tipo - `chat.completions` ou Responses API (pesquisa web).
+ * @param {Object} params - Parâmetros da chamada (modelo, mensagens, `stream`…).
+ * @param {Object} [options] - Opções do SDK (ex.: `signal`).
+ * @param {Object} [meta={}] - `nome` da generation (`etapa.acao`), `aula`, `tarifaUsd` etc.
+ * @returns {Promise<Object|AsyncIterable<Object>>} A resposta ou o stream (envolvido para medir o uso).
+ * @throws {Error} Erros da API ou da governança (pausa por orçamento, disjuntor).
+ */
 async function chamarOpenAI(tipo, params, options, meta = {}) {
   const inicio = Date.now();
   const ctx = observabilidade.contexto();
@@ -280,6 +352,10 @@ async function chamarOpenAI(tipo, params, options, meta = {}) {
   return resultado;
 }
 
+/**
+ * Tamanho máximo de upload de `.docx` (`UPLOAD_MAX_BYTES`, padrão 20 MB).
+ * @returns {number}
+ */
 const UPLOAD_MAX_BYTES = () => {
   const n = Number(process.env.UPLOAD_MAX_BYTES);
   return Number.isFinite(n) && n > 0 ? n : 20 * 1024 * 1024;
@@ -323,12 +399,22 @@ const MAX_TOKENS_AULA = 16_000;
 // por limite de tokens antes de desistir e preservar o conteúdo anterior.
 const MAX_CONTINUACOES_MELHORIA = 2;
 
-// Erros da governança de custo (pausa por orçamento, disjuntor): nunca são retentados nem
-// engolidos por laços que toleram falhas — interrompem a etapa para o usuário decidir.
+/**
+ * Erros da governança de custo (pausa por orçamento, disjuntor): nunca são retentados nem
+ * engolidos por laços que toleram falhas — interrompem a etapa para o usuário decidir.
+ * @param {Error} err
+ * @returns {boolean}
+ */
 function ehErroDeGovernanca(err) {
   return err?.code === 'ORCAMENTO_EXCEDIDO' || err?.code === 'DISJUNTOR_DISPARADO';
 }
 
+/**
+ * Indica se uma falha pode ser repetida (rede, timeout, 429, 5xx). Erros da governança
+ * de custo nunca são repetidos.
+ * @param {Error} err
+ * @returns {boolean}
+ */
 function isRetriable(err) {
   if (ehErroDeGovernanca(err)) return false;
   if (err instanceof OpenAI.AuthenticationError) return false;
@@ -337,6 +423,11 @@ function isRetriable(err) {
   return true;
 }
 
+/**
+ * Cria um `AbortSignal` que dispara após `ms` milissegundos.
+ * @param {number} ms
+ * @returns {AbortSignal}
+ */
 function makeAbortSignal(ms) {
   if (typeof AbortSignal.timeout === 'function') return AbortSignal.timeout(ms);
   const ac = new AbortController();
@@ -344,8 +435,13 @@ function makeAbortSignal(ms) {
   return ac.signal;
 }
 
-// Rastreia desconexão prematura do cliente numa rota SSE e expõe um signal
-// combinável com timeouts. 'close' com writableEnded=false = cliente sumiu.
+/**
+ * Rastreia desconexão prematura do cliente numa rota SSE e expõe um signal
+ * combinável com timeouts. 'close' com writableEnded=false = cliente sumiu.
+ * @param {express.Response} res - Resposta SSE.
+ * @returns {{signal: AbortSignal, disconnected: boolean}} Contexto do cliente; `disconnected`
+ *   vira `true` quando a conexão cai antes do fim.
+ */
 function clientAbort(res) {
   const ac = new AbortController();
   res.on('close', () => {
@@ -357,8 +453,13 @@ function clientAbort(res) {
   };
 }
 
-// Combina o signal de desconexão com um timeout (AbortSignal.any existe no
-// Node 20+; fallback manual para Node 18).
+/**
+ * Combina o signal de desconexão com um timeout (AbortSignal.any existe no
+ * Node 20+; fallback manual para Node 18).
+ * @param {?AbortSignal} a
+ * @param {?AbortSignal} b
+ * @returns {?AbortSignal} Sinal que aborta quando qualquer um abortar.
+ */
 function combineSignals(a, b) {
   if (typeof AbortSignal.any === 'function') return AbortSignal.any([a, b]);
   const ac = new AbortController();
@@ -368,8 +469,12 @@ function combineSignals(a, b) {
   return ac.signal;
 }
 
-// Remove parâmetros de rastreamento (utm_*) que a busca web anexa às URLs das
-// fontes (ex.: ?utm_source=openai), mantendo o restante da URL intacto.
+/**
+ * Remove parâmetros de rastreamento (utm_*) que a busca web anexa às URLs das
+ * fontes (ex.: ?utm_source=openai), mantendo o restante da URL intacto.
+ * @param {string} url
+ * @returns {string} URL sem `utm_*` (ou a original, se inválida).
+ */
 function limparUrlFonte(url) {
   try {
     const u = new URL(url);
@@ -387,6 +492,12 @@ function limparUrlFonte(url) {
 const PESQUISA_MIN_FONTES = 3;
 const PESQUISA_MIN_DOMINIOS = 2;
 
+/**
+ * Mede as fontes citadas numa pesquisa (quantidade e domínios distintos), para avisar
+ * quando a pesquisa ficou fraca.
+ * @param {Array<{url: string}>} sites - Citações capturadas.
+ * @returns {Object} Contagem de fontes e domínios distintos.
+ */
 function avaliarFontesPesquisa(sites) {
   const dominios = new Set();
   for (const s of sites) {
@@ -405,12 +516,20 @@ const SELO_SEM_PESQUISA_WEB =
   '> ⚠️ SEM PESQUISA WEB: este texto foi gerado a partir do conhecimento do modelo, sem consulta a fontes. ' +
   'Não cite este conteúdo como fonte nem como referência verificada.\n\n';
 
-// Busca web via Responses API (ferramenta `web_search`). O caminho antigo
-// (chat.completions + web_search_options com gpt-4o) é rejeitado pela API com
-// 400 "Web search options not supported with this model", e gpt-4o-search-preview
-// foi descontinuado (404) — ver docs/decisoes/pesquisa-api.md. O retorno é
-// normalizado para o formato de chat.completions (choices[0].message com
-// content e annotations url_citation, mais usage) que a rota /api/search já consome.
+/**
+ * Busca web via Responses API (ferramenta `web_search`). O caminho antigo
+ * (chat.completions + web_search_options com gpt-4o) é rejeitado pela API com
+ * 400 "Web search options not supported with this model", e gpt-4o-search-preview
+ * foi descontinuado (404) — ver docs/decisoes/pesquisa-api.md. O retorno é
+ * normalizado para o formato de chat.completions (choices[0].message com
+ * content e annotations url_citation, mais usage) que a rota /api/search já consome.
+ * @param {Object} skill - Skill de pesquisa (`pesquisaWebSkill` ou `pesquisaModuloSkill`).
+ * @param {number} timeoutMs - Tempo máximo da chamada.
+ * @param {?Object} [clientCtx=null] - Contexto de desconexão do cliente ({@link clientAbort}).
+ * @param {number} [maxOutputTokens=3000]
+ * @returns {Promise<Object>} Resposta no formato de `chat.completions` (`choices[0].message`
+ *   com `content` e `annotations` do tipo `url_citation`, mais `usage`).
+ */
 async function tentarPesquisaWeb(skill, timeoutMs, clientCtx = null, maxOutputTokens = 3000) {
   const timeoutSignal = makeAbortSignal(timeoutMs);
   const resp = await chamarOpenAI('responses', 
@@ -448,13 +567,23 @@ async function tentarPesquisaWeb(skill, timeoutMs, clientCtx = null, maxOutputTo
   };
 }
 
-// Execução de uma consulta de pesquisa web com timeout e até PESQUISA_MAX_RETENTATIVAS
-// novas tentativas em falhas transitórias. Erro 400 (modelo/parâmetro de busca
-// rejeitado) é configuração inválida: mensagem clara, sem retentativa e sem
-// fallback automático.
-// Cache local (pesquisa-cache.js): com a mesma entrada, o resultado anterior volta sem chamar a
-// OpenAI (sem reserva de orçamento, sem custo, sem calibrar a estimativa) e o retorno traz
-// `deCache: { geradoEm, idadeDias }`. `semCache` ignora a leitura e regrava a entrada.
+/**
+ * Execução de uma consulta de pesquisa web com timeout e até PESQUISA_MAX_RETENTATIVAS
+ * novas tentativas em falhas transitórias. Erro 400 (modelo/parâmetro de busca
+ * rejeitado) é configuração inválida: mensagem clara, sem retentativa e sem
+ * fallback automático.
+ * Cache local (pesquisa-cache.js): com a mesma entrada, o resultado anterior volta sem chamar a
+ * OpenAI (sem reserva de orçamento, sem custo, sem calibrar a estimativa) e o retorno traz
+ * `deCache: { geradoEm, idadeDias }`. `semCache` ignora a leitura e regrava a entrada.
+ * @param {Object} skill - Skill de pesquisa.
+ * @param {Object} [opcoes]
+ * @param {?Object} [opcoes.clientCtx=null] - Contexto de desconexão do cliente.
+ * @param {?function(Object): void} [opcoes.onRetry=null] - Avisa cada nova tentativa.
+ * @param {number} [opcoes.maxOutputTokens=3000]
+ * @param {boolean} [opcoes.semCache=false] - Ignora a leitura do cache e regrava a entrada.
+ * @returns {Promise<Object>} Resposta normalizada (ver {@link tentarPesquisaWeb}), com `deCache` quando veio do cache.
+ * @throws {Error} Configuração inválida (400), falha definitiva ou erro da governança.
+ */
 async function executarPesquisaWeb(skill, { clientCtx = null, onRetry = null, maxOutputTokens = 3000, semCache = false } = {}) {
   let ultimoErro = null;
   const chaveCache = pesquisaCache.chave(skill, maxOutputTokens);
@@ -498,8 +627,12 @@ async function executarPesquisaWeb(skill, { clientCtx = null, onRetry = null, ma
   throw disparo || ultimoErro;
 }
 
-// Aviso de inicialização: modelo de pesquisa que provavelmente não aceita a
-// ferramenta web_search (descontinuado ou fora das famílias que a suportam).
+/**
+ * Aviso de inicialização: modelo de pesquisa que provavelmente não aceita a
+ * ferramenta web_search (descontinuado ou fora das famílias que a suportam).
+ * @param {string} [modelo=skills.modeloPesquisa()]
+ * @returns {?string} Aviso para o log, ou `null` se o modelo parecer compatível.
+ */
 function validarModeloPesquisa(modelo = skills.modeloPesquisa()) {
   if (/search-preview/i.test(modelo)) {
     return `OPENAI_RESEARCH_MODEL="${modelo}" foi descontinuado pela OpenAI — use um modelo como gpt-4o (Responses API + web_search).`;
@@ -514,10 +647,21 @@ function validarModeloPesquisa(modelo = skills.modeloPesquisa()) {
 // Além do .txt/.docx, guarda consultas, fontes (com id, url, título, domínio)
 // e achados por consulta, para as etapas seguintes citarem fontes por id.
 // Projetos antigos (só pesquisa.txt) são lidos como { status: 'legado' }.
+/**
+ * Domínio de uma URL, sem "www.".
+ * @param {string} url
+ * @returns {string}
+ */
 function dominioDe(url) {
   try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; }
 }
 
+/**
+ * Grava `scr/pesquisa.json`: consultas, fontes (id, url, título, domínio), achados por
+ * consulta e status (`web` | `legado` | `sem_web`). Ver o comentário da seção acima.
+ * @param {Object} sess - Sessão do usuário.
+ * @param {Object} meta - Metadados da pesquisa.
+ */
 function escreverPesquisaMeta(sess, meta) {
   const scrDir = courseScrDir(sess);
   const destino = path.join(scrDir, 'pesquisa.json');
@@ -533,6 +677,11 @@ function escreverPesquisaMeta(sess, meta) {
   sess.pesquisaMeta = meta;
 }
 
+/**
+ * Lê `scr/pesquisa.json`. Projetos antigos, só com `pesquisa.txt`, são lidos como `{ status: 'legado' }`.
+ * @param {Object} sess
+ * @returns {?Object} Metadados da pesquisa, ou `null` sem pesquisa.
+ */
 function lerPesquisaMeta(sess) {
   try {
     return JSON.parse(fs.readFileSync(path.join(courseScrDir(sess), 'pesquisa.json'), 'utf-8'));
@@ -549,11 +698,24 @@ app.use(cookieParser());
 // ── Fronteira local ─────────────────────────────────────────────────────────
 // O app não tem autenticação (non-goal): por padrão só escuta em loopback e
 // recusa requisições /api vindas de outra origem (CSRF, DNS rebinding).
+/**
+ * Endereço em que o servidor escuta (`HOST`, padrão `127.0.0.1`: só loopback).
+ * @returns {string}
+ */
 const hostDeBind = () => (process.env.HOST || '127.0.0.1').trim() || '127.0.0.1';
 const ehLoopbackHost = (h) => /^(localhost|127(\.\d{1,3}){3}|\[?::1\]?)$/i.test(String(h || ''));
 const semPorta = (hostPort) => String(hostPort || '').replace(/:\d+$/, '');
 const ehLoopbackIp = (ip) => /^(::1|(::ffff:)?127(\.\d{1,3}){3})$/.test(String(ip || ''));
 
+/**
+ * Middleware da fronteira local: recusa requisições `/api` vindas de outra origem ou
+ * de outro `Host` (proteção contra CSRF e DNS rebinding), já que o app não tem
+ * autenticação (non-goal).
+ * @param {express.Request} req
+ * @param {express.Response} res
+ * @param {express.NextFunction} next
+ * @returns {void} Responde 403 quando recusa; senão chama `next()`.
+ */
 function verificarOrigem(req, res, next) {
   const host = req.headers.host || '';
   const rebind = ehLoopbackHost(hostDeBind()) && !ehLoopbackHost(semPorta(host));
@@ -615,11 +777,19 @@ app.use(express.static(path.join(__dirname, 'public')));
 // ── Sessões em memória ──────────────────────────────────────────────────────
 const sessions = {};
 
-// Sessões inativas são descartadas (padrão 12 h; SESSAO_TTL_HORAS ajusta).
+/**
+ * Sessões inativas são descartadas (padrão 12 h; SESSAO_TTL_HORAS ajusta).
+ * @returns {number} Tempo de inatividade, em ms, após o qual a sessão é descartada.
+ */
 const sessaoTtlMs = () => {
   const h = Number(process.env.SESSAO_TTL_HORAS);
   return (Number.isFinite(h) && h > 0 ? h : 12) * 3600 * 1000;
 };
+/**
+ * Descarta as sessões em memória sem uso há mais que o TTL.
+ * @param {number} [agora=Date.now()]
+ * @returns {number} Quantidade de sessões removidas.
+ */
 function limparSessoesInativas(agora = Date.now()) {
   let removidas = 0;
   for (const id of Object.keys(sessions)) {
@@ -628,6 +798,13 @@ function limparSessoesInativas(agora = Date.now()) {
   return removidas;
 }
 
+/**
+ * Obtém (ou cria) a sessão do usuário a partir do cookie HttpOnly `sessionId`
+ * (`SameSite=Lax`). Sessões vivem só em memória e são reconstruíveis do disco.
+ * @param {express.Request} req
+ * @param {express.Response} res - Usada para gravar o cookie de uma sessão nova.
+ * @returns {Object} Objeto de sessão (ver PROJECT.md §4, "Session").
+ */
 function getSession(req, res) {
   let id = req.cookies?.sessionId;
   if (id && sessions[id]) sessions[id].ultimoAcesso = Date.now();
@@ -663,14 +840,23 @@ function getSession(req, res) {
   return sessions[id];
 }
 
-// Metodologia com fallback de leitura em disco — a sessão in-memory pode ter
-// sido perdida (restart do servidor) sem o usuário recarregar o projeto.
+/**
+ * Metodologia com fallback de leitura em disco — a sessão in-memory pode ter
+ * sido perdida (restart do servidor) sem o usuário recarregar o projeto.
+ * @param {Object} sess
+ * @returns {string} Metodologia do curso (ou `''`).
+ */
 function getMetodologia(sess) {
   return sess.metodologia || readMemory(sess, 'metodologia');
 }
 
-// Monta bloco de contexto pedagógico para injetar nos prompts das skills.
-// Retorna string vazia se nem modalidade, nem BNCC, nem metodologia estiverem definidos.
+/**
+ * Monta bloco de contexto pedagógico para injetar nos prompts das skills:
+ * modalidade (`## Modalidade do Curso`), metodologia e alinhamento BNCC.
+ * Retorna string vazia se nem modalidade, nem BNCC, nem metodologia estiverem definidos.
+ * @param {Object} sess
+ * @returns {string} Blocos em Markdown separados por linha em branco (usado como `bnccContext` das skills).
+ */
 function buildPedagogicalContext(sess) {
   const parts = [];
   const modBlock = skills.modalidadeBlock(sess.config?.modalidade, {
@@ -687,9 +873,14 @@ function buildPedagogicalContext(sess) {
   return parts.join('\n\n');
 }
 
-// Extrai o bloco de texto de UMA aula específica dentro do texto integral do
-// plano de aula (que é organizado em seções "# Aula N: Título"). Evita o
-// problema de devolver sempre o início do texto (≈ Aula 1).
+/**
+ * Extrai o bloco de texto de UMA aula específica dentro do texto integral do
+ * plano de aula (que é organizado em seções "# Aula N: Título"). Evita o
+ * problema de devolver sempre o início do texto (≈ Aula 1).
+ * @param {string} fullText - Plano de aula integral.
+ * @param {number} index - Índice 0-based da aula.
+ * @returns {string} Trecho da aula (ou `''` se não encontrado).
+ */
 function extractLessonBlock(fullText, index) {
   if (!fullText) return '';
   const matches = [...fullText.matchAll(/^# Aula (\d+):.*$/gm)];
@@ -706,10 +897,16 @@ function extractLessonBlock(fullText, index) {
   return fullText.slice(start, end).trim();
 }
 
-// Substitui o bloco de UMA aula no texto integral do plano de aula, mantendo
-// a linha de título "# Aula N: ..." original e as demais seções intactas.
-// Contraparte de extractLessonBlock — usada pela fase de realinhamento da
-// Etapa 6. Índice sem heading correspondente devolve o texto inalterado.
+/**
+ * Substitui o bloco de UMA aula no texto integral do plano de aula, mantendo
+ * a linha de título "# Aula N: ..." original e as demais seções intactas.
+ * Contraparte de extractLessonBlock — usada pela fase de realinhamento da
+ * Etapa 6. Índice sem heading correspondente devolve o texto inalterado.
+ * @param {string} fullText - Plano de aula integral.
+ * @param {number} index - Índice 0-based da aula.
+ * @param {string} novoCorpo - Novo corpo da seção da aula.
+ * @returns {string} Plano de aula atualizado.
+ */
 function replaceLessonBlock(fullText, index, novoCorpo) {
   if (!fullText) return fullText;
   const regex = /^# Aula (\d+):.*$/gm;
@@ -726,8 +923,12 @@ function replaceLessonBlock(fullText, index, novoCorpo) {
 }
 
 // ── Template do roteiro de vídeo (Etapa 9) ──────────────────────────────────
-// Extrai (e remove) as linhas "> ⚠️ ALERTA DE ESCOPO:" de uma seção realinhada —
-// os alertas vão apenas para o relatório de melhorias, nunca para o plano persistido.
+/**
+ * Extrai (e remove) as linhas "> ⚠️ ALERTA DE ESCOPO:" de uma seção realinhada —
+ * os alertas vão apenas para o relatório de melhorias, nunca para o plano persistido.
+ * @param {string} texto - Seção realinhada do plano de aula.
+ * @returns {{secao: string, alertas: string[]}} Seção sem os alertas e a lista de alertas.
+ */
 function extractScopeAlerts(texto) {
   const alertas = [];
   const secao = (texto || '')
@@ -737,8 +938,12 @@ function extractScopeAlerts(texto) {
   return { secao, alertas };
 }
 
-// Extrai os bullets de "### Resumo de Melhorias Propostas" da revisão de UMA
-// aula — alimenta a seção consolidada "Melhorias a serem Aplicadas" do relatório.
+/**
+ * Extrai os bullets de "### Resumo de Melhorias Propostas" da revisão de UMA
+ * aula — alimenta a seção consolidada "Melhorias a serem Aplicadas" do relatório.
+ * @param {string} textoAula - Revisão de uma aula.
+ * @returns {string[]} Melhorias propostas.
+ */
 function extractResumoMelhorias(textoAula) {
   const m = (textoAula || '').match(/###\s*Resumo de Melhorias Propostas\s*\n([\s\S]*?)(?=\n###\s|\n#\s|$)/i);
   if (!m) return [];
@@ -747,22 +952,28 @@ function extractResumoMelhorias(textoAula) {
     .filter(l => l && !/^nenhuma\.?$/i.test(l));
 }
 
-// Parser da seção "Melhorias a serem Aplicadas" do documento de revisão
-// anotado pelo revisor humano. Única zona lida pelo sistema; o resto do
-// documento é livre. Retorna null se a seção não existir (aciona o fallback
-// legado de "Observações do Revisor"). Regras (ver change melhorias-secao-
-// estruturada): âncora = ÚLTIMA linha que inicia com o título (tolerante a
-// acentos/caixa/#); blocos por linha "Aula NN" mapeados PELO NÚMERO; cada
-// linha não vazia = 1 melhoria (mammoth descarta marcadores de lista do Word
-// — prefixos são removidos, nunca exigidos); "Nenhuma" pula a aula. O
-// marcador `[user]` sinaliza itens forçados (ver change marcador-user-forca-
-// aplicacao-e-filtro-aulas-listadas), aceito em duas formas — sozinho numa
-// linha (força todos os itens do bloco a partir dali) ou como prefixo de um
-// item (`[user] texto`, mesmo padrão já usado pela tag `[Critério]` deste
-// projeto — força só aquele item, com o prefixo removido do texto antes de
-// seguir para o modelo). Essas melhorias entram na mesma lista de itens, mas
-// a aula é sinalizada em `forcadoPorAula` para que o gate de score seja
-// ignorado por completo.
+/**
+ * Parser da seção "Melhorias a serem Aplicadas" do documento de revisão
+ * anotado pelo revisor humano. Única zona lida pelo sistema; o resto do
+ * documento é livre. Retorna null se a seção não existir (aciona o fallback
+ * legado de "Observações do Revisor"). Regras (ver change melhorias-secao-
+ * estruturada): âncora = ÚLTIMA linha que inicia com o título (tolerante a
+ * acentos/caixa/#); blocos por linha "Aula NN" mapeados PELO NÚMERO; cada
+ * linha não vazia = 1 melhoria (mammoth descarta marcadores de lista do Word
+ * — prefixos são removidos, nunca exigidos); "Nenhuma" pula a aula. O
+ * marcador `[user]` sinaliza itens forçados (ver change marcador-user-forca-
+ * aplicacao-e-filtro-aulas-listadas), aceito em duas formas — sozinho numa
+ * linha (força todos os itens do bloco a partir dali) ou como prefixo de um
+ * item (`[user] texto`, mesmo padrão já usado pela tag `[Critério]` deste
+ * projeto — força só aquele item, com o prefixo removido do texto antes de
+ * seguir para o modelo). Essas melhorias entram na mesma lista de itens, mas
+ * a aula é sinalizada em `forcadoPorAula` para que o gate de score seja
+ * ignorado por completo.
+ * @param {string} texto - Texto extraído do .docx anotado.
+ * @param {number} totalAulas
+ * @returns {?{porAula: Object<number, string[]>, avisos: string[], forcadoPorAula: Object<number, boolean>}}
+ *   Melhorias por número de aula, avisos de leitura e aulas com itens `[user]`.
+ */
 function parseMelhoriasEstruturadas(texto, totalAulas) {
   if (!texto) return null;
   const normLine = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
@@ -823,9 +1034,14 @@ function parseMelhoriasEstruturadas(texto, totalAulas) {
   return { porAula, avisos, forcadoPorAula };
 }
 
-// Uma resposta de melhorias é completa quando não foi cortada por limite de
-// tokens, não tem bloco <<<SECAO:>>> aberto sem fechamento, e contém a seção
-// final obrigatória "### Melhorias Aplicadas".
+/**
+ * Uma resposta de melhorias é completa quando não foi cortada por limite de
+ * tokens, não tem bloco <<<SECAO:>>> aberto sem fechamento, e contém a seção
+ * final obrigatória "### Melhorias Aplicadas".
+ * @param {string} texto
+ * @param {string} finishReason
+ * @returns {boolean}
+ */
 function isRespostaMelhoriasCompleta(texto, finishReason) {
   if (finishReason === 'length') return false;
   const t = texto || '';
@@ -835,6 +1051,11 @@ function isRespostaMelhoriasCompleta(texto, finishReason) {
   return /###\s*Melhorias Aplicadas/i.test(t);
 }
 
+/**
+ * Normaliza um título de seção para comparação (sem acentos, numeração, `#` e caixa).
+ * @param {string} s
+ * @returns {string}
+ */
 function normalizeTitulo(s) {
   return (s || '')
     .normalize('NFD').replace(/[̀-ͯ]/g, '')
@@ -853,17 +1074,21 @@ function normalizeTitulo(s) {
 // aconteceram no texto — esta checagem não corrige isso, só torna visível.
 const LIMIAR_SECAO_SUSPEITA = 0.85;
 
-// Extrai a lista FIXA de seções do texto original — calculada uma única vez,
-// nunca reexaminada depois de alguma alteração. Cabeçalho válido é uma linha
-// não vazia, isolada por linha em branco antes E depois, curta e sem terminar
-// em pontuação de frase. Essa dupla exigência (isolamento + sem pontuação)
-// evita dois falsos positivos reais: uma frase de corpo que MENCIONA o título
-// de outra seção como substring (ex.: "...os erros comuns e pontos de
-// atenção devem ser evitados...") nunca é isolada por linha em branco nos
-// dois lados, e quase sempre termina em ponto — não vira candidata a
-// cabeçalho. Ver design.md do change corrigir-duplicacao-patch-secional para
-// o histórico do bug que isso corrige (duplicação de seções após múltiplos
-// ciclos de melhorias).
+/**
+ * Extrai a lista FIXA de seções do texto original — calculada uma única vez,
+ * nunca reexaminada depois de alguma alteração. Cabeçalho válido é uma linha
+ * não vazia, isolada por linha em branco antes E depois, curta e sem terminar
+ * em pontuação de frase. Essa dupla exigência (isolamento + sem pontuação)
+ * evita dois falsos positivos reais: uma frase de corpo que MENCIONA o título
+ * de outra seção como substring (ex.: "...os erros comuns e pontos de
+ * atenção devem ser evitados...") nunca é isolada por linha em branco nos
+ * dois lados, e quase sempre termina em ponto — não vira candidata a
+ * cabeçalho. Ver design.md do change corrigir-duplicacao-patch-secional para
+ * o histórico do bug que isso corrige (duplicação de seções após múltiplos
+ * ciclos de melhorias).
+ * @param {string} texto - Texto original da aula.
+ * @returns {Object[]} Seções com título, título normalizado e posição no texto.
+ */
 function parseSecoesFixas(texto) {
   const linhas = (texto || '').split('\n');
   const candidatos = [];
@@ -884,14 +1109,19 @@ function parseSecoesFixas(texto) {
   }));
 }
 
-// Remove, do corpo de uma seção substituída, uma eventual primeira linha
-// (após linhas em branco iniciais) que apenas ecoa o título normalizado da
-// seção-alvo. O modelo às vezes reafirma o título como abertura do próprio
-// corpo, mesmo instruído a não reproduzi-lo — sem esta limpeza, a reconstrução
-// insere esse eco logo após o cabeçalho real, criando uma segunda ocorrência
-// do mesmo título que a rede de segurança de duplicação (corretamente) rejeita
-// como se fosse uma duplicação real. Só remove eco EXATO da linha inteira —
-// nunca uma menção parcial ou diferente.
+/**
+ * Remove, do corpo de uma seção substituída, uma eventual primeira linha
+ * (após linhas em branco iniciais) que apenas ecoa o título normalizado da
+ * seção-alvo. O modelo às vezes reafirma o título como abertura do próprio
+ * corpo, mesmo instruído a não reproduzi-lo — sem esta limpeza, a reconstrução
+ * insere esse eco logo após o cabeçalho real, criando uma segunda ocorrência
+ * do mesmo título que a rede de segurança de duplicação (corretamente) rejeita
+ * como se fosse uma duplicação real. Só remove eco EXATO da linha inteira —
+ * nunca uma menção parcial ou diferente.
+ * @param {string} corpo - Corpo novo da seção.
+ * @param {string} tituloNorm - Título normalizado da seção-alvo.
+ * @returns {string}
+ */
 function removerEcoTitulo(corpo, tituloNorm) {
   const linhas = corpo.split('\n');
   let i = 0;
@@ -904,23 +1134,30 @@ function removerEcoTitulo(corpo, tituloNorm) {
   return corpo;
 }
 
-// Funde um patch por seção ("<<<SECAO: título>>>...<<<FIM_SECAO>>>", um ou mais
-// blocos) no texto original de uma aula. Localiza cada título por igualdade
-// EXATA (normalizada) contra a lista fixa de `parseSecoesFixas(textoOriginal)`
-// — nunca por substring contra uma linha qualquer, e nunca reexaminando um
-// texto que já foi parcialmente reconstruído (as duas causas raiz da
-// duplicação de seções corrigida por este change). A reconstrução do
-// resultado é feita em um único passe sobre essa lista fixa. Título não
-// encontrado na lista vira seção nova, acrescentada ao final. Sem nenhum
-// "<<<SECAO:" no patch, devolve o patch como reescrita integral (fallback —
-// mesmo comportamento anterior a esta mudança).
-// Retorna { texto, substituidas: [], novas: [], suspeitas: [...] } — suspeitas
-// cobre: seção substituída cujo corpo novo mal difere do antigo
-// ({titulo, similaridade}); bloco duplicado no mesmo patch, deduplicado
-// ({titulo, motivo: 'duplicado_no_patch'}); título ambíguo no original
-// ({titulo, motivo: 'titulo_ambiguo', ocorrencias}); ou merge inteiro
-// rejeitado pela rede de segurança pós-merge ({titulo, motivo:
-// 'merge_rejeitado_duplicacao'}), caso em que `texto` volta a ser o original.
+/**
+ * Funde um patch por seção ("<<<SECAO: título>>>...<<<FIM_SECAO>>>", um ou mais
+ * blocos) no texto original de uma aula. Localiza cada título por igualdade
+ * EXATA (normalizada) contra a lista fixa de `parseSecoesFixas(textoOriginal)`
+ * — nunca por substring contra uma linha qualquer, e nunca reexaminando um
+ * texto que já foi parcialmente reconstruído (as duas causas raiz da
+ * duplicação de seções corrigida por este change). A reconstrução do
+ * resultado é feita em um único passe sobre essa lista fixa. Título não
+ * encontrado na lista vira seção nova, acrescentada ao final. Sem nenhum
+ * "<<<SECAO:" no patch, devolve o patch como reescrita integral (fallback —
+ * mesmo comportamento anterior a esta mudança).
+ * Retorna { texto, substituidas: [], novas: [], suspeitas: [...] } — suspeitas
+ * cobre: seção substituída cujo corpo novo mal difere do antigo
+ * ({titulo, similaridade}); bloco duplicado no mesmo patch, deduplicado
+ * ({titulo, motivo: 'duplicado_no_patch'}); título ambíguo no original
+ * ({titulo, motivo: 'titulo_ambiguo', ocorrencias}); ou merge inteiro
+ * rejeitado pela rede de segurança pós-merge ({titulo, motivo:
+ * 'merge_rejeitado_duplicacao'}), caso em que `texto` volta a ser o original.
+ * @param {string} textoOriginal - Conteúdo atual da aula.
+ * @param {string} patchTexto - Resposta de `aplicarMelhoriasSkill`.
+ * @returns {{texto: string, substituidas: string[], novas: string[], suspeitas: Object[]}}
+ * @example
+ * mergeSecoesConteudo(aula, '<<<SECAO: Exemplos>>>\nNovo texto\n<<<FIM_SECAO>>>');
+ */
 function mergeSecoesConteudo(textoOriginal, patchTexto) {
   const blocoRegex = /<<<SECAO:\s*([^\n>]+?)\s*>>>\n?([\s\S]*?)<<<FIM_SECAO>>>/g;
   const blocosBrutos = [...(patchTexto || '').matchAll(blocoRegex)];
@@ -1021,11 +1258,15 @@ function mergeSecoesConteudo(textoOriginal, patchTexto) {
   return { texto, substituidas, novas, suspeitas };
 }
 
-// Extrai termos que uma melhoria espera ver refletidos no resultado final:
-// trechos entre aspas (ex.: "Círculo de Histórias") e siglas em maiúsculas
-// (ex.: BNCC). Usado pela checagem de termo-chave — segunda frente da
-// verificação mecânica, complementar à similaridade de seção (pega o caso em
-// que a seção mudou bastante mas nunca tocou no termo pedido).
+/**
+ * Extrai termos que uma melhoria espera ver refletidos no resultado final:
+ * trechos entre aspas (ex.: "Círculo de Histórias") e siglas em maiúsculas
+ * (ex.: BNCC). Usado pela checagem de termo-chave — segunda frente da
+ * verificação mecânica, complementar à similaridade de seção (pega o caso em
+ * que a seção mudou bastante mas nunca tocou no termo pedido).
+ * @param {string} melhoria - Texto de um item de melhoria.
+ * @returns {string[]}
+ */
 function extrairTermosEsperados(melhoria) {
   const termos = [];
   for (const m of (melhoria || '').matchAll(/"([^"]{3,60})"/g)) termos.push(m[1].trim());
@@ -1033,18 +1274,29 @@ function extrairTermosEsperados(melhoria) {
   return termos;
 }
 
-// Verdadeiro se `termo` não aparece (tolerante a acento/caixa) em nenhum dos
-// dois textos finais — conteúdo da aula e plano de aula. Presente em qualquer
-// um dos dois já basta para não sinalizar (a correção pode legitimamente ter
-// acontecido em qualquer um dos dois documentos).
+/**
+ * Verdadeiro se `termo` não aparece (tolerante a acento/caixa) em nenhum dos
+ * dois textos finais — conteúdo da aula e plano de aula. Presente em qualquer
+ * um dos dois já basta para não sinalizar (a correção pode legitimamente ter
+ * acontecido em qualquer um dos dois documentos).
+ * @param {string} termo
+ * @param {string} conteudoFinal
+ * @param {string} planoFinal
+ * @returns {boolean}
+ */
 function termoAusente(termo, conteudoFinal, planoFinal) {
   const alvo = normalizeTitulo(termo);
   if (!alvo) return false;
   return !normalizeTitulo(conteudoFinal).includes(alvo) && !normalizeTitulo(planoFinal).includes(alvo);
 }
 
-// Similaridade simples por sobreposição de palavras (Jaccard truncado) — usada
-// para detectar duplicação de conteúdo entre aulas (Ajuste 5).
+/**
+ * Similaridade simples por sobreposição de palavras (Jaccard truncado) — usada
+ * para detectar duplicação de conteúdo entre aulas (Ajuste 5).
+ * @param {string} a
+ * @param {string} b
+ * @returns {number} Similaridade de 0 a 1.
+ */
 function textSimilarity(a, b) {
   const words = s => (s || '')
     .toLowerCase()
@@ -1091,12 +1343,20 @@ const SECOES_ESPERADAS_CONTEUDO = [
   'sintese'
 ];
 
-// Componentes determinísticos do score (0-1 cada, sem chamada de API):
-// (1) cobertura de objetivos — fração dos termos significativos de
-// aula.objetivos presentes no texto; (2) penalidade de sobreposição —
-// 1 - max(0, maiorSimilaridadeComOutraAula - 0.55), mesmo limiar já usado
-// no sistema; (3) completude estrutural — fração das seções esperadas
-// detectáveis por título tolerante no texto.
+/**
+ * Com pesquisa web, inclui também o componente de fundamentação em fontes.
+ * Componentes determinísticos do score (0-1 cada, sem chamada de API):
+ * (1) cobertura de objetivos — fração dos termos significativos de
+ * aula.objetivos presentes no texto; (2) penalidade de sobreposição —
+ * 1 - max(0, maiorSimilaridadeComOutraAula - 0.55), mesmo limiar já usado
+ * no sistema; (3) completude estrutural — fração das seções esperadas
+ * detectáveis por título tolerante no texto.
+ * @param {string} texto - Conteúdo da aula.
+ * @param {{objetivos: string}} aula - `LessonMeta`.
+ * @param {number} [sobreposicaoMaxima=0] - Maior similaridade com outra aula.
+ * @param {?number} [fundamentacaoScore=null] - De `fundamentacao.calcularFundamentacao`.
+ * @returns {Object} Componentes e score determinístico (0 a 1).
+ */
 function computeScoreDeterministico(texto, aula, sobreposicaoMaxima = 0, fundamentacaoScore = null) {
   const textoNorm = normalizeTitulo(texto);
 
@@ -1125,8 +1385,15 @@ function computeScoreDeterministico(texto, aula, sobreposicaoMaxima = 0, fundame
   };
 }
 
-// Compõe o score final a partir da rubrica (5 critérios 0-10) e do
-// determinístico (0-1). Retorna também rubricaLLM (0-1) para o relatório.
+/**
+ * Fórmula: `Score = 0,7 × RubricaLLM + 0,3 × Determinístico` (capability `quality-scoring`).
+ * Compõe o score final a partir da rubrica (5 critérios 0-10) e do
+ * determinístico (0-1). Retorna também rubricaLLM (0-1) para o relatório.
+ * @param {Object<string, number>} rubrica10 - Notas 0–10 por critério.
+ * @param {number} determ0a1 - Score determinístico.
+ * @param {Object<string, number>} [pesos=PESOS_RUBRICA] - Peso de cada critério.
+ * @returns {Object} Score final (0 a 1) e `rubricaLLM`.
+ */
 function computeScoreComposto(rubrica10, determ0a1, pesos = PESOS_RUBRICA) {
   const r = rubrica10 || {};
   const rubricaLLM =
@@ -1143,9 +1410,13 @@ function computeScoreComposto(rubrica10, determ0a1, pesos = PESOS_RUBRICA) {
   };
 }
 
-// Extrai os 5 critérios da rubrica de um texto de revisão (formato pedido em
-// revisaoQualidadeSkill: "Critério: N/10"). Retorna null se nenhum critério
-// for reconhecido — aciona o fallback para o formato antigo de nota única.
+/**
+ * Extrai os 5 critérios da rubrica de um texto de revisão (formato pedido em
+ * revisaoQualidadeSkill: "Critério: N/10"). Retorna null se nenhum critério
+ * for reconhecido — aciona o fallback para o formato antigo de nota única.
+ * @param {string} texto - Revisão de uma aula.
+ * @returns {?{criterios: Object<string, ?number>, rubricaLLM: number}}
+ */
 function parseRubricaCriterios(texto) {
   const t = texto || '';
   const buscar = (label) => {
@@ -1178,11 +1449,15 @@ const ROTULOS_CRITERIOS = {
   clarezaEstrutura: 'Clareza e Estrutura'
 };
 
-// Monta a linha "Foco sugerido desta rodada" a partir dos critérios parseados
-// da rubrica — o critério de menor nota é onde uma melhoria tem mais espaço
-// de ganho (nivelamento) e, pelos pesos do score composto, é a única direção
-// com chance sistemática de passar no gate de aceite (+0.02). Retorna '' se
-// todos os critérios estiverem ≥ 9 (sem foco: sinal de convergência).
+/**
+ * Monta a linha "Foco sugerido desta rodada" a partir dos critérios parseados
+ * da rubrica — o critério de menor nota é onde uma melhoria tem mais espaço
+ * de ganho (nivelamento) e, pelos pesos do score composto, é a única direção
+ * com chance sistemática de passar no gate de aceite (+0.02). Retorna '' se
+ * todos os critérios estiverem ≥ 9 (sem foco: sinal de convergência).
+ * @param {Object<string, number>} criterios
+ * @returns {string}
+ */
 function buildFocoSugerido(criterios) {
   const entradas = Object.entries(criterios || {}).filter(([, v]) => typeof v === 'number');
   if (!entradas.length) return '';
@@ -1194,6 +1469,12 @@ function buildFocoSugerido(criterios) {
 // ── Diretório "saídas" — memória persistente entre etapas ──────────────────
 const SAIDAS_ROOT = path.join(__dirname, 'saídas');
 
+/**
+ * Converte o nome do curso em nome de pasta (`"Nome do Curso"` → `"Nome_do_Curso"`).
+ * Usado só no fallback legado `saídas/{slug}`.
+ * @param {string} s
+ * @returns {string}
+ */
 function slugify(s) {
   return (s || 'curso')
     .trim()
@@ -1202,12 +1483,22 @@ function slugify(s) {
     .slice(0, 80) || 'curso';
 }
 
+/**
+ * Pasta raiz do projeto (`pastaProjeto`, ou `saídas/{slug}` em projetos legados), criada se não existir.
+ * @param {Object} sess
+ * @returns {string}
+ */
 function courseRootDir(sess) {
   const dir = sess.config?.pastaProjeto?.trim() || path.join(SAIDAS_ROOT, slugify(sess.config?.nome));
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
 
+/**
+ * Pasta `scr/` do projeto (artefatos internos `.txt`/`.json`), criada se não existir.
+ * @param {Object} sess
+ * @returns {string}
+ */
 function courseScrDir(sess) {
   const dir = path.join(courseRootDir(sess), 'scr');
   fs.mkdirSync(dir, { recursive: true });
@@ -1226,8 +1517,11 @@ function ultimaPastaFile() {
   return process.env.ULTIMA_PASTA_FILE || path.join(__dirname, '.ultima-pasta.json');
 }
 
-// Devolve a última pasta lembrada, ou null se não houver, o arquivo estiver
-// ilegível ou a pasta não existir mais.
+/**
+ * Devolve a última pasta lembrada, ou null se não houver, o arquivo estiver
+ * ilegível ou a pasta não existir mais.
+ * @returns {?string}
+ */
 function lerUltimaPasta() {
   try {
     const { pasta } = JSON.parse(fs.readFileSync(ultimaPastaFile(), 'utf-8'));
@@ -1236,6 +1530,10 @@ function lerUltimaPasta() {
   return null;
 }
 
+/**
+ * Lembra a última pasta escolhida no seletor nativo.
+ * @param {string} pasta
+ */
 function gravarUltimaPasta(pasta) {
   try {
     fs.writeFileSync(ultimaPastaFile(), JSON.stringify({ pasta, atualizadoEm: new Date().toISOString() }, null, 2), 'utf-8');
@@ -1244,6 +1542,13 @@ function gravarUltimaPasta(pasta) {
   }
 }
 
+/**
+ * Abre o diálogo nativo de seleção de pasta do Windows (PowerShell + `System.Windows.Forms`)
+ * a partir do processo do servidor, porque o navegador não expõe caminhos absolutos.
+ * Só faz sentido em uso local, com servidor e navegador na mesma máquina.
+ * @param {?string} [pastaInicial=null] - Pasta em que o diálogo abre.
+ * @returns {Promise<?string>} Pasta escolhida, ou `null` se o usuário cancelar.
+ */
 function escolherPastaWindows(pastaInicial = null) {
   return new Promise((resolve, reject) => {
     // Usa um Form invisível TopMost como dono do diálogo em vez de tentar
@@ -1291,7 +1596,12 @@ function escolherPastaWindows(pastaInicial = null) {
   });
 }
 
-// Lê a "memória" (texto puro) de uma etapa já persistida, se existir.
+/**
+ * Lê a "memória" (texto puro) de uma etapa já persistida, se existir.
+ * @param {Object} sess
+ * @param {string} baseName - Nome do arquivo sem extensão (ex.: `ementa`).
+ * @returns {string} Conteúdo de `scr/{baseName}.txt`, ou `''`.
+ */
 function readMemory(sess, baseName) {
   try {
     return fs.readFileSync(path.join(courseScrDir(sess), `${baseName}.txt`), 'utf-8');
@@ -1300,11 +1610,15 @@ function readMemory(sess, baseName) {
   }
 }
 
-// Reconstrói sess.aulas a partir dos arquivos aula{NN}_conteudo.txt em disco,
-// para projetos cujo projeto.json ficou com "aulas": [] (ex.: sessão perdida
-// em memória antes de sess.aulas ser persistida), mas cujo conteúdo de cada
-// aula já foi gerado e gravado normalmente. Extrai o título da primeira linha
-// de cada arquivo (formato "# Aula N - Título" / "# Aula N: Título").
+/**
+ * Reconstrói sess.aulas a partir dos arquivos aula{NN}_conteudo.txt em disco,
+ * para projetos cujo projeto.json ficou com "aulas": [] (ex.: sessão perdida
+ * em memória antes de sess.aulas ser persistida), mas cujo conteúdo de cada
+ * aula já foi gerado e gravado normalmente. Extrai o título da primeira linha
+ * de cada arquivo (formato "# Aula N - Título" / "# Aula N: Título").
+ * @param {Object} sess
+ * @returns {Object[]} Aulas reconstruídas.
+ */
 function reconstruirAulasApartirDosArquivos(sess) {
   let arquivos;
   try {
@@ -1326,10 +1640,15 @@ function reconstruirAulasApartirDosArquivos(sess) {
   });
 }
 
-// Restaura sess.conteudoPorAula a partir do disco quando a sessão in-memory
-// está vazia (ex.: restart do servidor, refresh de página sem carregar projeto).
-// Opera em cascata: sess.aulas → projeto.json → arquivos em disco → erro 400
-// (responsabilidade do caller).
+/**
+ * Restaura sess.conteudoPorAula a partir do disco quando a sessão in-memory
+ * está vazia (ex.: restart do servidor, refresh de página sem carregar projeto).
+ * Opera em cascata: sess.aulas → projeto.json → arquivos em disco → erro 400
+ * (responsabilidade do caller).
+ * Preenche `sess.conteudoPorAula` (`LessonContent[]`); se nada for encontrado, o campo
+ * continua vazio.
+ * @param {Object} sess
+ */
 function restoreConteudoPorAula(sess) {
   if (sess.conteudoPorAula?.length) return;
 
@@ -1360,7 +1679,11 @@ function restoreConteudoPorAula(sess) {
   }
 }
 
-// Serializa os campos não-textuais da sessão em projeto.json para recuperação futura.
+/**
+ * Serializa os campos não-textuais da sessão em projeto.json para recuperação futura.
+ * @param {Object} sess
+ * @param {?Object} [stageInfo=null] - Etapa concluída a registrar em `stages`.
+ */
 function saveProject(sess, stageInfo = null) {
   if (!sess.config?.nome) return;
   const scrDir = courseScrDir(sess);
@@ -1401,8 +1724,18 @@ function saveProject(sess, stageInfo = null) {
   }
 }
 
-// Persiste o resultado de uma etapa em disco: um .txt em /scr (memória, lido pelas
-// próximas etapas) e um .docx na raiz (entregável formatado, igual ao da exportação).
+/**
+ * Regra do projeto: toda etapa geradora persiste `.txt` + `.docx`.
+ * Persiste o resultado de uma etapa em disco: um .txt em /scr (memória, lido pelas
+ * próximas etapas) e um .docx na raiz (entregável formatado, igual ao da exportação).
+ * @param {Object} sess
+ * @param {string} baseName - Nome base dos arquivos (ex.: `plano_de_ensino`).
+ * @param {string} label - Título do documento .docx.
+ * @param {string} content - Texto em Markdown.
+ * @param {Object[]} [sites=[]] - Fontes citadas (lista "Fontes Consultadas").
+ * @param {('ia'|'usuario')} [fonte='ia'] - Origem do conteúdo.
+ * @returns {Promise<void>}
+ */
 async function persistStage(sess, baseName, label, content, sites = [], fonte = 'ia') {
   try {
     const scrDir = courseScrDir(sess);
@@ -1422,10 +1755,19 @@ async function persistStage(sess, baseName, label, content, sites = [], fonte = 
 const DOWNLOAD_TIMEOUT_MS_PADRAO = 300_000; // 5 min no total
 const MAX_DOWNLOAD_BYTES_PADRAO = 500 * 1024 * 1024; // 500 MB
 
-// Baixa `url` para `destino` com timeout total, limite de tamanho e gravação em
-// disco por stream — sem carregar o arquivo inteiro na memória (APIs nativas do
-// Node). Escreve num arquivo temporário e só renomeia no sucesso; em qualquer
-// falha o temporário é removido.
+/**
+ * Baixa `url` para `destino` com timeout total, limite de tamanho e gravação em
+ * disco por stream — sem carregar o arquivo inteiro na memória (APIs nativas do
+ * Node). Escreve num arquivo temporário e só renomeia no sucesso; em qualquer
+ * falha o temporário é removido.
+ * @param {string} url
+ * @param {string} destino - Caminho final do arquivo.
+ * @param {Object} [opcoes]
+ * @param {string} [opcoes.rotulo='o arquivo'] - Nome usado nas mensagens de erro.
+ * @param {number} [opcoes.timeoutMs]
+ * @param {number} [opcoes.maxBytes]
+ * @returns {Promise<void>}
+ */
 async function baixarParaArquivo(url, destino, { rotulo = 'o arquivo', timeoutMs, maxBytes } = {}) {
   const limiteTempo = timeoutMs ?? (Number(process.env.DOWNLOAD_TIMEOUT_MS) || DOWNLOAD_TIMEOUT_MS_PADRAO);
   const limiteBytes = maxBytes ?? (Number(process.env.MAX_DOWNLOAD_BYTES) || MAX_DOWNLOAD_BYTES_PADRAO);
@@ -1467,6 +1809,11 @@ async function baixarParaArquivo(url, destino, { rotulo = 'o arquivo', timeoutMs
 }
 
 // ── SSE helper ──────────────────────────────────────────────────────────────
+/**
+ * Configura a resposta como stream SSE (`text/event-stream`, sem cache nem buffering,
+ * keep-alive no socket).
+ * @param {express.Response} res
+ */
 function sseHeaders(res) {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
@@ -1479,14 +1826,24 @@ function sseHeaders(res) {
   }
 }
 
+/**
+ * Envia um evento SSE (`data: {json}`). Eventos `done` são enriquecidos com tokens,
+ * custo e link do trace.
+ * @param {express.Response} res
+ * @param {{type: string}} obj - Evento (`progress`, `site`, `token`, `warning`, `done` ou `error`; ver PROJECT.md §4, "SSE Events").
+ */
 function send(res, obj) {
   if (obj && obj.type === 'done') obj = enriquecerDone(obj);
   res.write(`data: ${JSON.stringify(obj)}\n\n`);
   if (typeof res.flush === 'function') res.flush();
 }
 
-// Erro de pré-condição em rota SSE: EventSource não lê corpo de resposta
-// não-200, então a recusa precisa chegar como evento SSE.
+/**
+ * Erro de pré-condição em rota SSE: EventSource não lê corpo de resposta
+ * não-200, então a recusa precisa chegar como evento SSE.
+ * @param {express.Response} res
+ * @param {string} message
+ */
 function sseError(res, message) {
   sseHeaders(res);
   send(res, { type: 'error', message });
@@ -1496,8 +1853,13 @@ function sseError(res, message) {
 // ── Contador global de tokens utilizados (todas as etapas/sessões) ─────────
 const tokenUsage = { prompt: 0, completion: 0, total: 0 };
 
-// Nome estável do span de uma chamada externa: provedor + método + caminho sem
-// ids (ex.: "heygen.get.v3/videos", "gamma.post.generations", "download.get.arquivo").
+/**
+ * Nome estável do span de uma chamada externa: provedor + método + caminho sem
+ * ids (ex.: "heygen.get.v3/videos", "gamma.post.generations", "download.get.arquivo").
+ * @param {string} url
+ * @param {Object} [init] - Opções do `fetch`.
+ * @returns {string}
+ */
 function nomeSpanExterno(url, init) {
   const prov = 'download';
   let seg = 'raiz';
@@ -1509,8 +1871,13 @@ function nomeSpanExterno(url, init) {
   return `${prov}.${String(init?.method || 'GET').toLowerCase()}.${seg}`;
 }
 
-// fetch das integrações externas (Gamma, HeyGen e downloads) com span de
-// observabilidade (status e duração). Devolve exatamente a resposta do fetch.
+/**
+ * fetch das integrações externas (Gamma, HeyGen e downloads) com span de
+ * observabilidade (status e duração). Devolve exatamente a resposta do fetch.
+ * @param {string} url
+ * @param {Object} [init]
+ * @returns {Promise<Response>}
+ */
 async function fetchObs(url, init) {
   const inicio = Date.now();
   const nome = nomeSpanExterno(url, init);
@@ -1524,8 +1891,12 @@ async function fetchObs(url, init) {
   }
 }
 
-// Fecha o `done` SSE com os números reais da etapa: tokens, custo (USD) e, com
-// o Langfuse ligado, o link do trace. Só quando houve chamadas ao LLM.
+/**
+ * Fecha o `done` SSE com os números reais da etapa: tokens, custo (USD) e, com
+ * o Langfuse ligado, o link do trace. Só quando houve chamadas ao LLM.
+ * @param {Object} obj - Evento `done`.
+ * @returns {Object}
+ */
 function enriquecerDone(obj) {
   const ctx = observabilidade.contexto();
   if (!ctx || !ctx.geracoes) return obj;
@@ -1539,10 +1910,14 @@ function enriquecerDone(obj) {
   };
 }
 
-// scr/geracao_log.json — uma linha por chamada ao LLM, com o traceId para
-// cruzar o registro local com o painel do Langfuse. Só com projeto identificável.
-// Acrescenta uma entrada em scr/geracao_log.json (últimas 2000), só com projeto
-// identificável. Nunca interrompe a geração.
+/**
+ * scr/geracao_log.json — uma linha por chamada ao LLM, com o traceId para
+ * cruzar o registro local com o painel do Langfuse. Só com projeto identificável.
+ * Acrescenta uma entrada em scr/geracao_log.json (últimas 2000), só com projeto
+ * identificável. Nunca interrompe a geração.
+ * @param {Object} sess
+ * @param {Object} entrada
+ */
 function anexarGeracaoLog(sess, entrada) {
   if (!sess || !(sess.config?.nome || sess.config?.pastaProjeto)) return;
   try {
@@ -1557,7 +1932,11 @@ function anexarGeracaoLog(sess, entrada) {
   }
 }
 
-// Uma linha por chamada ao LLM, com o traceId para cruzar com o painel do Langfuse.
+/**
+ * Uma linha por chamada ao LLM, com o traceId para cruzar com o painel do Langfuse.
+ * @param {Object} ctx - Contexto de observabilidade.
+ * @param {Object} resumo - Resumo da generation.
+ */
 function registrarGeracaoLog(ctx, resumo) {
   if (ctx?.sess && typeof resumo.custoUsd === 'number') {
     ctx.sess.custoProjetoUsd = (ctx.sess.custoProjetoUsd || 0) + resumo.custoUsd;
@@ -1579,7 +1958,10 @@ function registrarGeracaoLog(ctx, resumo) {
   });
 }
 
-// Custo acumulado do projeto em projeto.json (só o campo, sem regravar o resto).
+/**
+ * Custo acumulado do projeto em projeto.json (só o campo, sem regravar o resto).
+ * @param {Object} sess
+ */
 function persistirCustoProjeto(sess) {
   if (!sess?.config?.nome) return;
   try {
@@ -1592,14 +1974,24 @@ function persistirCustoProjeto(sess) {
   } catch { /* sem projeto.json ainda: o custo vai junto no próximo saveProject */ }
 }
 
-// Resumo por aula: finish_reason, tokens de saída e palavras — para acompanhar
-// truncamento e tamanho dos cursos ao longo do tempo.
+/**
+ * Resumo por aula: finish_reason, tokens de saída e palavras — para acompanhar
+ * truncamento e tamanho dos cursos ao longo do tempo.
+ * @param {Object} sess
+ * @param {Object} resumo
+ */
 function registrarGeracaoAula(sess, resumo) {
   const ctx = observabilidade.contexto();
   anexarGeracaoLog(sess, { tipo: 'aula', traceId: ctx?.traceId, etapa: 'conteudo', ...resumo });
   logger.info('aula gerada', { aula: resumo.aula, estado: resumo.estado, palavras: resumo.palavras, finishReason: resumo.finishReason });
 }
 
+/**
+ * Soma o usage de uma chamada ao contador global e ao histórico do projeto
+ * (`scr/token_usage.json`), quando há projeto identificável.
+ * @param {?{prompt_tokens: number, completion_tokens: number, total_tokens: number}} usage
+ * @param {Object} [sess]
+ */
 function addUsage(usage, sess) {
   if (!usage) return;
   tokenUsage.prompt += usage.prompt_tokens || 0;
@@ -1613,6 +2005,13 @@ function addUsage(usage, sess) {
 // ── Histórico de uso de tokens por projeto (scr/token_usage.json) ───────────
 // Acumula o total e a quebra por dia; leitura tolerante a arquivo ausente ou
 // corrompido (recomeça zerado sem interromper a geração).
+/**
+ * Soma um usage ao histórico de tokens (total e por dia).
+ * @param {Object} atual - Histórico atual (`{ total, porDia }`).
+ * @param {Object} usage
+ * @param {string} dia - `AAAA-MM-DD`.
+ * @returns {Object} Novo histórico.
+ */
 function acumulaTokenUsage(atual, usage, dia) {
   const zero = () => ({ prompt: 0, completion: 0, total: 0 });
   const d = (atual && typeof atual === 'object' && !Array.isArray(atual)) ? atual : {};
@@ -1628,6 +2027,11 @@ function acumulaTokenUsage(atual, usage, dia) {
   return d;
 }
 
+/**
+ * Lê `scr/token_usage.json` (zerado se ausente ou corrompido).
+ * @param {Object} sess
+ * @returns {Object}
+ */
 function readTokenUsage(sess) {
   try {
     return JSON.parse(fs.readFileSync(path.join(courseScrDir(sess), 'token_usage.json'), 'utf-8'));
@@ -1636,6 +2040,11 @@ function readTokenUsage(sess) {
   }
 }
 
+/**
+ * Acumula e grava o uso de tokens do projeto.
+ * @param {Object} sess
+ * @param {Object} usage
+ */
 function persistTokenUsage(sess, usage) {
   try {
     const dia = new Date().toISOString().slice(0, 10);
@@ -1650,6 +2059,11 @@ function persistTokenUsage(sess, usage) {
 // Alimenta o aviso de convergência (early stopping) no upload da próxima
 // revisão anotada. Tolerante a arquivo ausente/corrompido (nunca bloqueia o
 // ciclo de melhorias).
+/**
+ * Lê `scr/score_historico.json` (lista vazia se ausente ou corrompido).
+ * @param {Object} sess
+ * @returns {Object[]}
+ */
 function readScoreHistorico(sess) {
   try {
     const dados = JSON.parse(fs.readFileSync(path.join(courseScrDir(sess), 'score_historico.json'), 'utf-8'));
@@ -1659,6 +2073,11 @@ function readScoreHistorico(sess) {
   }
 }
 
+/**
+ * Acrescenta o registro de um ciclo de melhorias ao histórico de scores.
+ * @param {Object} sess
+ * @param {Object} registroCiclo
+ */
 function persistScoreHistorico(sess, registroCiclo) {
   try {
     const dados = readScoreHistorico(sess);
@@ -1900,8 +2319,14 @@ app.get('/api/ppc', async (req, res) => {
   }
 });
 
-// Pasta de projeto aceita: inexistente, vazia, já projeto (scr/projeto.json) ou
-// dentro de saídas/ (legado). Qualquer outra pasta com conteúdo é recusada.
+/**
+ * Pasta de projeto aceita: inexistente, vazia, já projeto (scr/projeto.json) ou
+ * dentro de saídas/ (legado). Qualquer outra pasta com conteúdo é recusada.
+ * @param {string} dir - Pasta escolhida pelo usuário.
+ * @param {Object} [opcoes]
+ * @param {string} [opcoes.anterior=''] - Pasta atual do projeto (troca permitida para ela mesma).
+ * @returns {Object} Resultado da validação (`ok` e, se recusada, o motivo).
+ */
 function validarPastaProjeto(dir, { anterior = '' } = {}) {
   const pasta = path.resolve(dir);
   if (anterior && pasta === path.resolve(anterior)) return { ok: true, pasta };
@@ -2730,9 +3155,17 @@ app.get('/api/plano-aula', async (req, res) => {
 
 
 // ── Planeja a divisão do curso em aulas (título + módulo + objetivos) ──────
-// Ajuste 2: usa EXCLUSIVAMENTE o plano de ensino como referência curricular
-// (nunca truncado) e exige um campo "modulo" rastreável a um módulo real do
-// plano de ensino, permitindo auditar a aderência da grade ao currículo.
+/**
+ * Ajuste 2: usa EXCLUSIVAMENTE o plano de ensino como referência curricular
+ * (nunca truncado) e exige um campo "modulo" rastreável a um módulo real do
+ * plano de ensino, permitindo auditar a aderência da grade ao currículo.
+ * @param {Object} sess
+ * @param {string} [planoEnsinoOverride] - Plano de ensino a usar no lugar do da sessão.
+ * @param {function(string): void} [onProgress] - Mensagens de progresso.
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<Array<{titulo: string, modulo: string, objetivos: string}>>} `LessonMeta[]`
+ *   (no mínimo uma aula com o nome do curso, se a resposta vier vazia).
+ */
 async function planLessons(sess, planoEnsinoOverride, onProgress = () => {}, signal = undefined) {
   const { nome, carga, duracao, nivel, publico, modalidade } = sess.config;
   const totalMinutos = Number(carga) * 60;
@@ -2780,8 +3213,18 @@ async function planLessons(sess, planoEnsinoOverride, onProgress = () => {}, sig
   return aulas.length ? aulas : [{ titulo: nome, objetivos: 'Cobrir o conteúdo geral do curso' }];
 }
 
-// Executa uma chamada em streaming para uma skill de conteúdo e devolve o texto
-// completo gerado, repassando os tokens via SSE para o cliente.
+/**
+ * Padrão de todas as etapas SSE (ver PROJECT.md §8). Teto de saída `MAX_TOKENS_AULA`;
+ * corte por `finish_reason: length` gera um aviso SSE.
+ * Executa uma chamada em streaming para uma skill de conteúdo e devolve o texto
+ * completo gerado, repassando os tokens via SSE para o cliente.
+ * @param {express.Response} res - Resposta SSE.
+ * @param {Object} skill - `{ model, system, user }` de `skills.js`.
+ * @param {Object} sess
+ * @param {Object} [meta={}] - Nome da generation, aula etc.
+ * @param {?Object} [clientCtx=null] - Contexto de desconexão do cliente.
+ * @returns {Promise<string>} Texto completo gerado.
+ */
 async function streamSkillToClient(res, skill, sess, meta = {}, clientCtx = null) {
   // Timeout de inatividade: aborta a tentativa se nenhum delta chegar por STALL_TIMEOUT_MS.
   // Stall é retriável (API sob carga); disconnect do cliente não é.
@@ -2880,6 +3323,11 @@ async function streamSkillToClient(res, skill, sess, meta = {}, clientCtx = null
 // conteúdo das aulas com fontes e achados citáveis por [F#].
 const PESQUISA_MODULOS_PAUSA_MS = Number(process.env.PESQUISA_MODULOS_PAUSA_MS ?? 1500);
 
+/**
+ * Lê `scr/pesquisa_modulos.json` (pesquisa por módulo).
+ * @param {Object} sess
+ * @returns {?Object}
+ */
 function lerPesquisaModulos(sess) {
   try {
     return JSON.parse(fs.readFileSync(path.join(courseScrDir(sess), 'pesquisa_modulos.json'), 'utf-8'));
@@ -2888,6 +3336,11 @@ function lerPesquisaModulos(sess) {
   }
 }
 
+/**
+ * Grava `scr/pesquisa_modulos.json`.
+ * @param {Object} sess
+ * @param {Object} meta - Consultas, fontes e achados por módulo.
+ */
 function escreverPesquisaModulos(sess, meta) {
   const destino = path.join(courseScrDir(sess), 'pesquisa_modulos.json');
   const tmp = `${destino}.tmp-${process.pid}`;
@@ -2901,9 +3354,13 @@ function escreverPesquisaModulos(sess, meta) {
   }
 }
 
-// 'ok' (pesquisado), 'pulada' (escolha explícita de gerar sem pesquisa por
-// módulo), 'legado' (projeto anterior à funcionalidade, com conteúdo já gerado) ou
-// 'pendente' (a Etapa 5 ainda exige a pesquisa por módulo).
+/**
+ * 'ok' (pesquisado), 'pulada' (escolha explícita de gerar sem pesquisa por
+ * módulo), 'legado' (projeto anterior à funcionalidade, com conteúdo já gerado) ou
+ * 'pendente' (a Etapa 5 ainda exige a pesquisa por módulo).
+ * @param {Object} sess
+ * @returns {('ok'|'pulada'|'legado'|'pendente')}
+ */
 function statusPesquisaModulos(sess) {
   const meta = lerPesquisaModulos(sess);
   if (meta?.pulada) return 'pulada';
@@ -2912,12 +3369,21 @@ function statusPesquisaModulos(sess) {
   return readMemory(sess, 'aula01_conteudo') ? 'legado' : 'pendente';
 }
 
-// A Etapa 5 exige a pesquisa por módulo (ou a escolha explícita de pular).
-// PESQUISA_MODULOS_OBRIGATORIA=false desliga a exigência (usado nos testes
-// herdados; projetos legados com conteúdo já gerado nunca são bloqueados).
+/**
+ * A Etapa 5 exige a pesquisa por módulo (ou a escolha explícita de pular).
+ * PESQUISA_MODULOS_OBRIGATORIA=false desliga a exigência (usado nos testes
+ * herdados; projetos legados com conteúdo já gerado nunca são bloqueados).
+ * @param {Object} sess
+ * @returns {boolean}
+ */
 const exigePesquisaModulos = (sess) =>
   process.env.PESQUISA_MODULOS_OBRIGATORIA !== 'false' && statusPesquisaModulos(sess) === 'pendente';
 
+/**
+ * Aulas do projeto (`LessonMeta[]`) da sessão ou, se ela estiver vazia, do `projeto.json`.
+ * @param {Object} sess
+ * @returns {Object[]}
+ */
 function lerAulasDoProjeto(sess) {
   if (sess.aulas?.length) return sess.aulas;
   try {
@@ -2928,8 +3394,12 @@ function lerAulasDoProjeto(sess) {
   }
 }
 
-// Dossiê da pesquisa geral (Etapa 2) no formato dos prompts: IDs em maiúsculas
-// (f1 → F1). Só existe quando a pesquisa foi feita na web.
+/**
+ * Dossiê da pesquisa geral (Etapa 2) no formato dos prompts: IDs em maiúsculas
+ * (f1 → F1). Só existe quando a pesquisa foi feita na web.
+ * @param {Object} sess
+ * @returns {?{achados: Object[], fontes: Object[]}}
+ */
 function dossieDaPesquisaGeral(sess) {
   const meta = sess.pesquisaMeta || lerPesquisaMeta(sess);
   if (!meta || meta.status !== 'web' || !meta.fontes?.length) return null;
@@ -2940,14 +3410,25 @@ function dossieDaPesquisaGeral(sess) {
   };
 }
 
+/**
+ * Bloco de fontes e achados da pesquisa geral para os prompts (via `skills.pesquisaBlock`).
+ * @param {Object} sess
+ * @returns {string}
+ */
 function blocoPesquisaGeral(sess) {
   const d = dossieDaPesquisaGeral(sess);
   return d ? skills.pesquisaBlock(d.achados, d.fontes) : '';
 }
 
-// Dossiê DESTA aula: achados do módulo dela + gerais mais próximos, com IDs
-// [F#] locais. Modos: 'web' (cita), 'sem_web' (pesquisa por módulo pulada: não
-// cita nem simula referências) e 'nenhum' (projeto legado: prompts como antes).
+/**
+ * Dossiê DESTA aula: achados do módulo dela + gerais mais próximos, com IDs
+ * [F#] locais. Modos: 'web' (cita), 'sem_web' (pesquisa por módulo pulada: não
+ * cita nem simula referências) e 'nenhum' (projeto legado: prompts como antes).
+ * @param {Object} sess
+ * @param {Object} aula - `LessonMeta`.
+ * @param {Object[]} aulas - Todas as aulas.
+ * @returns {{modo: ('web'|'sem_web'|'nenhum'), achados: Object[], fontes: Object[]}}
+ */
 function dossieDaAula(sess, aula, aulas) {
   const modulos = lerPesquisaModulos(sess);
   if (modulos?.pulada) return { modo: 'sem_web', achados: [], fontes: [] };
@@ -2960,6 +3441,12 @@ function dossieDaAula(sess, aula, aulas) {
   return fontes.length ? { modo: 'web', achados, fontes } : { modo: 'nenhum', achados: [], fontes: [] };
 }
 
+/**
+ * Bloco de pesquisa de um dossiê para o prompt.
+ * @param {{modo: string, achados: Object[], fontes: Object[]}} dossie
+ * @param {boolean} citar - Inclui as regras de citação `[F#]`.
+ * @returns {string}
+ */
 const blocoPesquisa = (dossie, citar) => skills.pesquisaBlock(dossie.achados, dossie.fontes, { modo: dossie.modo, citar });
 
 // GET /api/pesquisa-modulos/status — estado da pesquisa por módulo (para a UI).
@@ -3200,19 +3687,41 @@ app.get('/api/pesquisa-modulos', async (req, res) => {
 // (map-reduce por seção) — nunca encurtada. Um teste estático proíbe qualquer corte por caracteres
 // nas rotas de revisão, score, qualidade e PPC (e a função de corte foi removida).
 
-// Fundamentação em fontes (0 a 1) — só com pesquisa em `web`; senão null e o
-// componente fica de fora do determinístico (peso de 30% inalterado).
+/**
+ * Fundamentação em fontes (0 a 1) — só com pesquisa em `web`; senão null e o
+ * componente fica de fora do determinístico (peso de 30% inalterado).
+ * @param {Object} sess
+ * @param {Object} aula
+ * @param {Object[]} aulas
+ * @param {string} texto - Conteúdo da aula.
+ * @returns {?number}
+ */
 function fundamentacaoDaAula(sess, aula, aulas, texto) {
   const dossie = dossieDaAula(sess, aula, aulas);
   return dossie.modo === 'web' ? fundamentacao.calcularFundamentacao(texto, dossie.fontes).score : null;
 }
 
+/**
+ * Faz o parse de JSON sem lançar erro.
+ * @param {string} texto
+ * @returns {?Object} Objeto, ou `null` se inválido.
+ */
 function parseJsonSeguro(texto) {
   try { return JSON.parse(texto || '{}'); } catch { return {}; }
 }
 
-// Revisão de UMA aula: chamada única (texto inteiro) ou map-reduce por seção.
-// Devolve o texto da revisão e o registro de leitura (100% das seções lidas).
+/**
+ * Revisão de UMA aula: chamada única (texto inteiro) ou map-reduce por seção.
+ * Devolve o texto da revisão e o registro de leitura (100% das seções lidas).
+ * @param {Object} dados
+ * @param {express.Response} dados.res - Resposta SSE.
+ * @param {Object} dados.sess
+ * @param {Object} dados.client - Contexto de desconexão do cliente.
+ * @param {Object} dados.aula
+ * @param {number} dados.i - Índice 0-based.
+ * @param {Object} dados.ctxRev - Contexto comum da revisão (ementa, planos…).
+ * @returns {Promise<{texto: string, modo: ('unica'|'map-reduce'), tokensEstimados: number, secoes: Object[], notasConsolidadas: ?Object, partes: (number|undefined)}>}
+ */
 async function revisarAula({ res, sess, client, aula, i, ctxRev }) {
   const limite = avaliacao.limiteTokensEntrada();
   const skillUnica = skills.revisaoQualidadeSkill({ ...ctxRev, aulaConteudo: aula.texto });
@@ -3266,6 +3775,12 @@ async function revisarAula({ res, sess, client, aula, i, ctxRev }) {
   return { texto, modo: 'map-reduce', tokensEstimados, secoes: secoesLidas, notasConsolidadas: notas, partes: partes.length };
 }
 
+/**
+ * Grava o registro de leitura e as notas da revisão (`scr/revisao_log.json`, `scr/notas_aulas.json`).
+ * @param {Object} sess
+ * @param {Object[]} aulasLog
+ * @param {Object} notasPorAula
+ */
 function registrarRevisaoLog(sess, aulasLog, notasPorAula) {
   try {
     const scr = courseScrDir(sess);
@@ -3280,7 +3795,11 @@ function registrarRevisaoLog(sess, aulasLog, notasPorAula) {
   }
 }
 
-// Notas por aula da última revisão (sessão ou disco) em texto, para o relatório técnico.
+/**
+ * Notas por aula da última revisão (sessão ou disco) em texto, para o relatório técnico.
+ * @param {Object} sess
+ * @returns {string}
+ */
 function notasAulasTexto(sess) {
   let notas = sess.notasAulas;
   if (!notas) {
@@ -3293,11 +3812,16 @@ function notasAulasTexto(sess) {
   }).join('\n');
 }
 
-// Julgamento pareado original × candidato do gate de score. Cabendo, uma chamada
-// com as DUAS versões inteiras (a melhoria no fim da aula é vista). Não cabendo,
-// o gate avalia por seção alterada (pares emparelhados, sem cortar) e agrega
-// por média ponderada, mais uma checagem global de coerência com o resumo de TODAS
-// as seções. Mesmo modelo de nota composta; EPSILON_ACEITE e a regra [user] intactos.
+/**
+ * Julgamento pareado original × candidato do gate de score. Cabendo, uma chamada
+ * com as DUAS versões inteiras (a melhoria no fim da aula é vista). Não cabendo,
+ * o gate avalia por seção alterada (pares emparelhados, sem cortar) e agrega
+ * por média ponderada, mais uma checagem global de coerência com o resumo de TODAS
+ * as seções. Mesmo modelo de nota composta; EPSILON_ACEITE e a regra [user] intactos.
+ * @param {Object} dados - `sess`, `aula`, `aulas`, `textoAntigo`, `textoMesclado`, `planoAulaTrecho`,
+ *   `ementa`, `planoEnsino`, `client` e `prefixo` (nome das generations).
+ * @returns {Promise<Object>} Julgamento, modo (`unica` ou por seção) e seções vistas/alteradas.
+ */
 async function julgarVersoes({ sess, aula, aulas, textoAntigo, textoMesclado, planoAulaTrecho, ementa, planoEnsino, client, prefixo = 'score' }) {
   const limite = avaliacao.limiteTokensEntrada();
   const alter = avaliacao.secoesAlteradas(textoAntigo, textoMesclado);
@@ -3357,16 +3881,24 @@ async function julgarVersoes({ sess, aula, aulas, textoAntigo, textoMesclado, pl
   };
 }
 
-// Aulas (título + texto) para a infraestrutura do PPC, a partir da sessão.
+/**
+ * Aulas (título + texto) para a infraestrutura do PPC, a partir da sessão.
+ * @param {Object} sess
+ * @returns {Array<{titulo: string, texto: string}>}
+ */
 function aulasParaInfra(sess) {
   if (sess.conteudoPorAula?.length) return sess.conteudoPorAula.map((a, i) => ({ titulo: a.titulo || `Aula ${i + 1}`, texto: a.texto || '' }));
   return String(sess.conteudo || '').split(/^# Aula \d+:\s*/m).filter(Boolean)
     .map((bloco, i) => ({ titulo: `Aula ${i + 1}`, texto: bloco }));
 }
 
-// Contexto de conteúdo para a skill de infraestrutura: o conteúdo INTEGRAL quando
-// cabe; senão o resumo por aula + a lista de recursos mencionados em TODAS as
-// seções (map por aula).
+/**
+ * Contexto de conteúdo para a skill de infraestrutura: o conteúdo INTEGRAL quando
+ * cabe; senão o resumo por aula + a lista de recursos mencionados em TODAS as
+ * seções (map por aula).
+ * @param {Object} dados - `{ res, sess, client }`.
+ * @returns {Promise<string>}
+ */
 async function conteudoParaInfraestrutura({ res, sess, client }) {
   const limite = avaliacao.limiteTokensEntrada();
   if (avaliacao.estimarTokens(sess.conteudo) <= limite - 2000) return sess.conteudo;
@@ -3389,8 +3921,12 @@ async function conteudoParaInfraestrutura({ res, sess, client }) {
   return `Resumo por aula:\n${resumos.join('\n')}\n\nRecursos mencionados em todas as seções de todas as aulas:\n${[...recursos].filter(Boolean).map(r => `- ${r}`).join('\n') || '- nenhum identificado'}`;
 }
 
-// Relatório técnico-pedagógico: chamada única com o conteúdo integral quando
-// cabe; senão análise por módulo (etapa 1) e síntese final (etapa 2).
+/**
+ * Relatório técnico-pedagógico: chamada única com o conteúdo integral quando
+ * cabe; senão análise por módulo (etapa 1) e síntese final (etapa 2).
+ * @param {Object} dados - `{ res, sess, client }`.
+ * @returns {Promise<{skill: Object, modo: string}>} Skill final do relatório e o modo usado.
+ */
 async function montarContextoQualidade({ res, sess, client }) {
   const limite = avaliacao.limiteTokensEntrada();
   const aulas = sess.conteudoPorAula || [];
@@ -3443,10 +3979,18 @@ async function montarContextoQualidade({ res, sess, client }) {
 // (modo legado) — também com continuação e verificação de completude.
 const SECAO_MAX_TOKENS = 4000;
 const MAX_CONTINUACOES_CONTEUDO = 2;
+/**
+ * Modo de geração do conteúdo: `secoes` (padrão) ou `unico` (`CONTEUDO_MODO=unico`, legado).
+ * @returns {('secoes'|'unico')}
+ */
 const conteudoModo = () => ((process.env.CONTEUDO_MODO || 'secoes').toLowerCase() === 'unico' ? 'unico' : 'secoes');
 
-// Fingerprint da pesquisa por módulo: muda quando pesquisa_modulos.json é regenerada,
-// forçando a invalidação das assinaturas de todas as aulas. Cacheado em sess._modFP.
+/**
+ * Fingerprint da pesquisa por módulo: muda quando pesquisa_modulos.json é regenerada,
+ * forçando a invalidação das assinaturas de todas as aulas. Cacheado em sess._modFP.
+ * @param {Object} sess
+ * @returns {string}
+ */
 function pesquisaModulosFingerprint(sess) {
   if (!('_modFP' in sess)) {
     const m = lerPesquisaModulos(sess);
@@ -3455,16 +3999,27 @@ function pesquisaModulosFingerprint(sess) {
   return sess._modFP;
 }
 
-// Assinatura da definição de uma aula e do curso: se mudou, a aula "completa"
-// de uma execução anterior já não vale e é refeita.
+/**
+ * Assinatura da definição de uma aula e do curso: se mudou, a aula "completa"
+ * de uma execução anterior já não vale e é refeita.
+ * @param {Object} sess
+ * @param {Object} aula
+ * @returns {string}
+ */
 function assinaturaAula(sess, aula) {
   return require('node:crypto').createHash('sha1')
     .update(JSON.stringify([aula.titulo, aula.modulo || '', aula.objetivos || '', sess.config.nivel, sess.config.publico, sess.config.duracao, sess.config.preRequisitos || '', pesquisaModulosFingerprint(sess)]))
     .digest('hex').slice(0, 12);
 }
 
-// Aula já gerada por inteiro (completa ou curta), com a mesma definição e com o
-// .txt oficial em disco — /api/conteudo a pula em vez de recomeçar da primeira.
+/**
+ * Aula já gerada por inteiro (completa ou curta), com a mesma definição e com o
+ * .txt oficial em disco — /api/conteudo a pula em vez de recomeçar da primeira.
+ * @param {Object} sess
+ * @param {Object} aula
+ * @param {number} i - Índice 0-based.
+ * @returns {boolean}
+ */
 function aulaJaCompleta(sess, aula, i) {
   const numero = String(i + 1).padStart(2, '0');
   const e = sess.estadoAulas?.[numero];
@@ -3472,14 +4027,24 @@ function aulaJaCompleta(sess, aula, i) {
     !!readMemory(sess, `aula${numero}_conteudo`).trim();
 }
 
+/**
+ * Lê e faz o parse de um arquivo JSON sem lançar erro.
+ * @param {string} arquivo
+ * @returns {?Object}
+ */
 function lerJsonSeguro(arquivo) {
   try { return JSON.parse(fs.readFileSync(arquivo, 'utf-8')); } catch { return null; }
 }
 
-// Gera um texto em streaming; se terminar com finish_reason 'length', pede
-// continuação (até MAX_CONTINUACOES_CONTEUDO vezes) e concatena.
-// Guarda em aulaNN_conteudo.partial.txt o que foi gerado de uma aula interrompida pela
-// governança (pausa por orçamento ou disjuntor): nunca vai para o arquivo oficial.
+/**
+ * Gera um texto em streaming; se terminar com finish_reason 'length', pede
+ * continuação (até MAX_CONTINUACOES_CONTEUDO vezes) e concatena.
+ * Guarda em aulaNN_conteudo.partial.txt o que foi gerado de uma aula interrompida pela
+ * governança (pausa por orçamento ou disjuntor): nunca vai para o arquivo oficial.
+ * @param {Object} sess
+ * @param {number} numeroAula - Número 1-based.
+ * @param {string} texto
+ */
 function guardarParcialAula(sess, numeroAula, texto) {
   if (!texto || !String(texto).trim()) return;
   try {
@@ -3490,7 +4055,11 @@ function guardarParcialAula(sess, numeroAula, texto) {
   }
 }
 
-// Estimativa (esperada, calibrada) do custo de UMA aula de conteúdo, para o gatilho de custo do disjuntor.
+/**
+ * Estimativa (esperada, calibrada) do custo de UMA aula de conteúdo, para o gatilho de custo do disjuntor.
+ * @param {Object} sess
+ * @returns {number} US$.
+ */
 function estimativaDaAula(sess) {
   try {
     const modelo = governanca.modeloDoPapel(sess, 'redacao', skills.modeloConteudo());
@@ -3503,6 +4072,19 @@ function estimativaDaAula(sess) {
   } catch { return 0; }
 }
 
+/**
+ * Gera um texto em streaming; se terminar com `finish_reason: length`, pede
+ * continuação (até `MAX_CONTINUACOES_CONTEUDO` vezes) e concatena.
+ * @param {express.Response} res
+ * @param {Object} skill
+ * @param {Object} sess
+ * @param {Object} client - Contexto de desconexão do cliente.
+ * @param {Object} [opcoes]
+ * @param {number} [opcoes.maxTokens=MAX_TOKENS_AULA]
+ * @param {string} [opcoes.nome] - Nome da generation.
+ * @param {boolean} [opcoes.governar=false] - Aplica os gatilhos de continuação do disjuntor.
+ * @returns {Promise<{texto: string, finishReason: string, truncada: boolean, continuacoes: number, completionTokens: number}>}
+ */
 async function gerarComContinuacao(res, skill, sess, client, { maxTokens = MAX_TOKENS_AULA, nome, governar = false } = {}) {
   const meta = { maxTokens, silenciarTruncamento: true, nome };
   let texto = await streamSkillToClient(res, skill, sess, meta, client);
@@ -3549,16 +4131,26 @@ async function gerarComContinuacao(res, skill, sess, client, { maxTokens = MAX_T
   return { texto, finishReason, truncada, continuacoes, completionTokens: tokens };
 }
 
-// Primeiras palavras do corpo de uma seção (sem o título) para o "resumo das
-// seções já escritas" do prompt das seguintes.
+/**
+ * Primeiras palavras do corpo de uma seção (sem o título) para o "resumo das
+ * seções já escritas" do prompt das seguintes.
+ * @param {string} texto
+ * @param {number} [palavras=40]
+ * @returns {string}
+ */
 function resumirSecao(texto, palavras = 40) {
   const corpo = String(texto || '').replace(/^\s*#{1,6}[^\n]*\n/, '').replace(/#{1,6}\s*/g, '').trim();
   const partes = corpo.split(/\s+/).filter(Boolean);
   return partes.slice(0, palavras).join(' ') + (partes.length > palavras ? '…' : '');
 }
 
-// Garante que o texto da seção comece com o título planejado (títulos estáveis
-// são a base do merge de seções do ciclo de melhorias).
+/**
+ * Garante que o texto da seção comece com o título planejado (títulos estáveis
+ * são a base do merge de seções do ciclo de melhorias).
+ * @param {string} texto
+ * @param {string} titulo
+ * @returns {string}
+ */
 function comTituloDaSecao(texto, titulo) {
   const t = String(texto || '').trim();
   const primeira = (t.split('\n')[0] || '').replace(/^#+\s*/, '');
@@ -3566,6 +4158,14 @@ function comTituloDaSecao(texto, titulo) {
   return `## ${titulo}\n\n${t}`;
 }
 
+/**
+ * Gera o conteúdo de uma aula em duas passadas: roteiro (JSON com seções e metas de
+ * palavras) e depois cada seção em sua própria chamada, expandindo as que ficam
+ * curtas. Verifica a completude ao final (`conteudo-secoes.verificarCompletude`).
+ * @param {Object} dados - `res`, `sess`, `client`, `ctxSkill` (contexto comum da skill),
+ *   `aula` e `metaPalavrasAula`.
+ * @returns {Promise<Object>} Texto da aula, seções e resultado da verificação de completude.
+ */
 async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalavrasAula }) {
   const i = ctxSkill.index;
   send(res, { type: 'progress', message: `Aula ${i + 1}: planejando as seções...` });
@@ -3651,6 +4251,11 @@ async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalav
   };
 }
 
+/**
+ * Gera o conteúdo de uma aula em passada única (modo legado `CONTEUDO_MODO=unico`).
+ * @param {Object} dados - `res`, `sess`, `client` e `ctxSkill`.
+ * @returns {Promise<Object>} Texto da aula e resultado da verificação de completude.
+ */
 async function gerarAulaPassadaUnica({ res, sess, client, ctxSkill }) {
   const skill = skills.conteudoSkill(ctxSkill);
   let r;
@@ -3672,8 +4277,12 @@ async function gerarAulaPassadaUnica({ res, sess, client, ctxSkill }) {
   };
 }
 
-// Lista de aulas (1-based) cujo conteúdo está marcado incompleto — vem da sessão
-// ou, quando a sessão foi perdida, do projeto.json. Estado ausente = completa.
+/**
+ * Lista de aulas (1-based) cujo conteúdo está marcado incompleto — vem da sessão
+ * ou, quando a sessão foi perdida, do projeto.json. Estado ausente = completa.
+ * @param {Object} sess
+ * @returns {number[]}
+ */
 function aulasIncompletas(sess) {
   let estados = sess?.estadoAulas;
   if (!estados && (sess?.config?.nome || sess?.config?.pastaProjeto)) {
@@ -3687,7 +4296,12 @@ function aulasIncompletas(sess) {
     .sort((a, b) => a - b);
 }
 
-// "?aulas=3,5" → Set de índices 0-based (null = todas as aulas).
+/**
+ * "?aulas=3,5" → Set de índices 0-based (null = todas as aulas).
+ * @param {string} valor - Parâmetro de query `aulas`.
+ * @param {number} total - Total de aulas.
+ * @returns {?Set<number>}
+ */
 function parseAulasAlvo(valor, total) {
   if (!valor) return null;
   const nums = String(valor).split(',').map(x => parseInt(x, 10)).filter(n => n >= 1 && n <= total);
@@ -3995,7 +4609,10 @@ app.get('/api/consumo', (req, res) => {
   res.json(custo.relatorioDeConsumo(governanca.consumoDe(sess), undefined, custo.carregarCambio()));
 });
 
-// Migra projetos legados (arquivos planos em saídas/{slug}/) para saídas/{slug}/scr/
+/**
+ * Migra projetos legados (arquivos planos em saídas/{slug}/) para saídas/{slug}/scr/
+ * @param {string} slug - Pasta do curso em `saídas/`.
+ */
 function migrarSeNecessario(slug) {
   const legacyDir = path.join(SAIDAS_ROOT, slug);
   const scrDir = path.join(SAIDAS_ROOT, slug, 'scr');
@@ -4029,9 +4646,13 @@ const ARQUIVO_LABELS = {
   conteudo_final: 'Conteúdo Final',
 };
 
-// Escaneia de verdade os arquivos presentes na pasta do projeto (raiz + /scr),
-// em vez de confiar no campo "stages" do projeto.json, que pode estar
-// desatualizado em relação ao que realmente existe em disco.
+/**
+ * Escaneia de verdade os arquivos presentes na pasta do projeto (raiz + /scr),
+ * em vez de confiar no campo "stages" do projeto.json, que pode estar
+ * desatualizado em relação ao que realmente existe em disco.
+ * @param {string} baseDir - Pasta raiz do projeto.
+ * @returns {string[]} Nomes dos arquivos encontrados.
+ */
 function listarArquivosDoProjeto(baseDir) {
   const vistos = new Set();
   const arquivos = [];
@@ -4211,6 +4832,14 @@ const STAGES_FIXOS = {
   'ppc_completo': { sessField: null, label: 'PPC Completo' },
 };
 
+/**
+ * Identifica a que etapa pertence um .docx importado, pelo nome do arquivo ou pelo
+ * primeiro título (H1) do documento.
+ * @param {string} filename
+ * @param {string} firstH1
+ * @param {Object} sess
+ * @returns {?{stage: string, titulo: (string|undefined), detectadoPor: string}} Etapa detectada, ou `null`.
+ */
 function detectStage(filename, firstH1, sess) {
   // 1. Pelo nome do arquivo
   const base = path.basename(filename, '.docx');
@@ -4381,6 +5010,15 @@ app.post('/api/export/:step', async (req, res) => {
 });
 
 // ── DOCX builder ────────────────────────────────────────────────────────────
+/**
+ * Monta o .docx de uma etapa: cabeçalho com o curso, título, corpo convertido do Markdown
+ * (`docx-markdown.js`), lista de fontes consultadas e rodapé com número de página.
+ * @param {Object} config - `CourseConfig`.
+ * @param {string} stepLabel - Título do documento.
+ * @param {string} content - Markdown.
+ * @param {Object[]} [sites=[]] - Fontes citadas.
+ * @returns {Document} Documento do pacote `docx` (gravar com `Packer.toBuffer`).
+ */
 function buildDocx(config, stepLabel, content, sites = []) {
   const now = new Date();
   const datePart = now.toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
@@ -4745,6 +5383,11 @@ app.post('/api/aplicar-melhorias', upload.single('arquivo'), async (req, res) =>
   }
 });
 
+/**
+ * Monta a seção de auditoria do relatório de melhorias (métricas por aula do ciclo).
+ * @param {Object[]} metricasPorAula
+ * @returns {string} Markdown da seção.
+ */
 function buildAuditSection(metricasPorAula) {
   const afetadas = metricasPorAula.filter(m => m.similaridade > 0.90);
   if (afetadas.length === 0) return '';

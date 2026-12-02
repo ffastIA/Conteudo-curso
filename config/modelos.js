@@ -1,3 +1,12 @@
+/**
+ * @module config/modelos
+ * @description Modelos da OpenAI usados pelas skills, configuráveis por ambiente.
+ * As funções leem `process.env` na hora da chamada (depois do dotenv).
+ * - `OPENAI_RESEARCH_MODEL` — pesquisa web (Responses API + web_search)
+ * - `OPENAI_CONTENT_MODEL` — conteúdo das aulas
+ * - `OPENAI_ECONOMY_MODEL` — demais etapas
+ * - `OPENAI_SUMMARY_MODEL`, `OPENAI_EVAL_MODEL`, `OPENAI_JUDGE_MODEL` — papéis opcionais da governança de custo
+ */
 'use strict';
 
 // Modelos da OpenAI usados pelas skills, configuráveis por ambiente (change
@@ -11,24 +20,73 @@
 //   OPENAI_EVAL_MODEL     — avaliação de primeira passada (padrão: economia)
 //   OPENAI_JUDGE_MODEL    — juiz final das versões e o redator do perfil Premium (padrão: redação)
 
+/**
+ * Modelo padrão da pesquisa web.
+ * @type {string}
+ */
 const MODEL_RESEARCH = 'gpt-4o';
+/**
+ * Modelo padrão das etapas de texto (econômico).
+ * @type {string}
+ */
 const MODEL_ECONOMY = 'gpt-4o-mini';
+/**
+ * Modelo padrão do conteúdo das aulas.
+ * @type {string}
+ */
 const MODEL_CONTENT = MODEL_ECONOMY;
 
+/**
+ * Valor de uma variável de ambiente, ou o padrão se ela estiver vazia.
+ * @param {string} nome
+ * @param {string} padrao
+ * @returns {string}
+ */
 const doAmbiente = (nome, padrao) => (process.env[nome] || '').trim() || padrao;
 
+/**
+ * Modelo da pesquisa web (`OPENAI_RESEARCH_MODEL`).
+ * @returns {string}
+ */
 const modeloPesquisa = () => doAmbiente('OPENAI_RESEARCH_MODEL', MODEL_RESEARCH);
+/**
+ * Modelo econômico das demais etapas (`OPENAI_ECONOMY_MODEL`).
+ * @returns {string}
+ */
 const modeloEconomia = () => doAmbiente('OPENAI_ECONOMY_MODEL', MODEL_ECONOMY);
-// O conteúdo herda o modelo de economia configurado quando OPENAI_CONTENT_MODEL não existe.
+/**
+ * Modelo do conteúdo das aulas (`OPENAI_CONTENT_MODEL`); herda o modelo de economia
+ * quando a variável não existe.
+ * @returns {string}
+ */
 const modeloConteudo = () => doAmbiente('OPENAI_CONTENT_MODEL', modeloEconomia());
 
+/**
+ * Modelo de resumos, roteiros e planos (`OPENAI_SUMMARY_MODEL`; padrão: economia).
+ * @returns {string}
+ */
 const modeloResumos = () => doAmbiente('OPENAI_SUMMARY_MODEL', modeloEconomia());
+/**
+ * Modelo da avaliação de primeira passada (`OPENAI_EVAL_MODEL`; padrão: economia).
+ * @returns {string}
+ */
 const modeloAvaliacao = () => doAmbiente('OPENAI_EVAL_MODEL', modeloEconomia());
+/**
+ * Modelo do juiz final das versões e do redator do perfil Premium (`OPENAI_JUDGE_MODEL`; padrão: conteúdo).
+ * @returns {string}
+ */
 const modeloJuiz = () => doAmbiente('OPENAI_JUDGE_MODEL', modeloConteudo());
 
+/**
+ * Papéis de modelo usados pela governança de custo.
+ * @type {string[]}
+ */
 const PAPEIS = ['pesquisa', 'resumos', 'redacao', 'avaliacao', 'juiz'];
 
-// Modelo de cada papel, hoje (lê o ambiente na hora da chamada).
+/**
+ * Modelo atual de cada papel (lê o ambiente na hora da chamada).
+ * @returns {{pesquisa: string, resumos: string, redacao: string, avaliacao: string, juiz: string}}
+ */
 const modelosPorPapel = () => ({
   pesquisa: modeloPesquisa(),
   resumos: modeloResumos(),
@@ -37,8 +95,12 @@ const modelosPorPapel = () => ({
   juiz: modeloJuiz()
 });
 
-// Papel de uma chamada ao LLM a partir do nome da generation (etapa.acao).
-// Nome desconhecido ou genérico (openai.chat) → null: o modelo da skill vale.
+/**
+ * Descobre o papel de uma chamada ao LLM a partir do nome da generation (`etapa.acao`).
+ * @param {string} nome - Ex.: `pesquisa.web`, `conteudo.secao`, `score.juiz-final`.
+ * @returns {?('pesquisa'|'resumos'|'redacao'|'avaliacao'|'juiz')} `null` para nome
+ *   desconhecido ou genérico (`openai.*`): nesse caso vale o modelo da skill.
+ */
 function papelDaChamada(nome) {
   const n = String(nome || '');
   if (n === 'pesquisa.web') return 'pesquisa';
@@ -49,8 +111,15 @@ function papelDaChamada(nome) {
   return 'resumos';
 }
 
-// Modelo efetivo de uma chamada: a variável do papel (se definida) vence; para a
-// redação vale o perfil de custo (economia | conteudo | juiz); senão, o da skill.
+/**
+ * Modelo efetivo de uma chamada: a variável do papel, se definida, vence; para a
+ * redação vale o perfil de custo (economia | conteudo | juiz); senão, o da skill.
+ * @param {?string} papel - Resultado de {@link papelDaChamada}.
+ * @param {Object} [opcoes]
+ * @param {('economia'|'conteudo'|'juiz')} [opcoes.modeloRedacao='conteudo'] - Escolha do perfil de custo.
+ * @param {string} [opcoes.original] - Modelo definido pela skill.
+ * @returns {string}
+ */
 function resolverModelo(papel, { modeloRedacao = 'conteudo', original } = {}) {
   const definido = (nome) => (process.env[nome] || '').trim();
   if (papel === 'resumos' && definido('OPENAI_SUMMARY_MODEL')) return modeloResumos();

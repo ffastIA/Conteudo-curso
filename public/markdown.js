@@ -1,3 +1,16 @@
+/**
+ * @module public/markdown
+ * @description Análise e renderização do Markdown usado nas aulas, em dois passos:
+ * `analisarBlocos()` transforma o texto numa lista de blocos e `analisarInline()`
+ * quebra uma linha em trechos. A interface (`renderMarkdown`) e o gerador de .docx
+ * do servidor (`docx-markdown.js`) usam a mesma análise, então os dois formatos não
+ * divergem. Carregado como `<script>` no navegador e via `require` no Node.
+ *
+ * Suportado: títulos (# a ####), listas com marcador e numeradas (níveis por
+ * indentação), tabelas GFM, blocos de código cercados, régua horizontal, quebra de
+ * página `<!--PAGEBREAK-->`, negrito, itálico, código inline, links e URLs soltas.
+ * Não é CommonMark completo.
+ */
 'use strict';
 
 // Markdown usado nas aulas, em dois passos: analisarBlocos() transforma o texto
@@ -19,6 +32,11 @@
 
   const ehLinhaTabela = (l) => l.trim().startsWith('|') && l.includes('|', l.indexOf('|') + 1);
 
+  /**
+   * Separa as células de uma linha de tabela GFM (aceita `\|` escapado).
+   * @param {string} linha
+   * @returns {string[]}
+   */
   function celulas(linha) {
     let t = linha.trim();
     if (t.startsWith('|')) t = t.slice(1);
@@ -26,6 +44,17 @@
     return t.split(/(?<!\\)\|/).map(c => c.replace(/\\\|/g, '|').trim());
   }
 
+  /**
+   * Analisa um texto Markdown em blocos.
+   * @param {string} texto
+   * @returns {Array<Object>} Blocos com `tipo`: `quebra`, `codigo` (`linhas`), `vazio`,
+   *   `titulo` (`nivel`, `texto`), `tabela` (`cabecalho`, `linhas`), `regua`,
+   *   `lista` (`itens`: `{nivel, ordenada, texto}`) ou `paragrafo` (`texto`).
+   * @example
+   * analisarBlocos('# Título\n- item');
+   * // => [{ tipo: 'titulo', nivel: 1, texto: 'Título' },
+   * //     { tipo: 'lista', itens: [{ nivel: 0, ordenada: false, texto: 'item' }] }]
+   */
   function analisarBlocos(texto) {
     const linhas = String(texto || '').replace(/\r\n?/g, '\n').split('\n');
     const blocos = [];
@@ -88,6 +117,11 @@
     '(https?:\\/\\/[^\\s<>\\]]+)'                                    // 7 URL solta
   ].join('|'), 'g');
 
+  /**
+   * Quebra uma linha em trechos inline.
+   * @param {string} texto
+   * @returns {Array<{t: ('texto'|'negrito'|'italico'|'codigo'|'link'), texto: string, url: (string|undefined)}>}
+   */
   function analisarInline(texto) {
     const s = String(texto || '');
     const trechos = [];
@@ -114,8 +148,18 @@
   }
 
   // ── Renderização HTML (UI) ─────────────────────────────────────────────────
+  /**
+   * Escapa os caracteres especiais de HTML.
+   * @param {*} t
+   * @returns {string}
+   */
   const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+  /**
+   * Converte trechos inline em HTML (links abrem em nova aba).
+   * @param {string} texto
+   * @returns {string}
+   */
   function inlineHtml(texto) {
     return analisarInline(texto).map(p => {
       switch (p.t) {
@@ -128,6 +172,11 @@
     }).join('');
   }
 
+  /**
+   * Converte os itens de uma lista em HTML aninhado (`ul`/`ol` por nível).
+   * @param {Array<{nivel: number, ordenada: boolean, texto: string}>} itens
+   * @returns {string}
+   */
   function listaHtml(itens) {
     // Pilha por nível: abre <ul>/<ol> ao descer, fecha ao subir.
     let html = '';
@@ -147,6 +196,12 @@
     return html;
   }
 
+  /**
+   * Renderiza Markdown em HTML para a interface. Parágrafos consecutivos viram linhas
+   * separadas por `<br>`.
+   * @param {string} texto
+   * @returns {string} HTML com o conteúdo escapado.
+   */
   function renderMarkdown(texto) {
     const blocos = analisarBlocos(texto);
     let html = '';

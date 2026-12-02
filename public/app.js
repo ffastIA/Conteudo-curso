@@ -1,4 +1,12 @@
-﻿// ── Estado global ────────────────────────────────────────────────────────────
+﻿/**
+ * @module public/app
+ * @description Interface do navegador (Vanilla JS, sem frameworks): navegação entre
+ * as etapas, formulários, assistente BNCC, curadoria de temas, consumo das rotas SSE
+ * com logs de progresso e texto em streaming, carregamento de projetos, importação
+ * de .docx editados e estimativas de custo. Usa `public/markdown.js` para renderizar
+ * o Markdown e `public/orcamento.js` para o painel de orçamento.
+ */
+// ── Estado global ────────────────────────────────────────────────────────────
 const state = {
   currentStep: 0,
   doneSteps: new Set(),
@@ -10,6 +18,10 @@ const state = {
 };
 
 // ── Contador global de tokens ────────────────────────────────────────────────
+/**
+ * Atualiza o contador de tokens do cabeçalho (sessão e projeto) via `GET /api/tokens`.
+ * @returns {Promise<void>}
+ */
 async function refreshTokenCounter() {
   try {
     const r = await fetch('/api/tokens');
@@ -27,17 +39,23 @@ async function refreshTokenCounter() {
 refreshTokenCounter();
 
 // ── Navegação entre etapas ───────────────────────────────────────────────────
-// Habilita botões de qualidade/PPC/slides/imagens assim que a Etapa 5 estiver
-// concluída — chamada tanto de goStep() (navegação manual) quanto diretamente
-// de markDone(5), para não depender do usuário navegar entre pills para que os
-// botões reflitam o estado real da sessão (ex.: geração ao vivo concluída ou
-// projeto recém-carregado).
+/**
+ * Habilita botões de qualidade/PPC/slides/imagens assim que a Etapa 5 estiver
+ * concluída — chamada tanto de goStep() (navegação manual) quanto diretamente
+ * de markDone(5), para não depender do usuário navegar entre pills para que os
+ * botões reflitam o estado real da sessão (ex.: geração ao vivo concluída ou
+ * projeto recém-carregado).
+ */
 function atualizarBotoesDependentesDaEtapa5() {
   if (!state.doneSteps.has(5)) return;
   document.getElementById('btnQualidade').disabled = false;
   document.getElementById('btnPpc').disabled = false;
 }
 
+/**
+ * Navega para uma etapa: mostra o painel correspondente e atualiza as pills de navegação.
+ * @param {number} n - Número da etapa (`data-step` em `index.html`).
+ */
 function goStep(n) {
   state.currentStep = n;
   document.querySelectorAll('.step-section').forEach(s => s.classList.remove('active'));
@@ -59,6 +77,11 @@ const ESTIMATIVAS = [
   ['conteudo', 'estimativaConteudo', 'Geração do conteúdo'],
   ['revisao', 'estimativaRevisao', 'Revisão de qualidade']
 ];
+/**
+ * Busca e exibe a faixa estimada de tokens e custo das etapas pesadas
+ * (pesquisa por módulo, conteúdo e revisão) via `GET /api/estimativa`.
+ * @returns {Promise<void>}
+ */
 async function atualizarEstimativas() {
   for (const [etapa, id, rotulo] of ESTIMATIVAS) {
     const el = document.getElementById(id);
@@ -85,6 +108,10 @@ document.getElementById('stepsNav').addEventListener('click', e => {
   if (pill) goStep(+pill.dataset.step);
 });
 
+/**
+ * Marca uma etapa como concluída e habilita as etapas que dependem dela.
+ * @param {number} step
+ */
 function markDone(step) {
   state.doneSteps.add(step);
   const pill = document.querySelector(`.step-pill[data-step="${step}"]`);
@@ -93,6 +120,11 @@ function markDone(step) {
 }
 
 // ── Log panel helpers ────────────────────────────────────────────────────────
+/**
+ * Limpa e exibe um painel de log de etapa.
+ * @param {string} panelId - `id` do elemento.
+ * @returns {HTMLElement} O painel.
+ */
 function initLog(panelId) {
   const el = document.getElementById(panelId);
   el.innerHTML = '';
@@ -100,12 +132,15 @@ function initLog(panelId) {
   return el;
 }
 
-// Remove o spinner de qualquer linha "current" pendente, marcando-a como
-// concluída — usada tanto ao adicionar uma nova linha de log quanto (via
-// clearSpinner) quando o evento SSE "done" chega e a última mensagem de
-// "progress" não foi reconhecida como a finalização (ex.: "Roteiro da aula
-// 1 concluído" não é o literal "Concluído"), o que deixaria o spinner
-// girando para sempre sem isso.
+/**
+ * Remove o spinner de qualquer linha "current" pendente, marcando-a como
+ * concluída — usada tanto ao adicionar uma nova linha de log quanto (via
+ * clearSpinner) quando o evento SSE "done" chega e a última mensagem de
+ * "progress" não foi reconhecida como a finalização (ex.: "Roteiro da aula
+ * 1 concluído" não é o literal "Concluído"), o que deixaria o spinner
+ * girando para sempre sem isso.
+ * @param {HTMLElement} panel
+ */
 function clearSpinner(panel) {
   panel.querySelectorAll('.log-line.current').forEach(l => {
     l.classList.remove('current');
@@ -115,6 +150,12 @@ function clearSpinner(panel) {
   });
 }
 
+/**
+ * Acrescenta uma linha ao painel de log.
+ * @param {HTMLElement} panel
+ * @param {string} msg
+ * @param {('current'|'done'|'error'|'warn')} [type='current'] - `current` mostra um spinner.
+ */
 function addLog(panel, msg, type = 'current') {
   clearSpinner(panel);
 
@@ -131,6 +172,11 @@ function addLog(panel, msg, type = 'current') {
   panel.scrollTop = panel.scrollHeight;
 }
 
+/**
+ * Registra a conclusão no painel de log.
+ * @param {HTMLElement} panel
+ * @param {string} [msg='Concluído']
+ */
 function finishLog(panel, msg = 'Concluído') {
   clearSpinner(panel);
   const div = document.createElement('div');
@@ -139,6 +185,11 @@ function finishLog(panel, msg = 'Concluído') {
   panel.appendChild(div);
 }
 
+/**
+ * Registra um erro no painel de log.
+ * @param {HTMLElement} panel
+ * @param {string} msg
+ */
 function errLog(panel, msg) {
   const div = document.createElement('div');
   div.className = 'log-line err';
@@ -146,6 +197,11 @@ function errLog(panel, msg) {
   panel.appendChild(div);
 }
 
+/**
+ * Registra um aviso no painel de log.
+ * @param {HTMLElement} panel
+ * @param {string} msg
+ */
 function warnLog(panel, msg) {
   const div = document.createElement('div');
   div.className = 'log-line warn';
@@ -155,12 +211,21 @@ function warnLog(panel, msg) {
 }
 
 // ── Renderiza markdown básico ────────────────────────────────────────────────
+/**
+ * Escapa os caracteres especiais de HTML.
+ * @param {*} s
+ * @returns {string}
+ */
 function escHtml(s) {
   return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 }
 
-// Custo real da etapa (tokens e USD, calculados no servidor a partir do usage)
-// e, com o Langfuse ligado, o link do trace — enviados no evento `done`.
+/**
+ * Custo real da etapa (tokens e USD, calculados no servidor a partir do usage)
+ * e, com o Langfuse ligado, o link do trace — enviados no evento `done`.
+ * @param {HTMLElement} panel
+ * @param {Object} msg - Evento `done` com `tokens`, `custoUsd` e `traceUrl`.
+ */
 function mostrarCustoEtapa(panel, msg) {
   if (!panel || !msg || !msg.traceId || typeof msg.custoUsd === 'undefined') return;
   const custo = msg.custoUsd === null ? 'custo indisponível (modelo sem preço cadastrado)' : `US$ ${msg.custoUsd.toFixed(4)}`;
@@ -182,6 +247,20 @@ function mostrarCustoEtapa(panel, msg) {
 }
 
 // ── SSE streaming genérico ───────────────────────────────────────────────────
+/**
+ * Abre um `EventSource` para uma rota SSE e trata os eventos padrão: `progress` e
+ * `warning` no log, `token` no resultado (Markdown renderizado), `site` nas fontes,
+ * `done` e `error` nos callbacks. Eventos da governança de custo são repassados
+ * ao painel de orçamento.
+ * @param {string} url - Rota SSE (ex.: `/api/plano-ensino`).
+ * @param {Object} opcoes
+ * @param {HTMLElement} opcoes.logPanel - Painel de log da etapa.
+ * @param {string} opcoes.resultEl - `id` do elemento que recebe o texto.
+ * @param {function(Object): void} [opcoes.onSite] - Fonte citada.
+ * @param {function(Object): void} [opcoes.onDone] - Conclusão (evento `done`).
+ * @param {function(Object): void} [opcoes.onError] - Erro.
+ * @returns {EventSource}
+ */
 function streamSSE(url, { logPanel, resultEl, onSite, onDone, onError }) {
   const resultArea = document.getElementById(resultEl);
   resultArea.innerHTML = '';
@@ -264,6 +343,10 @@ function streamSSE(url, { logPanel, resultEl, onSite, onDone, onError }) {
 
 // ── STEP 0 — Base Pedagógica ─────────────────────────────────────────────────
 
+/**
+ * Mostra uma das seções do assistente BNCC (Etapa 0) e esconde as demais.
+ * @param {('bnccQ1'|'bnccQ2'|'bnccNivel'|'bnccItensContainer')} id
+ */
 function showBnccSection(id) {
   ['bnccQ1','bnccQ2','bnccNivel','bnccItensContainer'].forEach(s => {
     document.getElementById(s).style.display = s === id ? 'block' : 'none';
@@ -309,6 +392,11 @@ document.querySelectorAll('.bncc-nivel-btn').forEach(btn => {
   });
 });
 
+/**
+ * Carrega e lista as competências ou habilidades BNCC de um nível (`GET /api/bncc`).
+ * @param {string} nivelOuTipo - `ef1`, `ef2`, `em` ou `competencias`.
+ * @returns {Promise<void>}
+ */
 async function carregarItensKBNCC(nivelOuTipo) {
   const param = nivelOuTipo === 'competencias' ? 'tipo=competencias' : `nivel=${nivelOuTipo}`;
   try {
@@ -361,8 +449,10 @@ document.getElementById('btnPularEtapa0').addEventListener('click', async () => 
 });
 
 // ── STEP 1 — Config ──────────────────────────────────────────────────────────
-// Campos condicionais por modalidade: distribuição híbrida (só híbrido) e
-// carga síncrona por aula (só EaD).
+/**
+ * Campos condicionais por modalidade: distribuição híbrida (só híbrido) e
+ * carga síncrona por aula (só EaD).
+ */
 function atualizarCamposModalidade() {
   const m = document.getElementById('modalidade').value;
   document.getElementById('grupoDistribuicaoHibrida').style.display = m === 'híbrido' ? '' : 'none';
@@ -370,8 +460,12 @@ function atualizarCamposModalidade() {
 }
 document.getElementById('modalidade').addEventListener('change', atualizarCamposModalidade);
 
-// Salva a configuração e encadeia a geração da metodologia — não navega para a
-// Etapa 2 ainda; isso só acontece na confirmação (btnSalvarMetodologia).
+/**
+ * Salva a configuração e encadeia a geração da metodologia — não navega para a
+ * Etapa 2 ainda; isso só acontece na confirmação (btnSalvarMetodologia).
+ * @param {HTMLButtonElement} triggerBtn - Botão que disparou a ação (desabilitado durante a geração).
+ * @returns {Promise<void>}
+ */
 async function salvarConfigEGerarMetodologia(triggerBtn) {
   const config = {
     nome: document.getElementById('nome').value.trim(),
@@ -460,6 +554,12 @@ document.getElementById('btnSalvarMetodologia').addEventListener('click', async 
 });
 
 // ── STEP 2 — Pesquisa ────────────────────────────────────────────────────────
+/**
+ * Etapa 2 — executa a pesquisa web geral (`/api/search`) e exibe as fontes citadas.
+ * @param {Object} [opcoes]
+ * @param {boolean} [opcoes.semBusca=false] - Usa a pesquisa sem web (só por decisão do usuário,
+ *   após falha da busca; o resultado fica rotulado).
+ */
 function executarPesquisa({ semBusca = false } = {}) {
   const topicos = encodeURIComponent(document.getElementById('topicos').value.trim());
   const limite = document.getElementById('limite').value || 3;
@@ -524,6 +624,10 @@ document.getElementById('btnSearch').addEventListener('click', () => executarPes
 // ── STEP 2.5 — Curadoria de Temas ────────────────────────────────────────────
 let catalogoLocal = {}; // id → { selecionado, nivel }
 
+/**
+ * Níveis marcados no filtro da curadoria de temas.
+ * @returns {string[]}
+ */
 function getNiveisSelecionados() {
   return ['basico', 'intermediario', 'avancado']
     .filter(n => {
@@ -532,7 +636,11 @@ function getNiveisSelecionados() {
     });
 }
 
-// extração SSE — ao concluir, encadeia consolidação automaticamente
+/**
+ * extração SSE — ao concluir, encadeia consolidação automaticamente
+ * @param {HTMLElement} logPanel
+ * @param {HTMLButtonElement} btnGerar
+ */
 function executarExtracao(logPanel, btnGerar) {
   const es = new EventSource('/api/curadoria/extrair');
   es.onmessage = e => {
@@ -557,7 +665,12 @@ function executarExtracao(logPanel, btnGerar) {
   };
 }
 
-// consolidação SSE; renderiza tabela ao done
+/**
+ * consolidação SSE; renderiza tabela ao done
+ * @param {string[]} niveis
+ * @param {HTMLElement} logPanel
+ * @param {HTMLButtonElement} btnAtivo
+ */
 function executarConsolidacao(niveis, logPanel, btnAtivo) {
   const niveisQuery = encodeURIComponent((niveis && niveis.length ? niveis : ['basico']).join(','));
   const es = new EventSource(`/api/curadoria/consolidar?niveis=${niveisQuery}`);
@@ -585,7 +698,10 @@ function executarConsolidacao(niveis, logPanel, btnAtivo) {
   };
 }
 
-// task 10.3 — renderiza tabela de temas com checkboxes e dropdowns de nível
+/**
+ * task 10.3 — renderiza tabela de temas com checkboxes e dropdowns de nível
+ * @param {{temas: Object[]}} catalogo - Catálogo consolidado.
+ */
 function renderizarCatalogo(catalogo) {
   catalogoLocal = {};
   (catalogo.temas || []).forEach(t => {
@@ -657,7 +773,10 @@ document.getElementById('tbodyCatalogo').addEventListener('change', e => {
   catalogoLocal[sel.dataset.id].nivel = sel.value;
 });
 
-// task 10.6 — filtros de seleção
+/**
+ * task 10.6 — filtros de seleção
+ * @param {string} filtro
+ */
 function filtrarCatalogo(filtro) {
   document.querySelectorAll('.filter-btn').forEach(b => {
     b.classList.toggle('active', b.dataset.filtro === filtro);
@@ -675,7 +794,10 @@ document.getElementById('catalogoCard').addEventListener('click', e => {
   if (btn) filtrarCatalogo(btn.dataset.filtro);
 });
 
-// task 10.7 — confirmar temas: valida, POST, habilita Etapa 3
+/**
+ * task 10.7 — confirmar temas: valida, POST, habilita Etapa 3
+ * @returns {Promise<void>}
+ */
 async function confirmarTemas() {
   const temas = Object.entries(catalogoLocal).map(([id, v]) => ({ id, selecionado: v.selecionado, nivel: v.nivel }));
   if (!temas.some(t => t.selecionado)) {
@@ -703,7 +825,10 @@ async function confirmarTemas() {
   }
 }
 
-// task 10.8 — adicionar tema complementar via pesquisa SSE
+/**
+ * task 10.8 — adicionar tema complementar via pesquisa SSE
+ * @returns {Promise<void>}
+ */
 async function adicionarTemaComplementar() {
   const input = document.getElementById('inputNovoTema');
   const nome = input.value.trim();
@@ -818,8 +943,12 @@ document.getElementById('btnPlanoEnsino').addEventListener('click', () => {
 });
 
 // ── STEP 4 — Plano de aula ───────────────────────────────────────────────────
-// Retomável: se uma geração anterior foi interrompida, o servidor reaproveita as aulas já
-// prontas; "Refazer do zero" (?refazer=1) ignora esse progresso.
+/**
+ * Retomável: se uma geração anterior foi interrompida, o servidor reaproveita as aulas já
+ * prontas; "Refazer do zero" (?refazer=1) ignora esse progresso.
+ * @param {Object} [opcoes]
+ * @param {boolean} [opcoes.refazer=false]
+ */
 function executarPlanoAula({ refazer = false } = {}) {
   const observacoes = encodeURIComponent(document.getElementById('observacoesAula').value.trim());
 
@@ -857,6 +986,11 @@ const ROTULO_PESQUISA_MODULOS = {
   pendente: '⏳ Pendente — pesquise por módulo ou escolha gerar sem pesquisa'
 };
 
+/**
+ * Mostra o status da pesquisa por módulo (`GET /api/pesquisa-modulos/status`), que a
+ * Etapa 5 exige (ou a escolha explícita de pular).
+ * @returns {Promise<void>}
+ */
 async function atualizarStatusPesquisaModulos() {
   const el = document.getElementById('pesquisaModulosStatus');
   if (!el) return;
@@ -933,6 +1067,11 @@ const ROTULO_ESTADO_AULA = {
   incompleta: { icone: '⛔', texto: 'incompleta', cor: '#b91c1c' }
 };
 
+/**
+ * Mostra o estado de cada aula (completa, curta ou incompleta) e oferece refazer as incompletas.
+ * @param {Object<string, {estado: string}>} estadoAulas
+ * @param {number[]} [incompletas]
+ */
 function renderEstadosAulas(estadoAulas, incompletas) {
   if (estadoAulas) state.estadoAulas = estadoAulas;
   const box = document.getElementById('conteudoEstados');
@@ -955,6 +1094,11 @@ function renderEstadosAulas(estadoAulas, incompletas) {
   }
 }
 
+/**
+ * Indica se a prévia da primeira aula precisa ser aprovada antes de gerar o conteúdo
+ * (primeira geração, ou orientações do instrutor alteradas desde a aprovação).
+ * @returns {boolean}
+ */
 function precisaPreview() {
   if (Object.keys(state.estadoAulas || {}).length > 0) return false;
   if (!state.previewAprovado) return true;
@@ -962,6 +1106,10 @@ function precisaPreview() {
   return state.previewAprovado.orientacoes !== orientacoesAtuais;
 }
 
+/**
+ * Gera a prévia de uma aula para aprovação do instrutor antes da geração completa.
+ * @returns {Promise<void>}
+ */
 async function executarPreview() {
   document.getElementById('previewCard').style.display = '';
   document.getElementById('previewAcoes').style.display = 'none';
@@ -986,6 +1134,14 @@ async function executarPreview() {
   });
 }
 
+/**
+ * Etapa 5 — gera o conteúdo das aulas (`/api/conteudo`), retomável; confirma antes
+ * se a estimativa passar do saldo do orçamento.
+ * @param {Object} [opcoes]
+ * @param {?number[]} [opcoes.aulas=null] - Só estas aulas (1-based); `null` = todas.
+ * @param {boolean} [opcoes.refazer=false] - Ignora as aulas já completas.
+ * @returns {Promise<void>}
+ */
 async function executarConteudo({ aulas = null, refazer = false } = {}) {
   if (!(await confirmarEstimativa('conteudo'))) return;
   document.getElementById('conteudoResultCard').style.display = 'block';
@@ -1083,10 +1239,12 @@ document.getElementById('btnBaixarRevisao').addEventListener('click', () => {
   exportDocx('revisao-qualidade');
 });
 
-// Botão "↺ Gerar Nova Revisão" (card de melhorias aplicadas): rola até o
-// card de revisão de qualidade e dispara uma nova geração, que já reflete o
-// conteúdo pós-melhorias em sess.conteudoPorAula — fecha o ciclo iterativo
-// de revisão sem exigir que o usuário navegue manualmente.
+/**
+ * Botão "↺ Gerar Nova Revisão" (card de melhorias aplicadas): rola até o
+ * card de revisão de qualidade e dispara uma nova geração, que já reflete o
+ * conteúdo pós-melhorias em sess.conteudoPorAula — fecha o ciclo iterativo
+ * de revisão sem exigir que o usuário navegue manualmente.
+ */
 function gerarNovaRevisao() {
   // A exibição do card (display:block) acontece de forma síncrona logo no
   // início do handler de clique — por isso o click() vem antes do scroll.
@@ -1315,8 +1473,11 @@ const STAGE_TO_STEP = {
   ementa: 1, pesquisa: 2, plano_de_ensino: 3, plano_de_aula: 4, conteudo: 5
 };
 
-// Abre o seletor nativo de pasta do Windows (via servidor) e devolve o caminho
-// escolhido, ou null se o usuário cancelou ou o seletor falhou.
+/**
+ * Abre o seletor nativo de pasta do Windows (via servidor) e devolve o caminho
+ * escolhido, ou null se o usuário cancelou ou o seletor falhou.
+ * @returns {Promise<?string>}
+ */
 async function escolherPasta() {
   try {
     const r = await fetch('/api/escolher-pasta');
@@ -1342,6 +1503,11 @@ document.getElementById('btnProcurarPastaProjeto').addEventListener('click', asy
   if (pasta) document.getElementById('pastaProjeto').value = pasta;
 });
 
+/**
+ * Carrega um projeto existente (`POST /api/carregar-projeto`) e restaura o estado da tela.
+ * @param {string} pasta - Pasta do projeto.
+ * @returns {Promise<void>}
+ */
 async function carregarProjetoPorPasta(pasta) {
   try {
     const r = await fetch('/api/carregar-projeto', {
@@ -1465,6 +1631,12 @@ const STAGE_RESULT_MAP = {
   revisao_qualidade: 'resultRevisaoQualidade',
 };
 
+/**
+ * Atualiza o selo de origem de uma etapa (gerado pela IA ou importado/editado pelo usuário).
+ * @param {string} stage - Nome da etapa.
+ * @param {('ia'|'usuario')} fonte
+ * @param {string} [data] - Data da última alteração.
+ */
 function atualizarBadgeOrigem(stage, fonte, data) {
   const badgeId = STAGE_BADGE_MAP[stage];
   if (!badgeId) return;
@@ -1484,6 +1656,10 @@ function atualizarBadgeOrigem(stage, fonte, data) {
 let _importarTextoBuffer = '';
 let _importarStageBuffer = '';
 
+/**
+ * Abre o modal de importação de um .docx editado.
+ * @param {string} [stageHint] - Etapa sugerida.
+ */
 function abrirImportar(stageHint) {
   _importarTextoBuffer = '';
   _importarStageBuffer = stageHint || '';
@@ -1495,6 +1671,9 @@ function abrirImportar(stageHint) {
   modal.style.display = 'flex';
 }
 
+/**
+ * Fecha o modal de importação.
+ */
 function fecharModalImportar() {
   document.getElementById('modalImportar').style.display = 'none';
 }

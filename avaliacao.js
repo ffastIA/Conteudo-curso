@@ -1,3 +1,10 @@
+/**
+ * @module avaliacao
+ * @description Funções puras da avaliação sobre o conteúdo integral: estimativa de
+ * tokens, divisão do texto em partes sem perder trechos (map-reduce por seção),
+ * comparação de versões por seção e agregação de notas. Nenhuma avaliação recebe
+ * texto cortado: quando não cabe numa chamada, o conteúdo é dividido, nunca encurtado.
+ */
 'use strict';
 
 // Funções puras da avaliação sobre o conteúdo INTEGRAL (change
@@ -9,37 +16,66 @@
 // caracteres. Quando o conteúdo não cabe numa chamada, ele é DIVIDIDO (partes
 // que juntas reproduzem o texto original), nunca encurtado.
 
-// Versão da fórmula de score — registrada em score_historico.json. Ciclos de
-// versões diferentes não são comparados (a v2 avalia a aula inteira por seção e
-// pode incluir o componente determinístico de fundamentação em fontes).
+/**
+ * Versão da fórmula de score, registrada em `score_historico.json`. Ciclos de
+ * versões diferentes não são comparados entre si.
+ * @type {string}
+ */
 const FORMULA_VERSAO = '2';
 
+/**
+ * Critérios da rubrica de qualidade avaliados por aula.
+ * @type {string[]}
+ */
 const CRITERIOS = ['planoAula', 'planoEnsinoEmenta', 'nivelPublicoModalidade', 'qualidadeDidatica', 'clarezaEstrutura'];
 
+/**
+ * Normaliza um texto para comparação (sem acentos, pontuação e caixa).
+ * @param {*} s
+ * @returns {string}
+ */
 const norm = (s) => String(s || '')
   .normalize('NFD').replace(/[̀-ͯ]/g, '')
   .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
-// Aproximação para português (~3,5 caracteres por token).
+/**
+ * Estima a quantidade de tokens de um texto em português (~3,5 caracteres por token).
+ * @param {string} texto
+ * @returns {number}
+ */
 function estimarTokens(texto) {
   return Math.ceil(String(texto || '').length / 3.5);
 }
 
-// Orçamento de tokens de entrada por chamada de avaliação. Acima disso a
-// avaliação é dividida (map-reduce). Configurável por AVALIACAO_MAX_TOKENS_ENTRADA.
+/**
+ * Orçamento de tokens de entrada por chamada de avaliação; acima dele a avaliação
+ * é dividida (map-reduce).
+ * @param {Object<string, string>} [env=process.env] - Lê `AVALIACAO_MAX_TOKENS_ENTRADA`.
+ * @returns {number} Limite configurado ou 24.000.
+ */
 function limiteTokensEntrada(env = process.env) {
   const n = Number(env.AVALIACAO_MAX_TOKENS_ENTRADA);
   return Number.isFinite(n) && n > 0 ? n : 24_000;
 }
 
+/**
+ * Conta as palavras de um texto.
+ * @param {string} texto
+ * @returns {number}
+ */
 function contarPalavras(texto) {
   const t = String(texto || '').trim();
   return t ? t.split(/\s+/).length : 0;
 }
 
-// Subdivide um texto grande em pedaços de no máximo `maxTokens`, quebrando em
-// limites de parágrafo (depois de frase, depois de palavra, só se preciso). Os
-// pedaços concatenados reproduzem EXATAMENTE o texto original.
+/**
+ * Subdivide um texto em pedaços de no máximo `maxTokens`, quebrando em limites de
+ * parágrafo, depois de frase e, só se preciso, de palavra. Os pedaços concatenados
+ * reproduzem exatamente o texto original.
+ * @param {string} texto
+ * @param {number} maxTokens - Tamanho máximo de cada pedaço (mínimo efetivo de 200 caracteres).
+ * @returns {string[]}
+ */
 function subdividir(texto, maxTokens) {
   const maxChars = Math.max(200, Math.floor(maxTokens * 3.5));
   if (texto.length <= maxChars) return [texto];
@@ -75,10 +111,15 @@ function subdividir(texto, maxTokens) {
   return pedacos;
 }
 
-// Divide o texto da aula em partes por seção (`## Título`), subdividindo as
-// seções que não cabem em `maxTokens`. Nada é descartado: as partes juntas
-// reproduzem o texto original (verificado nos testes). Texto antes da primeira
-// seção vira "Abertura"; texto sem seções é dividido só por tamanho.
+/**
+ * Divide o texto da aula em partes por seção (`## Título`), subdividindo as seções
+ * que não cabem em `maxTokens`. Nada é descartado; texto antes da primeira seção
+ * vira "Abertura" e texto sem seções é dividido só por tamanho.
+ * @param {string} texto - Markdown da aula.
+ * @param {number} [maxTokens=limiteTokensEntrada()]
+ * @returns {Array<{titulo: string, secao: string, texto: string}>} `titulo` inclui
+ *   "(parte N de M)" quando a seção foi subdividida; `secao` é o título original.
+ */
 function dividirEmPartes(texto, maxTokens = limiteTokensEntrada()) {
   const t = String(texto || '');
   if (!t) return [];
@@ -106,8 +147,13 @@ function dividirEmPartes(texto, maxTokens = limiteTokensEntrada()) {
   return partes;
 }
 
-// Compara duas versões do texto por seção (título normalizado). Devolve as
-// seções alteradas, novas ou removidas, com o texto dos dois lados.
+/**
+ * Compara duas versões de uma aula seção a seção (título normalizado).
+ * @param {string} textoOriginal
+ * @param {string} textoCandidato
+ * @returns {{alteradas: Array<{titulo: string, tipo: ('nova'|'removida'|'alterada'), original: string, candidato: string}>, titulos: string[]}}
+ *   Seções que mudaram e a lista de títulos do candidato.
+ */
 function secoesAlteradas(textoOriginal, textoCandidato) {
   const mapa = (texto) => {
     const m = new Map();
@@ -135,9 +181,15 @@ function secoesAlteradas(textoOriginal, textoCandidato) {
   return { alteradas, titulos: [...b.values()].map(s => s.titulo) };
 }
 
-// Pares (original, candidato) de UMA seção alterada que cabem em `maxTokens`
-// cada lado; seções muito grandes são divididas em partes emparelhadas por
-// posição (parte faltante vira vazia). Nada é cortado.
+/**
+ * Gera pares (original, candidato) de uma seção alterada, cada lado cabendo em
+ * `maxTokens`. Seções grandes são divididas e emparelhadas por posição; a parte
+ * faltante vira texto vazio.
+ * @param {string} original
+ * @param {string} candidato
+ * @param {number} maxTokens
+ * @returns {Array<{original: string, candidato: string}>}
+ */
 function emparelharPartes(original, candidato, maxTokens) {
   const po = original ? subdividir(original, maxTokens) : [];
   const pc = candidato ? subdividir(candidato, maxTokens) : [];
@@ -145,9 +197,12 @@ function emparelharPartes(original, candidato, maxTokens) {
   return Array.from({ length: n }, (_, k) => ({ original: po[k] || '', candidato: pc[k] || '' }));
 }
 
-// Média ponderada (por palavras) das notas por critério de várias seções.
-// `itens`: [{ criterios: { planoAula: N, ... }, peso }]. Critério ausente em
-// todas as seções vira null.
+/**
+ * Média das notas por critério de várias seções, ponderada pelo tamanho (palavras).
+ * @param {Array<{criterios: Object<string, number>, peso: (number|undefined)}>} itens
+ * @returns {Object<string, ?number>} Nota média por critério (2 casas), ou `null`
+ *   para critério ausente em todas as seções.
+ */
 function mediaPonderadaCriterios(itens) {
   const out = {};
   for (const c of CRITERIOS) {
@@ -163,9 +218,14 @@ function mediaPonderadaCriterios(itens) {
   return out;
 }
 
-// Visão global enxuta da aula (título + primeiras palavras de cada seção) para
-// a checagem de coerência quando o texto não cabe inteiro numa chamada. É um
-// resumo para o juiz, não uma amostra do início do texto: TODAS as seções entram.
+/**
+ * Visão global enxuta da aula (título, tamanho e primeiras palavras de cada seção)
+ * para a checagem de coerência quando o texto não cabe numa chamada. Todas as
+ * seções entram no resumo.
+ * @param {string} texto - Markdown da aula.
+ * @param {number} [palavras=40] - Palavras exibidas por seção.
+ * @returns {string} Lista em Markdown, uma linha por seção.
+ */
 function resumoSecoes(texto, palavras = 40) {
   return dividirEmPartes(texto, Number.MAX_SAFE_INTEGER).map(p => {
     const corpo = p.texto.replace(/^\s*#{1,6}[^\n]*\n/, '').replace(/#{1,6}\s*/g, '').trim().split(/\s+/).filter(Boolean);
