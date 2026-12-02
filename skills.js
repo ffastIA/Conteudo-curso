@@ -778,7 +778,8 @@ const secaoConteudoSkill = ({ secao, secoesPlanejadas, resumoEscritas, metaPalav
       pedagCtxBlock(ctx.metodologia, ctx.bnccContext) + orientacoesBlock(ctx.orientacoes) + `\n\n` +
       `Resumo das seções já escritas (não repita o que já foi dito):\n${resumoEscritas || 'nenhuma — esta é a primeira seção'}\n\n` +
       `SEÇÃO A REDIGIR AGORA: "${secao.titulo}"${secao.objetivo ? ` — ${secao.objetivo}` : ''}\n` +
-      `Meta: cerca de ${metaPalavras} palavras. Escreva a seção COMPLETA, sem interrompê-la, e não escreva outras seções.\n` +
+      `Meta: cerca de ${metaPalavras} palavras. Escreva a seção COMPLETA, sem interrompê-la, e não escreva outras seções.` +
+      orientacoesBlock(ctx.orientacoes) + `\n` +
       (ctx.pesquisaBloco && ctx.pesquisaBloco.includes('Regras de citação')
         ? `Nesta seção, cite com [F#] pelo menos uma fonte do dossiê (de preferência duas) nas afirmações factuais aplicáveis.\n`
         : '') + `\n` +
