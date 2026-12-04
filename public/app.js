@@ -1067,6 +1067,27 @@ const ROTULO_ESTADO_AULA = {
 };
 
 /**
+ * Exibe ou oculta o banner "Retomar geração" conforme há aulas completas em disco
+ * mas a geração não está ativa e ainda não foi concluída nesta sessão.
+ */
+function atualizarBannerRetomar() {
+  const banner = document.getElementById('bannerRetomarGeracao');
+  if (!banner) return;
+  const temAulas = Object.values(state.estadoAulas || {}).some(e => ['completa', 'curta'].includes(e.estado));
+  const gerando = document.getElementById('btnConteudo')?.disabled;
+  const concluido = document.getElementById('bannerDone')?.classList.contains('active');
+  banner.style.display = (temAulas && !gerando && !concluido) ? '' : 'none';
+}
+
+/**
+ * Inicia a geração retomando a partir das aulas pendentes (pula as já completas).
+ */
+function retomarGeracao() {
+  document.getElementById('bannerRetomarGeracao').style.display = 'none';
+  executarConteudo({});
+}
+
+/**
  * Mostra o estado de cada aula (completa, curta ou incompleta) e oferece refazer as incompletas.
  * @param {Object<string, {estado: string}>} estadoAulas
  * @param {number[]} [incompletas]
@@ -1091,6 +1112,7 @@ function renderEstadosAulas(estadoAulas, incompletas) {
       `<button class="btn btn-secondary btn-sm" id="btnRegenerarIncompletas">↻ Regenerar aula(s) incompleta(s)</button>`);
     document.getElementById('btnRegenerarIncompletas').addEventListener('click', () => executarConteudo({ aulas: incompletas }));
   }
+  atualizarBannerRetomar();
 }
 
 /**
@@ -1153,6 +1175,7 @@ async function executarPreview(aulaIdx = 0) {
  */
 async function executarConteudo({ aulas = null, refazer = false } = {}) {
   if (!(await confirmarEstimativa('conteudo'))) return;
+  document.getElementById('bannerRetomarGeracao').style.display = 'none';
   document.getElementById('conteudoResultCard').style.display = 'block';
   document.getElementById('conteudoActions').style.display = 'none';
   document.getElementById('conteudoEstados').style.display = 'none';
@@ -1169,13 +1192,25 @@ async function executarConteudo({ aulas = null, refazer = false } = {}) {
       document.getElementById('btnConteudo').disabled = false;
       renderEstadosAulas(msg?.estadoAulas, msg?.incompletas);
       const total = Object.keys(msg?.estadoAulas || {}).length;
+      if (!msg?.preview && total > 0) {
+        const estados = Object.values(msg.estadoAulas);
+        const nCompletas   = estados.filter(e => e.estado === 'completa').length;
+        const nCurtas      = estados.filter(e => e.estado === 'curta').length;
+        const nIncompletas = estados.filter(e => e.estado === 'incompleta').length;
+        const linhas = [`📊 Geração concluída: ${total} aula(s).`];
+        if (nCompletas)   linhas.push(`  • ${nCompletas} completa(s)`);
+        if (nCurtas)      linhas.push(`  • ${nCurtas} curta(s) — abaixo da meta de palavras`);
+        if (nIncompletas) linhas.push(`  • ${nIncompletas} incompleta(s) — truncada(s) por limite de tokens`);
+        addLog(logPanel, linhas.join('\n'));
+      }
       if (msg?.puladas?.length && msg.puladas.length === total) {
         addLog(logPanel, '💡 Todas as aulas já estavam completas e foram mantidas. Use "Refazer tudo" para regenerar.');
       }
-      if (msg?.incompletas?.length) return; // Etapa 5 bloqueada até regenerar
+      if (msg?.incompletas?.length) { atualizarBannerRetomar(); return; } // Etapa 5 bloqueada até regenerar
       document.getElementById('conteudoActions').style.display = 'flex';
       document.getElementById('bannerDone').classList.add('active');
       markDone(5);
+      atualizarBannerRetomar();
     },
     onError() {
       document.getElementById('btnConteudo').disabled = false;
@@ -1650,6 +1685,7 @@ async function carregarProjetoPorPasta(pasta) {
     // Restaura estado do preview para não exigir prévia desnecessária após reload
     if (data.previewAprovado) state.previewAprovado = data.previewAprovado;
     if (data.estadoAulas) state.estadoAulas = data.estadoAulas;
+    atualizarBannerRetomar();
 
     if (maxStep > 0) setTimeout(() => goStep(maxStep), 800);
   } catch (err) {

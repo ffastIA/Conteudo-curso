@@ -4388,6 +4388,13 @@ app.get('/api/conteudo', async (req, res) => {
     let alvo = parseAulasAlvo(req.query.aulas, aulas.length);
     const refazer = req.query.refazer === '1';
     const preview = req.query.preview === '1';
+    // Restaura estadoAulas do projeto.json após restart do servidor (sessão em memória vazia).
+    if (!preview && !refazer && (!sess.estadoAulas || !Object.keys(sess.estadoAulas).length) && sess.config?.nome) {
+      try {
+        const proj = JSON.parse(fs.readFileSync(path.join(courseScrDir(sess), 'projeto.json'), 'utf-8'));
+        if (proj.estadoAulas) sess.estadoAulas = proj.estadoAulas;
+      } catch {}
+    }
     if (!preview && alvo) restoreConteudoPorAula(sess); // preserva o conteúdo já gravado das demais aulas
     if (preview) {
       const aulaIdxParam = parseInt(req.query.aulaIdx, 10);
@@ -4543,6 +4550,7 @@ app.get('/api/conteudo', async (req, res) => {
           // Persiste o conteúdo desta aula como arquivo independente.
           const fontesCitadas = citacoes ? dossie.fontes.filter(f => citacoes.usadas.includes(f.id)).map(f => ({ url: f.url, title: `${f.id} — ${f.titulo}` })) : [];
           await persistStage(sess, `aula${numero}_conteudo`, `Conteúdo — Aula ${i + 1}: ${titulo}`, texto, fontesCitadas);
+          saveProject(sess); // persiste estadoAulas incrementalmente para sobreviver a restarts
           if (citacoes) {
             // Falhas de citação vão para o relatório/aviso, sem bloquear a gravação.
             if (citacoes.idsInvalidos.length) send(res, { type: 'warning', text: `Aula ${i + 1} cita fonte(s) inexistente(s) no dossiê: ${citacoes.idsInvalidos.map(id => `[${id}]`).join(', ')}.` });
@@ -4596,6 +4604,8 @@ app.get('/api/conteudo', async (req, res) => {
     sess.conteudo = fullText;
     sess.conteudoPorAula = conteudoPorAula;
     saveProject(sess);
+    // Libera disjuntor ao concluir geração: o objetivo foi atingido; não deve bloquear rodadas futuras.
+    if (sess.uso?.disjuntor) { sess.uso.disjuntor = null; governanca.gravarUso(sess); }
 
     const incompletas = aulasIncompletas(sess);
     const estadoAulas = Object.fromEntries(Object.entries(sess.estadoAulas).map(([k, v]) => [k, { estado: v.estado, palavras: v.palavras }]));
