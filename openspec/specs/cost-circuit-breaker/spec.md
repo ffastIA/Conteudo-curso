@@ -39,7 +39,16 @@ Além das falhas consecutivas da API, o disjuntor SHALL disparar por quatro gati
 - **THEN** o gatilho de custo só dispara acima de três vezes a estimativa
 
 ### Requirement: Efeito do disparo e decisão do usuário
-Ao disparar, o disjuntor SHALL interromper a etapa, registrar o motivo em `scr/uso.json` e no log, marcar a unidade como incompleta com o texto parcial gravado somente em `.partial` (nunca no arquivo oficial), emitir o evento SSE `disjuntor` com o motivo, a unidade e as opções `aumentar-limite`, `trocar-perfil` e `pular`, e aguardar a decisão do usuário por `POST /api/orcamento`. O reset SHALL ser manual, isto é, apenas pela decisão do usuário. Pular uma unidade SHALL mantê-la marcada como incompleta e SHALL NOT incluí-la como concluída em nenhum arquivo consolidado.
+Ao disparar, o disjuntor SHALL interromper a etapa, registrar o motivo em `scr/uso.json`
+e no log, marcar a unidade como incompleta com o texto parcial gravado somente em
+`.partial` (nunca no arquivo oficial), emitir o evento SSE `disjuntor` com o motivo,
+a unidade e as opções `aumentar-limite`, `trocar-perfil` e `pular`, e aguardar a
+decisão do usuário por `POST /api/orcamento`. O reset pode ocorrer de duas formas:
+(1) manualmente, pela decisão do usuário via `POST /api/orcamento`; (2) automaticamente,
+quando a geração de conteúdo de todas as aulas conclui (evento `done` enviado), pois o
+objetivo da rodada foi atingido e o estado do disjuntor anterior não deve bloquear
+rodadas futuras. Pular uma unidade SHALL mantê-la marcada como incompleta e SHALL NOT
+incluí-la como concluída em nenhum arquivo consolidado.
 
 #### Scenario: Aula incompleta preservada como parcial
 - **WHEN** o disjuntor dispara durante a geração da aula 5
@@ -53,13 +62,18 @@ Ao disparar, o disjuntor SHALL interromper a etapa, registrar o motivo em `scr/u
 - **WHEN** o usuário escolhe `pular` a aula 5
 - **THEN** a aula 5 continua marcada como incompleta, a etapa segue para a aula 6 ao ser executada de novo, e a aula 5 não aparece como concluída
 
-#### Scenario: Reset só manual
-- **WHEN** o disjuntor disparou e o usuário não decidiu
+#### Scenario: Reset só manual durante geração em curso
+- **WHEN** o disjuntor disparou e o usuário não decidiu e a geração ainda não concluiu
 - **THEN** executar a etapa de novo interrompe de imediato com a mesma mensagem, sem nenhuma chamada à OpenAI
 
 #### Scenario: Troca de perfil como decisão
 - **WHEN** o usuário escolhe `trocar-perfil` para o Econômico
 - **THEN** o perfil passa a valer, o estado do disjuntor é limpo e a retomada usa o novo perfil
+
+#### Scenario: Geração concluída limpa o disjuntor automaticamente
+- **WHEN** a geração de todas as aulas conclui (evento `done` enviado ao cliente)
+- **THEN** o servidor zera `sess.uso.disjuntor` e persiste `uso.json` via `governanca.gravarUso`
+- **AND** uma nova execução de `GET /api/conteudo` não é bloqueada pelo disjuntor anterior
 
 ### Requirement: Registro auditável dos disparos
 Cada disparo do disjuntor SHALL ser registrado em `scr/uso.json` com o motivo, a unidade de trabalho, os valores que o causaram (por exemplo custo real e estimativa) e o momento, e SHALL aparecer no log estruturado com o mesmo identificador do trace. Com o Langfuse habilitado, o `generation` ou span da unidade SHALL levar o nível de aviso e o motivo como metadado.
