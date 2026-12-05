@@ -510,7 +510,7 @@ Regras do planejamento:
 - Indique em "tipo" se a seção é "teorica" ou "pratica", respeitando a proporção teórico/prático.
 
 Responda SOMENTE com este JSON:
-{"secoes": [{"titulo": "string", "objetivo": "o que esta seção cobre", "tipo": "teorica|pratica|sintese"}]}
+{"secoes": [{"titulo": "string", "objetivo": "o que esta seção cobre", "tipo": "teorica|pratica|sintese|sinótico"}]}
 
 ## Metodologia Pedagógica Adotada
 {{metodologia}}

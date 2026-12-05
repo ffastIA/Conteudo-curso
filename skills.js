@@ -68,6 +68,36 @@ function orientacoesBlock(orientacoes) {
 }
 
 /**
+ * Regras estruturais obrigatórias derivadas das orientações do instrutor.
+ * Detecta keywords nas orientações e gera instruções prescritivas para que
+ * elementos solicitados (dica de ouro, avaliação de compreensão, prévia) sejam
+ * incluídos de forma consistente em cada seção — sem depender de interpretação
+ * livre do modelo.
+ * @param {?string} orientacoes
+ * @param {{tipo?: string}|null} [secao] - Seção em curso; `null` para aula inteira (modo legado).
+ * @returns {string} Bloco de regras obrigatórias, ou `''` sem keywords relevantes.
+ */
+function orientacoesRegras(orientacoes, secao = null) {
+  if (!orientacoes) return '';
+  const tipo = secao?.tipo ?? null;
+  const sinótico = tipo === 'sinótico';
+  const síntese = tipo === 'sintese' || tipo === null;
+  const regras = [];
+  if (/dica de ouro/i.test(orientacoes) && !sinótico)
+    regras.push(tipo === null
+      ? '- OBRIGATÓRIO: ao final de cada objetivo/seção, inclua um parágrafo começando com "**💡 Dica de Ouro:**"'
+      : '- OBRIGATÓRIO: finalize esta seção com um parágrafo começando com "**💡 Dica de Ouro:**"');
+  if (/avalia[cç][aã]o|compreens[aã]o/i.test(orientacoes) && !sinótico)
+    regras.push(tipo === null
+      ? '- OBRIGATÓRIO: após cada objetivo, inclua um bloco "**✅ Verificação de Aprendizagem:**" com 2 perguntas de múltipla escolha ou reflexão'
+      : '- OBRIGATÓRIO: inclua um bloco "**✅ Verificação de Aprendizagem:**" com 2 perguntas dentro do corpo desta seção');
+  if (/pr[eé]via|próxima aula/i.test(orientacoes) && síntese)
+    regras.push('- OBRIGATÓRIO: encerre com um bloco "**📌 Na Próxima Aula:**" resumindo o que será visto na aula seguinte');
+  if (!regras.length) return '';
+  return `\n\n## Regras Obrigatórias desta Seção (das Orientações do Instrutor)\n${regras.join('\n')}`;
+}
+
+/**
  * Monta o bloco "## Alinhamento BNCC" a partir de `sess.bncc`. É o formato único do
  * contexto BNCC em todas as skills e entra nos prompts só via {@link pedagCtxBlock}.
  * @param {?{ativo: boolean, nivel: string, itens: Array<{codigo: (string|undefined), descricao: (string|undefined), titulo: (string|undefined)}>}} bncc
@@ -618,7 +648,8 @@ const conteudoSkill = ({ nome, duracao, nivel, publico, aula, index, total, emen
     nivelBlock(nivel) +
     pesquisaBloco +
     pedagCtxBlock(metodologia, bnccContext) +
-    orientacoesBlock(orientacoes)
+    orientacoesBlock(orientacoes) +
+    orientacoesRegras(orientacoes)
 });
 
 // ── Fundamentação do conteúdo em pesquisa (change conteudo-fundamentado-em-pesquisa) ──
@@ -742,11 +773,17 @@ const roteiroAulaSkill = ({ metaPalavras, ...ctx }) => ({
     `- Meta aproximada de ${metaPalavras} palavras no total, distribuídas pelas seções.\n` +
     (ctx.proporcaoTeoricoPratico ? `- Indique em "tipo" se a seção é "teorica" ou "pratica", respeitando a proporção teórico/prático.\n` : '') +
     `\nResponda SOMENTE com este JSON:\n` +
-    `{"secoes": [{"titulo": "string", "objetivo": "o que esta seção cobre", "tipo": "teorica|pratica|sintese"}]}` +
+    `{"secoes": [{"titulo": "string", "objetivo": "o que esta seção cobre", "tipo": "teorica|pratica|sintese|sinótico"}]}` +
     (ctx.pesquisaDossie || '') +
     nivelBlock(ctx.nivel) +
     pedagCtxBlock(ctx.metodologia, ctx.bnccContext) +
-    orientacoesBlock(ctx.orientacoes)
+    orientacoesBlock(ctx.orientacoes) +
+    (ctx.orientacoes && /quadro sin[oó]tico|sin[oó]tico/i.test(ctx.orientacoes)
+      ? `\n\nREGRA OBRIGATÓRIA: As orientações do instrutor exigem um "quadro sinótico". ` +
+        `A PRIMEIRA seção do JSON DEVE ter tipo "sinótico":\n` +
+        `{"titulo": "Quadro Sinótico — Revisão da Aula Anterior", "objetivo": "Recapitulação dos conceitos centrais da aula anterior", "tipo": "sinótico"}\n` +
+        `Consulte o "Mapa das demais aulas" para identificar a aula anterior e especifique o conteúdo dela no objetivo.`
+      : '')
 });
 
 /**
@@ -761,6 +798,7 @@ const roteiroAulaSkill = ({ metaPalavras, ...ctx }) => ({
  */
 const secaoConteudoSkill = ({ secao, secoesPlanejadas, resumoEscritas, metaPalavras, ...ctx }) => {
   const sintese = /s[ií]ntese/i.test(secao.titulo);
+  const sinótico = secao.tipo === 'sinótico';
   return {
     model: modeloConteudo(),
     system:
@@ -779,12 +817,16 @@ const secaoConteudoSkill = ({ secao, secoesPlanejadas, resumoEscritas, metaPalav
       `Resumo das seções já escritas (não repita o que já foi dito):\n${resumoEscritas || 'nenhuma — esta é a primeira seção'}\n\n` +
       `SEÇÃO A REDIGIR AGORA: "${secao.titulo}"${secao.objetivo ? ` — ${secao.objetivo}` : ''}\n` +
       `Meta: cerca de ${metaPalavras} palavras. Escreva a seção COMPLETA, sem interrompê-la, e não escreva outras seções.` +
-      orientacoesBlock(ctx.orientacoes) + `\n` +
+      orientacoesBlock(ctx.orientacoes) +
+      orientacoesRegras(ctx.orientacoes, secao) + `\n` +
       (ctx.pesquisaBloco && ctx.pesquisaBloco.includes('Regras de citação')
         ? `Nesta seção, cite com [F#] pelo menos uma fonte do dossiê (de preferência duas) nas afirmações factuais aplicáveis.\n`
         : '') + `\n` +
       `Formato: comece exatamente com a linha "## ${secao.titulo}". ` +
-      (sintese
+      (sinótico
+        ? `Apresente um quadro resumo dos conceitos-chave da aula anterior. Use uma tabela ou lista estruturada ` +
+          `com os principais pontos, definições e conexões relevantes para a aula atual.`
+        : sintese
         ? `Consolide em tópicos o que o instrutor deve garantir que os alunos compreendam ao final da aula.`
         : `Depois use as subseções "### Fundamentação técnica" (definições, princípios, terminologia correta), ` +
           `"### Exemplos práticos" (exemplos, analogias e casos reais do mercado) e ` +
