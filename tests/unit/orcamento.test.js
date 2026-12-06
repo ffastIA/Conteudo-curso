@@ -620,6 +620,58 @@ describe('gatilhos do disjuntor', () => {
     expect(G.unidadePulada(sess, 'aula 8')).toBe(false);
     expect(G.estado(sess).disjuntor).toBeNull();
   });
+
+  test('continuar libera só a unidade e não altera os limites', () => {
+    const G = novo();
+    const sess = sessao();
+    const limites0 = G.limitesDisjuntor(sess);
+
+    G.disparar(sess, 'custo', { unidade: 'aula 7', valores: {} });
+    expect(G.ajustar(sess, { decisao: 'continuar' })).toEqual({ ok: true });
+
+    expect(G.unidadeLiberada(sess, 'aula 7')).toBe(true);
+    expect(G.unidadeLiberada(sess, 'aula 8')).toBe(false);
+    expect(G.unidadePulada(sess, 'aula 7')).toBe(false);
+    expect(G.limitesDisjuntor(sess)).toEqual(limites0); // nada afrouxou para as demais aulas
+    expect(G.estado(sess).disjuntor).toBeNull();
+  });
+
+  test('unidade liberada não dispara por custo; as outras continuam protegidas', async () => {
+    const G = novo();
+    const sess = sessao();
+    G.disparar(sess, 'custo', { unidade: 'aula 7', valores: {} });
+    G.ajustar(sess, { decisao: 'continuar' });
+
+    await G.emUnidade(sess, { tipo: 'aula', numero: 7, estimativaUsd: 0.05 }, async () => {
+      chamar(G, sess, 'conteudo', 0.11); // muito acima de 2× a estimativa
+      expect(() => G.antes(sess, 'conteudo', PARAMS)).not.toThrow();
+    });
+
+    await G.emUnidade(sess, { tipo: 'aula', numero: 8, estimativaUsd: 0.05 }, async () => {
+      chamar(G, sess, 'conteudo', 0.11);
+      let erro;
+      try { G.antes(sess, 'conteudo', PARAMS); } catch (e) { erro = e; }
+      expect(erro?.code).toBe('DISJUNTOR_DISPARADO');
+      expect(erro.message).toMatch(/aula 8/);
+    });
+  });
+
+  test('limparLiberadas descarta as liberações da rodada', () => {
+    const G = novo();
+    const sess = sessao();
+    G.disparar(sess, 'custo', { unidade: 'aula 7', valores: {} });
+    G.ajustar(sess, { decisao: 'continuar' });
+
+    G.limparLiberadas(sess);
+    expect(G.unidadeLiberada(sess, 'aula 7')).toBe(false);
+  });
+
+  test('continuar sem disparo pendente é recusado', () => {
+    const G = novo();
+    const sess = sessao();
+    expect(G.ajustar(sess, { decisao: 'continuar' }).erro).toMatch(/Não há disparo/);
+    expect(G.unidadeLiberada(sess, 'aula 7')).toBe(false);
+  });
 });
 
 describe('uso vazio', () => {

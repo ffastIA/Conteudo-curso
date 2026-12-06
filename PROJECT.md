@@ -299,6 +299,13 @@ Cada skill retorna `{ model, system, user }` (a pesquisa web acrescenta `searchC
 **Helpers (sem chamada de API):**
 - `summarizeLessons(aulas, { excludeIndex })` — mapa enxuto das aulas para contexto sequencial
 - `pedagCtxBlock(metodologia, bnccContext)` e `bnccBlock(bncc)` — contexto pedagógico em formato único
+- `orientacoesBlock(orientacoes, { escopo })` — orientações livres do instrutor; com
+  `escopo: 'secao'` declara que elas valem para a aula inteira, não para a seção
+- `orientacoesRegras(orientacoes, secao)` — obrigação ou proibição derivada das
+  orientações (hoje, a "💡 Dica de Ouro"), conforme o tipo da seção
+- `estruturaFixaBlock(ctx, secao)` — elementos estruturais por tipo de seção:
+  "✅ Verificação de Aprendizagem" em cada seção de conteúdo; "💡 Dica de Ouro" e
+  "📌 Na Próxima Aula" só na Síntese; nenhum dos três no Quadro Sinótico
 
 ---
 

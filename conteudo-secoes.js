@@ -42,6 +42,40 @@ function contarPalavras(texto) {
 const ehSintese = (titulo) => norm(titulo).includes('sintese');
 
 /**
+ * Indica se o título é de uma seção de quadro sinótico (revisão da aula anterior).
+ * @param {string} titulo
+ * @returns {boolean}
+ */
+const ehSinotico = (titulo) => norm(titulo).includes('sinotico');
+
+/**
+ * Tipo da seção, em fonte única para todo o sistema: `'sinótico'` (revisão da aula
+ * anterior, sempre a primeira), `'sintese'` (fechamento da aula, sempre a última) ou
+ * `'conteudo'` (as demais). Usa `secao.tipo` quando ele reconhece um dos três e, se o
+ * campo faltar ou vier fora do enum, deduz do título.
+ *
+ * Nunca devolve `null`: a ausência de tipo significa seção de conteúdo, não síntese.
+ * O caso "aula inteira" (modo legado `CONTEUDO_MODO=unico`) é expresso pelo chamador
+ * passando `secao = null`, nunca por tipo ausente — era essa confusão que fazia toda
+ * seção receber os elementos de fechamento da aula.
+ * @param {?{titulo: (string|undefined), tipo: (string|undefined)}} secao
+ * @returns {('sinótico'|'sintese'|'conteudo')}
+ * @example
+ * tipoDaSecao({ titulo: 'Loops', tipo: 'teorica' });                 // => 'conteudo'
+ * tipoDaSecao({ titulo: 'Síntese da Aula' });                        // => 'sintese'
+ * tipoDaSecao({ titulo: 'Quadro Sinótico', tipo: 'teorica' });       // => 'sinótico'
+ */
+function tipoDaSecao(secao) {
+  const tipo = norm(secao?.tipo);
+  if (tipo === 'sinotico') return 'sinótico';
+  if (tipo === 'sintese') return 'sintese';
+  const titulo = secao?.titulo;
+  if (ehSinotico(titulo)) return 'sinótico';
+  if (ehSintese(titulo)) return 'sintese';
+  return 'conteudo';
+}
+
+/**
  * Compara dois títulos de seção de forma tolerante a caixa, acentos, pontuação e
  * numeração (ex.: "1. Loops" = "loops").
  * @param {string} a
@@ -56,14 +90,21 @@ function ehMesmoTitulo(a, b) {
 
 /**
  * Lê a resposta JSON da skill de roteiro da aula (`roteiroAulaSkill`). Aceita a
- * resposta dentro de cerca de código json e com texto ao redor; remove títulos duplicados e garante que a síntese seja
- * a última seção (move a existente ou acrescenta uma).
+ * resposta dentro de cerca de código json e com texto ao redor; remove títulos duplicados,
+ * normaliza o tipo de cada seção com {@link tipoDaSecao} e garante mecanicamente as duas
+ * posições fixas: a síntese por último (move a existente ou acrescenta uma) e o quadro
+ * sinótico em primeiro (ou removido, se esta for a primeira aula do curso).
  * @param {string} resposta - Texto devolvido pelo modelo.
- * @returns {?Array<{titulo: string, objetivo: string, tipo: string}>} Seções da aula,
- *   ou `null` se o formato for inválido (sem `secoes`, título com menos de 3 ou mais
- *   de 90 caracteres, ou mais de 12 seções).
+ * @param {Object} [opcoes]
+ * @param {boolean} [opcoes.primeiraAula=false] - Esta é a aula 1 do curso: não há aula
+ *   anterior a revisar, então qualquer seção sinótica é descartada.
+ * @returns {?Array<{titulo: string, objetivo: string, tipo: ('sinótico'|'sintese'|'conteudo')}>}
+ *   Seções da aula, ou `null` se o formato for inválido (sem `secoes`, título com menos
+ *   de 3 ou mais de 90 caracteres, ou mais de 12 seções).
+ * @example
+ * parseRoteiroAula(json, { primeiraAula: true }); // sem Quadro Sinótico
  */
-function parseRoteiroAula(resposta) {
+function parseRoteiroAula(resposta, { primeiraAula = false } = {}) {
   let texto = String(resposta || '').trim();
   const cerca = texto.match(/```(?:json)?\s*([\s\S]*?)```/i);
   if (cerca) texto = cerca[1].trim();
@@ -82,15 +123,23 @@ function parseRoteiroAula(resposta) {
     const chave = norm(titulo);
     if (vistos.has(chave)) continue;
     vistos.add(chave);
-    secoes.push({ titulo, objetivo: String(s?.objetivo || '').trim(), tipo: String(s?.tipo || '').trim() });
+    const bruta = { titulo, objetivo: String(s?.objetivo || '').trim(), tipo: String(s?.tipo || '').trim() };
+    secoes.push({ ...bruta, tipo: tipoDaSecao(bruta) });
   }
   if (!secoes.length || secoes.length > MAX_SECOES) return null;
 
   // Síntese sempre por último (move a existente ou acrescenta uma).
-  const idxSintese = secoes.findIndex(s => ehSintese(s.titulo));
+  const idxSintese = secoes.findIndex(s => s.tipo === 'sintese');
   if (idxSintese >= 0) secoes.push(...secoes.splice(idxSintese, 1));
   else secoes.push({ titulo: 'Síntese', objetivo: 'Consolidar o que o instrutor deve garantir ao final da aula', tipo: 'sintese' });
-  return secoes;
+
+  // Quadro sinótico sempre em primeiro — ou descartado na aula 1, que não tem aula anterior.
+  const idxSinotico = secoes.findIndex(s => s.tipo === 'sinótico');
+  if (idxSinotico >= 0) {
+    const [sinotico] = secoes.splice(idxSinotico, 1);
+    if (!primeiraAula) secoes.unshift(sinotico);
+  }
+  return secoes.length ? secoes : null;
 }
 
 /**
@@ -187,7 +236,102 @@ function verificarCompletude({ texto, secoes = null, truncada = false }) {
   };
 }
 
+// ── Limpeza dos elementos de fechamento fora de escopo ───────────────────────
+// A aula é a unidade didática; a seção é um subconjunto dela. Dica de Ouro e
+// prévia da próxima aula fecham a AULA e só cabem na síntese; o quadro sinótico
+// não leva nenhum dos três. O prompt já pede isso, mas o modelo pode desobedecer
+// — estas regras são a garantia determinística.
+
+/** Rótulo de cada bloco de fechamento, para a mensagem de aviso. @type {Object<string,string>} */
+const ROTULO_FECHAMENTO = {
+  dica: '💡 Dica de Ouro',
+  verificacao: '✅ Verificação de Aprendizagem',
+  proxima: '📌 Na Próxima Aula'
+};
+
+// Marcador em início de linha, tolerante a cabeçalho, negrito, emoji (💡/🎯/✅/📌),
+// caixa e acento. Exigir início de linha evita cortar menção em texto corrido.
+const PREFIXO_MARCADOR = '^[ \\t]*(?:#{1,6}[ \\t]*)?(?:\\*\\*|__)?[ \\t]*(?:[\\u{1F300}-\\u{1FAFF}\\u{2190}-\\u{27BF}\\u{FE0F}]+[ \\t]*)?';
+const CORPO_MARCADOR = {
+  dica: 'Dica\\s+de\\s+Ouro',
+  verificacao: 'Verifica[çc][ãa]o\\s+de\\s+Aprendizagem',
+  proxima: 'Na\\s+Pr[óo]xima\\s+Aula'
+};
+
+/** Elementos que cada tipo de seção pode conter. @type {Object<string,string[]>} */
+const FECHAMENTOS_PERMITIDOS = {
+  'sinótico': [],
+  conteudo: ['verificacao'],
+  sintese: ['dica', 'verificacao', 'proxima']
+};
+
+// Fim de um bloco de fechamento: o próximo cabeçalho OU o próximo marcador de
+// fechamento, o que vier antes. Sem a segunda alternativa, remover a Dica de Ouro
+// levaria junto a Verificação que vem logo abaixo e deve ser preservada.
+const LIMITE_BLOCO = new RegExp(
+  `(?:^[ \\t]*#{1,6}[ \\t])|(?:${PREFIXO_MARCADOR}(?:${Object.values(CORPO_MARCADOR).join('|')}))`,
+  'imu'
+);
+
+/**
+ * Remove de um texto todas as ocorrências de um bloco de fechamento: do marcador
+ * até o próximo cabeçalho ou o próximo marcador de fechamento (o que vier antes),
+ * ou até o fim do texto.
+ * @param {string} texto
+ * @param {string} chave - Chave de {@link CORPO_MARCADOR} (`dica`, `verificacao`, `proxima`).
+ * @returns {{texto: string, removeu: boolean}}
+ */
+function removerBlocoFechamento(texto, chave) {
+  const re = new RegExp(PREFIXO_MARCADOR + CORPO_MARCADOR[chave], 'imu');
+  let t = String(texto || '');
+  let removeu = false;
+  for (;;) {
+    const m = re.exec(t);
+    if (!m) break;
+    const depois = m.index + m[0].length;
+    const prox = t.slice(depois).search(LIMITE_BLOCO);
+    const fim = prox < 0 ? t.length : depois + prox;
+    t = `${t.slice(0, m.index).trimEnd()}\n\n${t.slice(fim)}`.trim();
+    removeu = true;
+  }
+  return { texto: t, removeu };
+}
+
+/**
+ * Remove de cada seção os blocos de fechamento que não pertencem ao tipo dela,
+ * conforme {@link FECHAMENTOS_PERMITIDOS}: seção de conteúdo guarda só a
+ * Verificação de Aprendizagem, o quadro sinótico não guarda nenhum, e a síntese
+ * guarda os três (sem a prévia, na última aula do curso). Função pura quanto ao
+ * texto (altera `secao.texto` in place) e idempotente: aplicar duas vezes não
+ * muda nada e não reporta remoções na segunda.
+ * @param {Array<{titulo: string, tipo: (string|undefined), texto: string}>} secoes - Seções da aula, na ordem.
+ * @param {Object} [opcoes]
+ * @param {boolean} [opcoes.ultimaAula=false] - Esta é a última aula do curso: a síntese
+ *   não anuncia próxima aula.
+ * @returns {{removidos: Array<{titulo: string, bloco: string}>}} O que foi removido, por seção.
+ * @example
+ * const { removidos } = limparFechamentosForaDeEscopo(secoes, { ultimaAula: false });
+ * if (removidos.length) console.warn('fechamentos fora de escopo removidos', removidos);
+ */
+function limparFechamentosForaDeEscopo(secoes, { ultimaAula = false } = {}) {
+  const removidos = [];
+  for (const secao of secoes || []) {
+    const tipo = tipoDaSecao(secao);
+    let permitidos = FECHAMENTOS_PERMITIDOS[tipo] || [];
+    if (tipo === 'sintese' && ultimaAula) permitidos = permitidos.filter(c => c !== 'proxima');
+    for (const chave of Object.keys(CORPO_MARCADOR)) {
+      if (permitidos.includes(chave)) continue;
+      const r = removerBlocoFechamento(secao.texto, chave);
+      if (!r.removeu) continue;
+      secao.texto = r.texto;
+      removidos.push({ titulo: secao.titulo, bloco: ROTULO_FECHAMENTO[chave] });
+    }
+  }
+  return { removidos };
+}
+
 module.exports = {
   contarPalavras, parseRoteiroAula, estimarMetaPalavrasAula, distribuirMetaPalavras,
-  verificarCompletude, caudaAberta, blocoDeCodigoAberto, ehSintese, ehMesmoTitulo, FATOR_MINIMO
+  verificarCompletude, caudaAberta, blocoDeCodigoAberto, ehSintese, ehMesmoTitulo,
+  tipoDaSecao, limparFechamentosForaDeEscopo, FATOR_MINIMO
 };

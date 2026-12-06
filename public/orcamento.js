@@ -282,11 +282,12 @@ function fecharPainelOrcamento() {
  * @param {string} decisao.titulo
  * @param {string} decisao.mensagem
  * @param {string} decisao.controles - HTML dos botões de decisão.
+ * @param {string} [decisao.detalhes=''] - HTML do resumo da situação, entre a mensagem e os botões.
  * @returns {Promise<boolean>} `true` para seguir, `false` para não seguir.
  */
-function mostrarDecisaoOrcamento({ titulo, mensagem, controles }) {
+function mostrarDecisaoOrcamento({ titulo, mensagem, controles, detalhes = '' }) {
   const caixa = document.getElementById('orcamentoDecisao');
-  caixa.innerHTML = `<h3>${orcEsc(titulo)}</h3><p>${orcEsc(mensagem)}</p><div class="orcamento-decisao-acoes">${controles}</div><p id="orcamentoDecisaoMsg" class="field-hint"></p>`;
+  caixa.innerHTML = `<h3>${orcEsc(titulo)}</h3><p>${orcEsc(mensagem)}</p>${detalhes}<div class="orcamento-decisao-acoes">${controles}</div><p id="orcamentoDecisaoMsg" class="field-hint"></p>`;
   caixa.style.display = 'block';
   document.getElementById('orcamentoOverlay').style.display = 'flex';
   return new Promise(resolver => { orcamentoUI.resolver = resolver; });
@@ -327,9 +328,10 @@ async function enviarDecisao(corpo, mensagemOk, valor = true) {
  * Pergunta ao usuário o que fazer depois de uma pausa por orçamento (aumentar o teto,
  * trocar de perfil ou parar).
  * @param {Object} info - Evento SSE `pausado_orcamento`.
+ * @param {?HTMLElement} [logPanel=null] - Painel de log da etapa, onde o resultado da decisão é registrado.
  * @returns {Promise<boolean>} `true` para retomar a etapa.
  */
-async function decidirPausaOrcamento(info) {
+async function decidirPausaOrcamento(info, logPanel = null) {
   await atualizarOrcamento();
   const e = orcamentoUI.estado;
   const escopo = info.escopo;
@@ -351,34 +353,206 @@ async function decidirPausaOrcamento(info) {
   document.getElementById('orcTrocar').addEventListener('click', () =>
     enviarDecisao({ perfil: document.getElementById('orcDecPerfil').value }, 'Perfil trocado. Execute a etapa de novo para continuar.'));
   document.getElementById('orcCancelar').addEventListener('click', () => concluirDecisao(false));
-  return promessa;
+  return fecharAposDecisao(promessa, logPanel);
 }
 
 /**
- * Pergunta ao usuário o que fazer depois de um disparo do disjuntor (liberar, pular a
- * unidade ou parar).
- * @param {Object} info - Evento SSE `disjuntor`.
- * @returns {Promise<boolean>} `true` para retomar a etapa.
+ * Aguarda a decisão, registra o resultado no log da etapa e fecha o painel de orçamento.
+ * Sem isso o painel fica cobrindo a etapa depois que o usuário decide.
+ * @param {Promise<boolean>} promessa - Promessa devolvida por {@link mostrarDecisaoOrcamento}.
+ * @param {?HTMLElement} logPanel - Painel de log da etapa, ou `null` para não registrar.
+ * @returns {Promise<boolean>} O resultado da decisão.
  */
-async function decidirDisjuntor(info) {
+async function fecharAposDecisao(promessa, logPanel) {
+  const seguir = await promessa;
+  const mensagem = document.getElementById('orcamentoDecisaoMsg')?.textContent?.trim();
+  if (logPanel && mensagem) warnLog(logPanel, mensagem);
+  document.getElementById('orcamentoOverlay').style.display = 'none';
+  document.getElementById('orcamentoDecisao').style.display = 'none';
+  return seguir;
+}
+
+/**
+ * Formata um multiplicador do disjuntor (ex.: `2×`, `2,5×`).
+ * @param {?number} n
+ * @returns {string}
+ */
+const orcFator = (n) => `${Number(n).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}×`;
+
+/**
+ * Frase em linguagem comum explicando por que o disjuntor interrompeu a etapa,
+ * usando os números do próprio evento SSE.
+ * @param {Object} info - Evento SSE `disjuntor`.
+ * @returns {string} Texto puro (sem HTML).
+ * @example
+ * motivoDoDisjuntor({ motivo: 'custo', unidade: 'aula 7', valores: { custoUsd: 0.112, estimativaUsd: 0.05 } });
+ * // → 'A aula 7 já custou US$ 0,1120 e o previsto era US$ 0,0500 — 2,24× o previsto.'
+ */
+function motivoDoDisjuntor(info) {
+  const v = info.valores || {};
+  const onde = info.unidade ? `A ${info.unidade}` : 'A etapa';
+  switch (info.motivo) {
+    case 'custo': {
+      const prev = Number(v.estimativaUsd);
+      const vezes = prev > 0 ? ` — ${orcFator(Number(v.custoUsd) / prev)} o previsto.` : '.';
+      return `${onde} já custou ${orcUsd(v.custoUsd)} e o previsto era ${orcUsd(v.estimativaUsd)}${vezes}`;
+    }
+    case 'erro_repetido':
+      return `O mesmo erro (${v.codigo || 'desconhecido'}) se repetiu ${v.vezes || 0} vezes seguidas${info.unidade ? ` em ${info.unidade}` : ''}.`;
+    case 'sem_ganho':
+      return `O último ciclo de melhoria elevou a nota em apenas ${v.ganhoMedio}, abaixo do mínimo de ${v.ganhoMin}.`;
+    case 'continuacoes':
+      return `${onde} foi cortada por tamanho e as continuações chegaram ao limite sem terminar o texto.`;
+    case 'limite_ciclos':
+      return `O perfil de custo permite ${v.max} ciclo(s) de melhoria e o projeto já tem ${v.ciclos}.`;
+    default:
+      return ROTULO_MOTIVO[info.motivo] || String(info.motivo);
+  }
+}
+
+/**
+ * Limite de segurança vigente, descrito conforme o motivo do disparo.
+ * @param {string} motivo - Motivo do evento `disjuntor`.
+ * @param {Object} limites - Campo `limites` de `GET /api/orcamento`.
+ * @returns {?string} Descrição, ou `null` quando o motivo não tem limite exibível.
+ */
+function limiteVigente(motivo, limites) {
+  if (!limites) return null;
+  if (motivo === 'custo') return Number(limites.fatorCusto) > 0 ? `${orcFator(limites.fatorCusto)} o previsto` : null;
+  if (motivo === 'erro_repetido') return `${limites.errosSeguidos} erros seguidos`;
+  if (motivo === 'sem_ganho') return `ganho mínimo de ${limites.ganhoMin}`;
+  return null;
+}
+
+/**
+ * HTML do resumo da situação mostrado acima dos botões: por que parou, limite em uso,
+ * perfil ativo e saldo do projeto. Linhas sem dado disponível são omitidas.
+ * @param {Object} info - Evento SSE `disjuntor`.
+ * @param {?Object} e - Estado de `GET /api/orcamento`.
+ * @returns {string}
+ */
+function blocoSituacaoDisjuntor(info, e) {
+  const linhas = [['Por que parou', motivoDoDisjuntor(info)]];
+  const limite = limiteVigente(info.motivo, e?.limites);
+  if (limite) linhas.push(['Limite de segurança em uso', limite]);
+  if (e?.perfil) linhas.push(['Perfil de custo', e.perfil.rotulo || e.perfil.id]);
+  const p = e?.projeto;
+  if (p && p.tetoUsd !== null && p.tetoUsd !== undefined) {
+    linhas.push(['Gasto do projeto', `${orcUsd(p.gastoUsd)} de ${orcUsd(p.tetoUsd)} — restam ${orcUsd(p.restanteUsd)}`]);
+  }
+  return `<div class="orcamento-situacao">${linhas
+    .map(([rotulo, valor]) => `<p><strong>${orcEsc(rotulo)}:</strong> ${orcEsc(valor)}</p>`).join('')}</div>`;
+}
+
+/**
+ * HTML de uma ação do painel: botão com uma linha explicando o efeito concreto.
+ * @param {Object} acao
+ * @param {string} acao.id - `id` do botão.
+ * @param {string} acao.rotulo - Texto do botão.
+ * @param {string} acao.hint - Explicação do efeito.
+ * @param {string} [acao.classe='btn-secondary'] - Classe de estilo do botão.
+ * @returns {string}
+ */
+function acaoDecisaoHtml({ id, rotulo, hint, classe = 'btn-secondary' }) {
+  return `<div class="orcamento-acao">` +
+    `<button class="btn ${classe} btn-sm" id="${id}" type="button">${orcEsc(rotulo)}</button>` +
+    `<span class="field-hint">${orcEsc(hint)}</span></div>`;
+}
+
+/**
+ * Explicação do efeito de `aumentar-limite`, com o valor que passará a valer
+ * (mesma regra aplicada pelo servidor em `ajustar()`).
+ * @param {string} motivo - Motivo do evento `disjuntor`.
+ * @param {Object} limites - Campo `limites` de `GET /api/orcamento`.
+ * @returns {string}
+ */
+function hintAumentarLimite(motivo, limites) {
+  const fator = Number(limites?.fatorCusto);
+  switch (motivo) {
+    case 'custo':
+      return fator > 0
+        ? `O limite passa de ${orcFator(fator)} para ${orcFator(fator * 1.5)} o previsto e vale também para as próximas aulas.`
+        : 'O limite de custo é elevado e vale também para as próximas aulas.';
+    case 'erro_repetido':
+      return `Passa a tolerar ${Number(limites?.errosSeguidos || 0) + 2} erros seguidos antes de parar de novo.`;
+    case 'sem_ganho':
+      return 'Passa a aceitar ganhos menores entre os ciclos de melhoria.';
+    case 'continuacoes':
+      return 'Libera mais uma continuação para terminar o texto que foi cortado.';
+    case 'limite_ciclos':
+      return 'Libera mais um ciclo de melhoria para este projeto.';
+    default:
+      return 'Eleva o limite que causou a interrupção.';
+  }
+}
+
+/**
+ * Pergunta ao usuário o que fazer depois de um disparo do disjuntor, mostrando a
+ * situação atual (por que parou, limite em uso, perfil e saldo) e o efeito de cada
+ * ação. "Continuar" só aparece no motivo `custo`, único gatilho avaliado por unidade.
+ * @param {Object} info - Evento SSE `disjuntor`.
+ * @param {?HTMLElement} [logPanel=null] - Painel de log da etapa, onde o resultado da decisão é registrado.
+ * @returns {Promise<boolean>} `true` para retomar a etapa, `false` para não retomar.
+ */
+async function decidirDisjuntor(info, logPanel = null) {
   await atualizarOrcamento();
   const e = orcamentoUI.estado;
+  const limites = e?.limites || {};
+  const unidade = info.unidade || null;
+  // Só o gatilho de custo é avaliado por unidade (verificarUnidade): liberar uma
+  // unidade nos demais motivos não teria efeito nenhum.
+  const podeContinuar = info.motivo === 'custo' && !!unidade;
+  const fatorAtual = Number(limites.fatorCusto) > 0 ? `${orcFator(limites.fatorCusto)} o previsto` : 'o mesmo';
+
+  const controles = [
+    podeContinuar ? acaoDecisaoHtml({
+      id: 'orcContinuar', classe: 'btn-primary',
+      rotulo: `Continuar ${unidade}`,
+      hint: `Gera a ${unidade} até o fim desta vez. O limite do projeto continua ${fatorAtual}.`
+    }) : '',
+    acaoDecisaoHtml({
+      id: 'orcLimite', classe: podeContinuar ? 'btn-secondary' : 'btn-primary',
+      rotulo: 'Aumentar o limite',
+      hint: hintAumentarLimite(info.motivo, limites)
+    }),
+    `<div class="orcamento-acao"><label>Perfil de custo ${orcSelectPerfis(e, 'orcDecPerfil')}</label>` +
+      `<button class="btn btn-secondary btn-sm" id="orcTrocar" type="button">Usar este perfil</button>` +
+      `<span class="field-hint">Um perfil mais econômico usa modelos mais baratos e a etapa segue.</span></div>`,
+    unidade ? acaoDecisaoHtml({
+      id: 'orcPular', rotulo: `Pular ${unidade}`,
+      // Sem artigo e sem adjetivo com gênero: a unidade tanto pode ser "aula 7"
+      // quanto "ciclo de melhoria".
+      hint: `Segue sem gerar ${unidade}. Fica registrado como incompleto e dá para refazer depois.`
+    }) : '',
+    acaoDecisaoHtml({
+      id: 'orcParar', classe: 'btn-ghost', rotulo: 'Parar por agora',
+      hint: 'Nada é perdido: o que já foi gerado continua salvo e você decide depois.'
+    })
+  ].join('');
+
   const promessa = mostrarDecisaoOrcamento({
-    titulo: 'Disjuntor acionado',
-    mensagem: `A etapa foi interrompida${info.unidade ? ` em ${info.unidade}` : ''}: ${ROTULO_MOTIVO[info.motivo] || info.motivo}. O texto parcial, se houver, ficou em arquivo .partial. Decida como seguir e execute a etapa de novo.`,
-    controles:
-      `<button class="btn btn-primary btn-sm" id="orcLimite" type="button">Aumentar o limite</button>
-       <label>Perfil ${orcSelectPerfis(e, 'orcDecPerfil')}</label>
-       <button class="btn btn-secondary btn-sm" id="orcTrocar" type="button">Trocar o perfil</button>
-       <button class="btn btn-secondary btn-sm" id="orcPular" type="button">Pular${info.unidade ? ` (${orcEsc(info.unidade)})` : ''}</button>`
+    titulo: 'A geração foi interrompida por segurança',
+    mensagem: 'O sistema parou sozinho porque algo saiu do esperado. Veja o que aconteceu e escolha como seguir — a etapa recomeça de onde parou.',
+    detalhes: blocoSituacaoDisjuntor(info, e),
+    controles
   });
+
+  if (podeContinuar) {
+    document.getElementById('orcContinuar').addEventListener('click', () =>
+      enviarDecisao({ decisao: 'continuar' }, `${unidade} liberada só desta vez — retomando a geração.`));
+  }
   document.getElementById('orcLimite').addEventListener('click', () =>
-    enviarDecisao({ decisao: 'aumentar-limite' }, 'Limite aumentado. Execute a etapa de novo para continuar.'));
+    enviarDecisao({ decisao: 'aumentar-limite' }, 'Limite aumentado — retomando a geração.'));
   document.getElementById('orcTrocar').addEventListener('click', () =>
-    enviarDecisao({ decisao: 'trocar-perfil', perfil: document.getElementById('orcDecPerfil').value }, 'Perfil trocado. Execute a etapa de novo para continuar.'));
-  document.getElementById('orcPular').addEventListener('click', () =>
-    enviarDecisao({ decisao: 'pular' }, 'Unidade pulada: continua marcada como incompleta. Execute a etapa de novo para seguir.'));
-  return promessa;
+    enviarDecisao({ decisao: 'trocar-perfil', perfil: document.getElementById('orcDecPerfil').value }, 'Perfil trocado — retomando a geração.'));
+  if (unidade) {
+    document.getElementById('orcPular').addEventListener('click', () =>
+      enviarDecisao({ decisao: 'pular' }, `${unidade} pulada e marcada como incompleta — retomando a geração.`));
+  }
+  document.getElementById('orcParar').addEventListener('click', () =>
+    concluirDecisao(false, 'Decisão adiada — o aviso continua pendente e nada foi gerado.'));
+
+  return fecharAposDecisao(promessa, logPanel);
 }
 
 /**
@@ -431,11 +605,11 @@ function tratarEventoOrcamento(msg, logPanel) {
   }
   if (msg.type === 'pausado_orcamento') {
     warnLog(logPanel, 'Geração pausada por orçamento — o que já foi gerado está salvo.');
-    return () => decidirPausaOrcamento(msg);
+    return () => decidirPausaOrcamento(msg, logPanel);
   }
   if (msg.type === 'disjuntor') {
     warnLog(logPanel, 'Disjuntor acionado — a etapa foi interrompida para você decidir.');
-    return () => decidirDisjuntor(msg);
+    return () => decidirDisjuntor(msg, logPanel);
   }
   return null;
 }

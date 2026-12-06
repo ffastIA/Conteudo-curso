@@ -73,7 +73,7 @@ const limitar = (v, min, max) => Math.min(max, Math.max(min, v));
 
 /**
  * Estrutura inicial de `scr/uso.json`: gasto por dia/etapa/modelo, calibração, tetos,
- * perfil, alertas, pausa, disjuntor, unidades puladas, modelos escolhidos e consumo bruto.
+ * perfil, alertas, pausa, disjuntor, unidades puladas e liberadas, modelos escolhidos e consumo bruto.
  * @returns {Object}
  */
 function usoVazio() {
@@ -81,7 +81,9 @@ function usoVazio() {
     versao: 1,
     dias: {}, etapas: {}, modelos: {}, calibracao: {},
     tetos: {}, limites: {}, perfil: null, degradarPendente: false,
-    alertas: {}, pausa: null, disjuntor: null, disparos: [], puladas: {},
+    // `puladas`: unidades que o usuário mandou não gerar; `liberadas`: unidades que ele
+    // mandou terminar apesar do disjuntor (vale só para a rodada em curso).
+    alertas: {}, pausa: null, disjuntor: null, disparos: [], puladas: {}, liberadas: {},
     modelosEscolhidos: {}, // escolha do usuário por papel (change selecao-de-modelo-na-tela); `modelos` acima é o gasto por modelo
     consumo: { porEtapa: {}, porDia: {} } // tokens brutos por etapa/dia × modelo (change consumo-de-tokens-com-valor); o US$ é calculado na leitura
   };
@@ -515,12 +517,15 @@ function criarGovernanca({
 
   /**
    * Dispara o disjuntor se a unidade atual já custou mais que `fatorCusto` × a estimativa.
+   * Uma unidade liberada pelo usuário (decisão `continuar`) é ignorada: ele escolheu
+   * terminar justamente aquela unidade sem afrouxar o limite das demais.
    * @param {Object} sess
    * @throws {Error} Erro do disjuntor.
    */
   function verificarUnidade(sess) {
     const u = unidadeAls.getStore();
     if (!u || !(u.estimativaUsd > 0)) return;
+    if (unidadeLiberada(sess, u.rotulo)) return;
     const { fatorCusto } = limitesDisjuntor(sess);
     if (u.custo > fatorCusto * u.estimativaUsd) {
       throw disparar(sess, 'custo', {
@@ -845,6 +850,8 @@ function criarGovernanca({
   const limiteContinuacoes = (sess, base) => base + limitesDisjuntor(sess).continuacoesExtra;
   const unidadePulada = (sess, chave) => !!usoDe(sess).puladas?.[chave];
   const limparPulada = (sess, chave) => { const p = usoDe(sess).puladas; if (p && p[chave]) { delete p[chave]; gravarUso(sess); } };
+  const unidadeLiberada = (sess, chave) => !!usoDe(sess).liberadas?.[chave];
+  const limparLiberadas = (sess) => { const l = usoDe(sess).liberadas; if (l && Object.keys(l).length) { usoDe(sess).liberadas = {}; gravarUso(sess); } };
   const rotuloUnidade = () => unidadeAls.getStore()?.rotulo || null;
 
   // ── Consulta e ajuste (GET/POST /api/orcamento) ─────────────────────────────
@@ -930,11 +937,12 @@ function criarGovernanca({
     return { restanteUsd: arred(Math.min(...lista.map(l => l.restanteUsd)), 4), escopos: lista.map(l => ({ ...l, restanteUsd: arred(l.restanteUsd, 4) })) };
   }
 
-  const DECISOES = ['aumentar-limite', 'trocar-perfil', 'pular'];
+  const DECISOES = ['aumentar-limite', 'trocar-perfil', 'pular', 'continuar'];
 
   /**
    * Aplica os ajustes feitos na tela (`POST /api/orcamento`): tetos, perfil, modelos por
-   * papel e decisões sobre pausa/disjuntor (`aumentar-limite`, `trocar-perfil`, `pular`).
+   * papel e decisões sobre pausa/disjuntor (`aumentar-limite`, `trocar-perfil`, `pular`,
+   * `continuar`). `continuar` libera só a unidade que disparou, sem alterar os limites.
    * Valida tudo antes de alterar: se algo for inválido, nada muda.
    * @param {Object} sess
    * @param {Object} [corpo={}] - Corpo da requisição.
@@ -1003,6 +1011,10 @@ function criarGovernanca({
         }
       } else if (corpo.decisao === 'pular') {
         if (d.unidade) uso.puladas[d.unidade] = true;
+      } else if (corpo.decisao === 'continuar') {
+        // Exceção pontual: termina esta unidade sem mexer nos limites do projeto.
+        if (!uso.liberadas || typeof uso.liberadas !== 'object') uso.liberadas = {};
+        if (d.unidade) uso.liberadas[d.unidade] = true;
       }
       uso.disjuntor = null;
       logger.info(`[disjuntor] decisão do usuário: ${corpo.decisao}`);
@@ -1019,7 +1031,7 @@ function criarGovernanca({
     // fluxo de cada chamada
     antes, depois, registrarErro, emUnidade, verificarUnidade,
     // perfis e papéis
-    perfil, aplicarDegradacao, decidirJuizForte, limiteContinuacoes, unidadePulada, limparPulada, rotuloUnidade,
+    perfil, aplicarDegradacao, decidirJuizForte, limiteContinuacoes, unidadePulada, limparPulada, unidadeLiberada, limparLiberadas, rotuloUnidade,
     modeloPara(sess, nome, original) {
       const papel = modelos.papelDaChamada(nome);
       if (!papel) return original;

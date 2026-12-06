@@ -84,7 +84,7 @@ O sistema SHALL gerar uma pré-visualização da primeira aula via SSE antes de 
 - AND GET /api/conteudo?preview=1 usa o valor atualizado nos prompts
 
 ### Requirement: Seleção de aula para preview
-O sistema SHALL permitir ao usuário escolher qual aula deseja usar como exemplo na pré-visualização, quando o plano de aulas já foi gerado.
+O sistema SHALL permitir ao usuário escolher qual aula deseja usar como exemplo na pré-visualização, quando o plano de aulas já foi gerado. O índice pedido pelo cliente SHALL ser respeitado integralmente ou recusado com erro explícito: o servidor SHALL NOT substituir em silêncio um `aulaIdx` fora do intervalo por outro índice. A UI SHALL distinguir "o projeto tem exatamente uma aula" de "a lista de aulas não pôde ser obtida": só o primeiro caso dispensa o modal.
 
 #### Scenario: Modal de seleção abre ao clicar em Pré-visualizar
 - WHEN o usuário clica no botão "Pré-visualizar Estilo das Aulas"
@@ -133,3 +133,22 @@ O sistema SHALL permitir ao usuário escolher qual aula deseja usar como exemplo
 - WHEN o usuário clica em "Gerar Novo Exemplo"
 - THEN o modal de seleção de aula é exibido novamente
 - AND o usuário pode escolher a mesma aula ou uma diferente para o novo exemplo
+
+#### Scenario: aulaIdx fora do intervalo é recusado com erro
+- WHEN o cliente chama GET /api/conteudo?preview=1&aulaIdx=6
+- AND o plano de aulas carregado na requisição tem apenas 4 aulas
+- THEN o servidor emite um evento SSE `error` informando que a aula escolhida não existe mais e que a seleção deve ser refeita
+- AND NÃO gera o conteúdo de nenhuma aula
+- AND NÃO substitui o índice por 0
+
+#### Scenario: aulaIdx ausente mantém a aula 1 como padrão
+- WHEN o cliente chama GET /api/conteudo?preview=1 sem o parâmetro aulaIdx
+- THEN o preview é gerado para a aula 1
+- AND nenhum erro é emitido
+
+#### Scenario: Lista de aulas vazia não gera preview da aula 1
+- WHEN o usuário clica em "Pré-visualizar"
+- AND GET /api/aulas falha ou retorna uma lista vazia
+- THEN a UI avisa o usuário de que a lista de aulas não pôde ser obtida
+- AND NÃO inicia nenhuma geração
+- AND NÃO chama GET /api/conteudo?preview=1

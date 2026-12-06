@@ -527,7 +527,7 @@ Nota: Esta é a PRIMEIRA aula do curso — NÃO inclua seção de Quadro Sinóti
 
 ### Prompt `secaoConteudoSkill`
 
-**Aplica-se a:** Etapa 5, 2ª passada — redige uma seção da aula, com o dossiê de fontes e um teto de saída por seção (não por aula inteira).
+**Aplica-se a:** Etapa 5, 2ª passada — redige uma seção da aula, com o dossiê de fontes e um teto de saída por seção (não por aula inteira). O tipo da seção (`sinótico`, `sintese` ou `conteudo`) governa o formato e os elementos de fechamento permitidos.
 
 **Usado em:** função `gerarAulaPorSecoes()`
 
@@ -569,6 +569,12 @@ Proporção teórico/prático: {{proporcaoTeoricoPratico}}.
 Seções planejadas para a aula (na ordem):
 1. {{secoesPlanejadas[0]}}
 
+ESCOPO DESTA CHAMADA: você está redigindo UMA seção de uma aula contínua. A AULA é a unidade didática; a seção é uma parte dela, e o leitor lê todas em sequência.
+- NÃO recapitule a aula anterior: isso é feito uma única vez, na seção de Quadro Sinótico.
+- NÃO apresente nem encerre a aula, e NÃO anuncie a próxima aula: o fechamento pertence à seção de Síntese.
+- Continue de onde as seções anteriores pararam; não redefina conceitos já definidos nelas.
+
+
 {{pesquisaBloco}}
 
 ## Metodologia Pedagógica Adotada
@@ -579,17 +585,17 @@ Seções planejadas para a aula (na ordem):
 ## Orientações do Instrutor
 {{orientacoes}}
 
+(Estas orientações descrevem a AULA COMPLETA, não esta seção isolada. Qualquer elemento de abertura ou de fechamento pedido acima aparece UMA ÚNICA VEZ na aula, na seção indicada em "## Elementos Estruturais Obrigatórios".)
+
 Resumo das seções já escritas (não repita o que já foi dito):
 {{resumoEscritas}}
 
 SEÇÃO A REDIGIR AGORA: "{{secao.titulo}}" — {{secao.objetivo}}
 Meta: cerca de 2700 palavras. Escreva a seção COMPLETA, sem interrompê-la, e não escreva outras seções.
 
-## Orientações do Instrutor
-{{orientacoes}}
-
 ## Elementos Estruturais Obrigatórios
-- OBRIGATÓRIO: ao final desta seção, inclua "**✅ Verificação de Aprendizagem:**" com 2 perguntas de múltipla escolha ou reflexão
+- OBRIGATÓRIO: ao final desta seção, inclua "**✅ Verificação de Aprendizagem:**" com 2 perguntas de múltipla escolha ou reflexão sobre o conteúdo DESTA seção
+- PROIBIDO NESTA SEÇÃO: NÃO inclua "📌 Na Próxima Aula", "💡 Dica de Ouro", síntese ou conclusão da aula — isso pertence à seção de Síntese, que vem depois
 
 Formato: comece exatamente com a linha "## {{secao.titulo}}". Depois use as subseções "### Fundamentação técnica" (definições, princípios, terminologia correta), "### Exemplos práticos" (exemplos, analogias e casos reais do mercado) e "### Erros comuns e pontos de atenção".
 ```
@@ -598,7 +604,7 @@ Formato: comece exatamente com a linha "## {{secao.titulo}}". Depois use as subs
 
 ### Prompt `expandirSecaoSkill`
 
-**Aplica-se a:** Expande uma seção que ficou abaixo da meta de palavras, sem repetir o que já existe.
+**Aplica-se a:** Expande uma seção que ficou abaixo da meta de palavras, sem repetir o que já existe. Recebe as mesmas regras de escopo da geração original para que a reescrita não perca nem invente elementos de fechamento da aula.
 
 **Usado em:** função `gerarAulaPorSecoes()`
 
@@ -617,6 +623,11 @@ A seção "{{secao.titulo}}" da aula "{{aulaTitulo}}" ficou curta (1500 palavras
 
 Seção atual:
 {{textoAtual}}
+ESCOPO DESTA CHAMADA: você está redigindo UMA seção de uma aula contínua. A AULA é a unidade didática; a seção é uma parte dela, e o leitor lê todas em sequência.
+- NÃO recapitule a aula anterior: isso é feito uma única vez, na seção de Quadro Sinótico.
+- NÃO apresente nem encerre a aula, e NÃO anuncie a próxima aula: o fechamento pertence à seção de Síntese.
+- Continue de onde as seções anteriores pararam; não redefina conceitos já definidos nelas.
+
 
 ## Metodologia Pedagógica Adotada
 {{metodologia}}
@@ -625,6 +636,12 @@ Seção atual:
 
 ## Orientações do Instrutor
 {{orientacoes}}
+
+(Estas orientações descrevem a AULA COMPLETA, não esta seção isolada. Qualquer elemento de abertura ou de fechamento pedido acima aparece UMA ÚNICA VEZ na aula, na seção indicada em "## Elementos Estruturais Obrigatórios".)
+
+## Elementos Estruturais Obrigatórios
+- OBRIGATÓRIO: ao final desta seção, inclua "**✅ Verificação de Aprendizagem:**" com 2 perguntas de múltipla escolha ou reflexão sobre o conteúdo DESTA seção
+- PROIBIDO NESTA SEÇÃO: NÃO inclua "📌 Na Próxima Aula", "💡 Dica de Ouro", síntese ou conclusão da aula — isso pertence à seção de Síntese, que vem depois
 ```
 
 ---
@@ -684,8 +701,8 @@ Para CADA objetivo listado, produza individualmente: fundamentação técnica ap
 {{orientacoes}}
 
 ## Elementos Estruturais Obrigatórios
-- OBRIGATÓRIO: ao final desta seção, inclua "**✅ Verificação de Aprendizagem:**" com 2 perguntas de múltipla escolha ou reflexão
-- OBRIGATÓRIO: encerre com "**📌 Na Próxima Aula:**" resumindo o que será visto na aula seguinte
+- OBRIGATÓRIO: ao final desta seção, inclua "**✅ Verificação de Aprendizagem:**" com 2 perguntas de múltipla escolha ou reflexão sobre o conteúdo DESTA seção
+- OBRIGATÓRIO: encerre com "**📌 Na Próxima Aula:**" resumindo o que será visto na PRÓXIMA AULA do curso (consulte o "Mapa das demais aulas"), nunca na próxima seção
 ```
 
 ## Etapa 5★ — Revisão de qualidade

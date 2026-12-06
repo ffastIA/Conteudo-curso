@@ -259,9 +259,12 @@ function mostrarCustoEtapa(panel, msg) {
  * @param {function(Object): void} [opcoes.onSite] - Fonte citada.
  * @param {function(Object): void} [opcoes.onDone] - Conclusão (evento `done`).
  * @param {function(Object): void} [opcoes.onError] - Erro.
+ * @param {function(): void} [opcoes.onRetomar] - Reexecuta a etapa depois de o usuário
+ *   decidir sobre uma pausa de orçamento ou um disparo do disjuntor. Sem ele, a etapa
+ *   precisa ser acionada de novo manualmente.
  * @returns {EventSource}
  */
-function streamSSE(url, { logPanel, resultEl, onSite, onDone, onError }) {
+function streamSSE(url, { logPanel, resultEl, onSite, onDone, onError, onRetomar }) {
   const resultArea = document.getElementById(resultEl);
   resultArea.innerHTML = '';
   resultArea.classList.add('active');
@@ -326,7 +329,13 @@ function streamSSE(url, { logPanel, resultEl, onSite, onDone, onError }) {
       es.close();
       refreshTokenCounter();
       if (onError) onError(msg.message, msg);
-      if (decisaoPendente) { const decidir = decisaoPendente; decisaoPendente = null; decidir(); }
+      if (decisaoPendente) {
+        const decidir = decisaoPendente;
+        decisaoPendente = null;
+        // A decisão devolve `true` quando o usuário liberou a continuação: nesse caso a
+        // etapa recomeça sozinha, em vez de pedir que ele ache o botão de novo.
+        decidir().then(seguir => { if (seguir && onRetomar) onRetomar(); });
+      }
     }
   };
 
@@ -1154,6 +1163,7 @@ async function executarPreview(aulaIdx = 0) {
   streamSSE(`/api/conteudo?preview=1&aulaIdx=${aulaIdx}`, {
     logPanel,
     resultEl: 'resultPreview',
+    onRetomar: () => executarPreview(aulaIdx), // mesma aula: não reabre o modal de seleção
     onDone(_texto, msg) {
       document.getElementById('btnConteudo').disabled = false;
       state._previewFullText = msg?.fullText || '';
@@ -1188,6 +1198,7 @@ async function executarConteudo({ aulas = null, refazer = false } = {}) {
   streamSSE(`/api/conteudo${query}`, {
     logPanel,
     resultEl: 'resultConteudo',
+    onRetomar: () => executarConteudo({ aulas, refazer }), // o servidor pula as aulas já completas
     onDone(_texto, msg) {
       document.getElementById('btnConteudo').disabled = false;
       renderEstadosAulas(msg?.estadoAulas, msg?.incompletas);
@@ -1218,15 +1229,30 @@ async function executarConteudo({ aulas = null, refazer = false } = {}) {
   });
 }
 
+/**
+ * Abre o modal de escolha da aula a simular na prévia, com a lista de `GET /api/aulas`.
+ * Com exatamente uma aula, segue direto para ela; sem nenhuma aula (lista vazia ou falha
+ * de rede), avisa o usuário e não inicia geração alguma.
+ * @param {function(number): void} onSelect - Recebe o índice 0-based da aula escolhida.
+ * @returns {Promise<void>}
+ * @example
+ * abrirModalSelecionarAula((idx) => executarPreview(idx));
+ */
 async function abrirModalSelecionarAula(onSelect) {
   let aulas = [];
   try {
     const r = await fetch('/api/aulas');
     const data = await r.json();
     aulas = data.aulas || [];
-  } catch { /* ignora erro de rede */ }
+  } catch { /* lista vazia: tratada como falha logo abaixo */ }
 
-  if (aulas.length <= 1) {
+  // Lista vazia é falha, não "uma aula": seguir com o índice 0 geraria a aula 1 sem
+  // o usuário ter escolhido nada e sem nenhum aviso na tela.
+  if (!aulas.length) {
+    alert('Não foi possível obter a lista de aulas do projeto. Verifique se a Etapa 4 (plano de aula) foi concluída e tente de novo.');
+    return;
+  }
+  if (aulas.length === 1) {
     onSelect(0);
     return;
   }
@@ -1459,6 +1485,9 @@ document.getElementById('btnAplicarMelhorias').addEventListener('click', () => {
   streamSSE('/api/aplicar-melhorias/confirmar', {
     logPanel,
     resultEl: 'resultMelhoria',
+    // `onError` já reabilitou o botão quando a retomada roda; o clique refaz a etapa
+    // inteira, inclusive os resets de tela deste mesmo handler.
+    onRetomar: () => document.getElementById('btnAplicarMelhorias').click(),
     onDone(_texto, msg) {
       document.getElementById('melhoriaActions').style.display = 'flex';
       document.getElementById('btnAplicarMelhorias').disabled = false;

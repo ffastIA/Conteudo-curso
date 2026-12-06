@@ -417,6 +417,73 @@ describe('orientações do instrutor', () => {
       expect(chamada.messages[1].content).not.toContain('## Orientações do Instrutor');
     }
   });
+
+  test('o bloco entra uma única vez por prompt e declara escopo de aula', async () => {
+    const ag = await sessaoComPlano();
+    OpenAI.__setResponses([ROTEIRO, SEC1, SEC2, SEC3]);
+    await sse(ag, '/api/conteudo');
+    for (const chamada of chamadas().slice(1)) {
+      const user = chamada.messages[1].content;
+      expect(user.split('## Orientações do Instrutor')).toHaveLength(2);
+      expect(user).toContain('Estas orientações descrevem a AULA COMPLETA');
+    }
+  });
+});
+
+// A seção é um subconjunto da aula: o prompt proíbe fechar a aula fora da síntese,
+// e o que o modelo escrever fora de escopo é removido mecanicamente (change
+// secao-como-parte-da-aula).
+describe('escopo dos fechamentos da aula', () => {
+  const DICA = '**💡 Dica de Ouro:** teste em partes.';
+  const VERIF = '**✅ Verificação de Aprendizagem:**\n1. O que é uma variável?\n2. Para que serve uma função?';
+  const PROX = '**📌 Na Próxima Aula:** veremos objetos.';
+  const comFechamentos = (titulo, n = 800) =>
+    `## ${titulo}\n\n${palavras(n)} fim.\n\n${DICA}\n\n${VERIF}\n\n${PROX}`;
+
+  test('o tipo planejado chega à skill da seção', async () => {
+    const ag = await sessaoComPlano();
+    const roteiro = JSON.stringify({ secoes: [
+      { titulo: 'Quadro Sinótico — Revisão da Aula Anterior', objetivo: 'Revisar', tipo: 'sinótico' },
+      { titulo: 'Variáveis em JavaScript', objetivo: 'Declarar variáveis', tipo: 'teorica' }
+    ] });
+    OpenAI.__setResponses([roteiro, sec('Quadro Sinótico — Revisão da Aula Anterior'), SEC1, SEC3]);
+    await sse(ag, '/api/conteudo');
+    const c = chamadas();
+    // curso de 1 aula: a 1ª é também a última, então o sinótico é descartado no parse
+    expect(c[1].messages[1].content).toContain('SEÇÃO A REDIGIR AGORA: "Variáveis em JavaScript"');
+    expect(c[1].messages[1].content).toContain('PROIBIDO NESTA SEÇÃO');
+  });
+
+  test('fechamentos fora de escopo são removidos do texto e o cliente é avisado', async () => {
+    const ag = await sessaoComPlano();
+    OpenAI.__setResponses([
+      ROTEIRO,
+      comFechamentos('Variáveis em JavaScript'),
+      comFechamentos('Funções em JavaScript'),
+      comFechamentos('Síntese', 400)
+    ]);
+
+    const eventos = await sse(ag, '/api/conteudo');
+
+    const texto = fs.readFileSync(txtAula(), 'utf-8');
+    // Dica de Ouro só na síntese; o curso tem 1 aula, logo a prévia da próxima some de tudo
+    expect(texto.match(/Dica de Ouro/g)).toHaveLength(1);
+    expect(texto).not.toContain('Na Próxima Aula');
+    // a Verificação continua em todas as três seções
+    expect(texto.match(/Verificação de Aprendizagem/g)).toHaveLength(3);
+    expect(texto.indexOf('Dica de Ouro')).toBeGreaterThan(texto.indexOf('## Síntese'));
+
+    const aviso = eventos.find(e => e.type === 'warning' && /fora de escopo/.test(e.message || ''));
+    expect(aviso).toBeDefined();
+    expect(aviso.message).toContain('Variáveis em JavaScript');
+  });
+
+  test('sem violação, nenhum aviso de escopo é emitido', async () => {
+    const ag = await sessaoComPlano();
+    OpenAI.__setResponses([ROTEIRO, SEC1, SEC2, SEC3]);
+    const eventos = await sse(ag, '/api/conteudo');
+    expect(eventos.find(e => e.type === 'warning' && /fora de escopo/.test(e.message || ''))).toBeUndefined();
+  });
 });
 
 describe('preview de aula (GET /api/conteudo?preview=1)', () => {
@@ -550,6 +617,64 @@ describe('GET /api/aulas', () => {
   });
 });
 
+describe('estabilidade do plano de aulas', () => {
+  // CONFIG tem carga 1h e duração 60 min: numAulasEsperado = 1. Um plano com 3 aulas
+  // é legítimo (a fórmula é um mínimo) e não pode ser replanejado a cada requisição.
+  async function sessaoComTresAulas() {
+    const ag = request.agent(app);
+    await ag.post('/api/config').send(CONFIG);
+    fs.mkdirSync(SCR, { recursive: true });
+    fs.writeFileSync(path.join(SCR, 'projeto.json'), JSON.stringify({
+      config: CONFIG,
+      aulas: [
+        { titulo: 'Aula A', modulo: 'Módulo 1', objetivos: 'Objetivo A' },
+        { titulo: 'Aula B', modulo: 'Módulo 1', objetivos: 'Objetivo B' },
+        { titulo: 'Aula C', modulo: 'Módulo 2', objetivos: 'Objetivo C' }
+      ]
+    }), 'utf-8');
+    await ag.get('/api/aulas'); // restauração lazy popula sess.aulas
+    return ag;
+  }
+
+  test('plano com mais aulas que a fórmula não é replanejado e o índice escolhido vale', async () => {
+    const ag = await sessaoComTresAulas();
+    OpenAI.__setResponses([ROTEIRO, SEC1, SEC2, SEC3]);
+
+    const eventos = await sse(ag, '/api/conteudo?preview=1&aulaIdx=2');
+
+    expect(eventos.find(e => e.type === 'error')).toBeUndefined();
+    expect(eventos.find(e => e.type === 'done')?.preview).toBe(true);
+    const texto = eventos.filter(e => e.type === 'token').map(e => e.text).join('');
+    expect(texto).toContain('# Aula 3: Aula C');
+  });
+
+  test('preview sem plano de aulas responde error sem chamar a IA', async () => {
+    const ag = request.agent(app);
+    await ag.post('/api/config').send(CONFIG);
+
+    const eventos = await sse(ag, '/api/conteudo?preview=1&aulaIdx=0');
+
+    expect(eventos.find(e => e.type === 'done')).toBeUndefined();
+    expect(eventos.find(e => e.type === 'error')?.message).toMatch(/plano de aulas/i);
+    expect(chamadas()).toHaveLength(0);
+  });
+
+  test('saveProject preserva as aulas do projeto.json quando a sessão está sem aulas', async () => {
+    const ag = request.agent(app);
+    await ag.post('/api/config').send(CONFIG);
+    fs.mkdirSync(SCR, { recursive: true });
+    fs.writeFileSync(path.join(SCR, 'projeto.json'), JSON.stringify({
+      config: CONFIG,
+      aulas: [{ titulo: 'Aula A' }, { titulo: 'Aula B' }]
+    }), 'utf-8');
+
+    await ag.post('/api/orientacoes').send({ orientacoes: 'Outro texto' });
+
+    expect(projeto().aulas).toHaveLength(2);
+    expect(projeto().config.orientacoes).toBe('Outro texto');
+  });
+});
+
 describe('preview com aulaIdx (GET /api/conteudo?preview=1&aulaIdx=N)', () => {
   test('preview com aulaIdx=0 funciona igual ao preview padrão', async () => {
     const ag = await sessaoComPlano();
@@ -563,15 +688,52 @@ describe('preview com aulaIdx (GET /api/conteudo?preview=1&aulaIdx=N)', () => {
     expect(typeof done.fullText).toBe('string');
   });
 
-  test('aulaIdx fora do range usa aula 0 sem erro', async () => {
+  test('aulaIdx fora do range responde error em vez de gerar a aula 1', async () => {
     const ag = await sessaoComPlano();
     OpenAI.__setResponses([ROTEIRO, SEC1, SEC2, SEC3]);
 
     const eventos = await sse(ag, '/api/conteudo?preview=1&aulaIdx=999');
 
+    expect(eventos.find(e => e.type === 'done')).toBeUndefined();
+    const erro = eventos.find(e => e.type === 'error');
+    expect(erro).toBeDefined();
+    expect(erro.message).toMatch(/não existe mais no plano/i);
+  });
+
+  test('aulaIdx não numérico responde error', async () => {
+    const ag = await sessaoComPlano();
+    OpenAI.__setResponses([ROTEIRO, SEC1, SEC2, SEC3]);
+
+    const eventos = await sse(ag, '/api/conteudo?preview=1&aulaIdx=abc');
+
+    expect(eventos.find(e => e.type === 'done')).toBeUndefined();
+    expect(eventos.find(e => e.type === 'error')).toBeDefined();
+  });
+
+  test('preview sem aulaIdx continua usando a aula 1', async () => {
+    const ag = await sessaoComPlano();
+    OpenAI.__setResponses([ROTEIRO, SEC1, SEC2, SEC3]);
+
+    const eventos = await sse(ag, '/api/conteudo?preview=1');
+
     const done = eventos.find(e => e.type === 'done');
     expect(done).toBeDefined();
     expect(done.preview).toBe(true);
+  });
+
+  test('preview concluído libera o disjuntor pendente e as liberações da rodada', async () => {
+    const ag = await sessaoComPlano();
+    OpenAI.__setResponses([ROTEIRO, SEC1, SEC2, SEC3]);
+
+    const eventos = await sse(ag, '/api/conteudo?preview=1&aulaIdx=0');
+
+    expect(eventos.find(e => e.type === 'done')).toBeDefined();
+    // uso.json só existe se a governança gravou algo; em ambos os casos o disjuntor
+    // não pode ficar pendente depois de um preview concluído.
+    const usoPath = path.join(SCR, 'uso.json');
+    const uso = fs.existsSync(usoPath) ? JSON.parse(fs.readFileSync(usoPath, 'utf-8')) : {};
+    expect(uso.disjuntor ?? null).toBeNull();
+    expect(uso.liberadas ?? {}).toEqual({});
   });
 
   test('aulaIdx é ignorado sem preview=1', async () => {

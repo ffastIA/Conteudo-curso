@@ -1696,7 +1696,10 @@ function saveProject(sess, stageInfo = null) {
   projeto.config = sess.config;
   projeto.bncc = sess.bncc || { ativo: false, publico: null, nivel: null, itens: [] };
   projeto.metodologia = sess.metodologia || '';
-  projeto.aulas = sess.aulas || [];
+  // Só sobrescreve as aulas do disco quando a sessão realmente tem alguma: rotas sem
+  // relação com o plano chamam saveProject antes da restauração lazy e apagariam a lista.
+  if (sess.aulas?.length) projeto.aulas = sess.aulas;
+  else projeto.aulas = projeto.aulas || [];
   projeto.inputs = sess.inputs || {};
   // Estado de completude do conteúdo por aula (completa | curta | incompleta);
   // ausente em projetos antigos = completa.
@@ -4193,6 +4196,11 @@ function comTituloDaSecao(texto, titulo) {
  * Gera o conteúdo de uma aula em duas passadas: roteiro (JSON com seções e metas de
  * palavras) e depois cada seção em sua própria chamada, expandindo as que ficam
  * curtas. Verifica a completude ao final (`conteudo-secoes.verificarCompletude`).
+ *
+ * A seção é um subconjunto da aula, não uma aula menor: o `tipo` planejado no roteiro
+ * é propagado à skill (é ele que define o formato e os fechamentos permitidos) e
+ * `conteudo-secoes.limparFechamentosForaDeEscopo` remove, antes e depois da expansão,
+ * o que o modelo tiver escrito fora de escopo — avisando o cliente por evento `warning`.
  * @param {Object} dados - `res`, `sess`, `client`, `ctxSkill` (contexto comum da skill),
  *   `aula` e `metaPalavrasAula`.
  * @returns {Promise<Object>} Texto da aula, seções e resultado da verificação de completude.
@@ -4210,12 +4218,14 @@ async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalav
       messages: [{ role: 'system', content: sk.system }, { role: 'user', content: sk.user }]
     }, { signal: combineSignals(client.signal, makeAbortSignal(60_000)) }, { nome: 'conteudo.roteiro-aula', tentativa });
     addUsage(comp.usage, sess);
-    plano = conteudoSecoes.parseRoteiroAula(comp.choices[0]?.message?.content);
+    plano = conteudoSecoes.parseRoteiroAula(comp.choices[0]?.message?.content, { primeiraAula: i === 0 });
   }
   if (!plano) return null;
 
   const metas = conteudoSecoes.distribuirMetaPalavras(metaPalavrasAula, plano);
-  const secoes = plano.map((s, n) => ({ titulo: s.titulo, objetivo: s.objetivo, meta: metas[n], texto: '', truncada: false }));
+  // `tipo` precisa chegar à skill: é ele que define o formato da seção e quais
+  // elementos de fechamento ela pode ter (sem ele, toda seção vira "síntese da aula").
+  const secoes = plano.map((s, n) => ({ titulo: s.titulo, objetivo: s.objetivo, tipo: s.tipo, meta: metas[n], texto: '', truncada: false }));
   const titulos = secoes.map(s => s.titulo);
   let tokens = 0;
   let continuacoes = 0;
@@ -4238,6 +4248,12 @@ async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalav
     }
     observabilidade.definirContexto({ secao: undefined });
 
+    // Garantia mecânica do escopo: o prompt proíbe fechar a aula fora da síntese, mas o
+    // modelo pode desobedecer. Limpar ANTES da verificação dá à passada de expansão a
+    // chance de recompor a seção, em vez de marcá-la curta por efeito da própria limpeza.
+    const ultimaAula = typeof ctxSkill.total === 'number' && i >= ctxSkill.total - 1;
+    const removidos = [...conteudoSecoes.limparFechamentosForaDeEscopo(secoes, { ultimaAula }).removidos];
+
     // Passada de expansão: refaz só as seções abaixo de 80% da meta.
     // (Aula já incompleta — truncada ou com seção ausente — não gasta chamadas expandindo.)
     verificacao = conteudoSecoes.verificarCompletude({ secoes });
@@ -4248,7 +4264,8 @@ async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalav
       send(res, { type: 'progress', message: `Aula ${i + 1}: expandindo a seção curta "${titulo}"...` });
       const sk = skills.expandirSecaoSkill({
         secao: s, textoAtual: s.texto, metaPalavras: s.meta, palavrasAtuais: conteudoSecoes.contarPalavras(s.texto),
-        aulaTitulo: aula.titulo, nivel: ctxSkill.nivel, metodologia: ctxSkill.metodologia, bnccContext: ctxSkill.bnccContext
+        aulaTitulo: aula.titulo, nivel: ctxSkill.nivel, metodologia: ctxSkill.metodologia, bnccContext: ctxSkill.bnccContext,
+        orientacoes: ctxSkill.orientacoes, index: ctxSkill.index, total: ctxSkill.total
       });
       observabilidade.definirContexto({ secao: titulo });
       const comp = await chamarOpenAI('chat', {
@@ -4264,6 +4281,14 @@ async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalav
       }
     }
     observabilidade.definirContexto({ secao: undefined });
+    // De novo depois da expansão: a reescrita pode reintroduzir o que foi removido.
+    removidos.push(...conteudoSecoes.limparFechamentosForaDeEscopo(secoes, { ultimaAula }).removidos);
+    if (removidos.length) {
+      const detalhe = removidos.map(r => `"${r.bloco}" em "${r.titulo}"`).join('; ');
+      const aviso = `Aula ${i + 1}: ${removidos.length} bloco(s) de fechamento fora de escopo removido(s) — ${detalhe}. Eles pertencem à seção de Síntese da aula.`;
+      send(res, { type: 'warning', message: aviso });
+      logger.warn(`[conteudo] ${aviso}`);
+    }
     verificacao = conteudoSecoes.verificarCompletude({ secoes });
   } catch (err) {
     // Pausa por orçamento ou disjuntor no meio da aula: o que já foi escrito vai para o .partial (nunca para o oficial).
@@ -4346,6 +4371,9 @@ function parseAulasAlvo(valor, total) {
 // refazer aulas marcadas incompletas. Uma aula incompleta nunca é gravada como
 // pronta: o texto parcial vai para aulaNN_conteudo.partial.txt e a Etapa 5 fica
 // bloqueada (evento `done` traz `incompletas`; rotas dependentes respondem erro).
+// `?preview=1&aulaIdx=N` simula uma aula sem persistir nada: usa o plano de aulas como
+// está (nunca replaneja, para o índice N continuar valendo o que o modal mostrou) e
+// responde `error` se N estiver fora do intervalo ou se não houver plano.
 app.get('/api/conteudo', async (req, res) => {
   const sess = getSession(req, res);
   if (exigePesquisaModulos(sess)) {
@@ -4363,8 +4391,25 @@ app.get('/api/conteudo', async (req, res) => {
   const planoEnsino = sess.planoEnsino || readMemory(sess, 'plano_de_ensino');
   const planoAula = sess.planoAula || readMemory(sess, 'plano_de_aula');
 
+  const preview = req.query.preview === '1';
+
   try {
-    let aulas = (sess.aulas && sess.aulas.length === numAulasEsperado) ? sess.aulas : await planLessons(sess, planoEnsino, msg => send(res, { type: 'progress', message: msg }), client.signal);
+    // Um plano com MAIS aulas que a fórmula é válido (`numAulasEsperado` é um mínimo
+    // estimado): replanejar nesse caso nunca converge, gasta uma chamada de LLM por
+    // requisição e, como planLessons é não-determinístico, muda os índices entre o
+    // modal de seleção e esta requisição. O preview nunca replaneja, pelo mesmo motivo.
+    let aulas;
+    if (sess.aulas?.length >= numAulasEsperado) {
+      aulas = sess.aulas;
+    } else if (preview) {
+      if (!sess.aulas?.length) {
+        send(res, { type: 'error', message: 'O plano de aulas ainda não foi gerado — conclua a Etapa 4 antes de pré-visualizar.' });
+        return;
+      }
+      aulas = sess.aulas;
+    } else {
+      aulas = await planLessons(sess, planoEnsino, msg => send(res, { type: 'progress', message: msg }), client.signal);
+    }
     sess.aulas = aulas;
 
     // Enforcement: se o LLM retornou MENOS aulas que numAulasEsperado, expande mecanicamente
@@ -4387,7 +4432,6 @@ app.get('/api/conteudo', async (req, res) => {
 
     let alvo = parseAulasAlvo(req.query.aulas, aulas.length);
     const refazer = req.query.refazer === '1';
-    const preview = req.query.preview === '1';
     // Restaura estadoAulas do projeto.json após restart do servidor (sessão em memória vazia).
     if (!preview && !refazer && (!sess.estadoAulas || !Object.keys(sess.estadoAulas).length) && sess.config?.nome) {
       try {
@@ -4397,9 +4441,20 @@ app.get('/api/conteudo', async (req, res) => {
     }
     if (!preview && alvo) restoreConteudoPorAula(sess); // preserva o conteúdo já gravado das demais aulas
     if (preview) {
-      const aulaIdxParam = parseInt(req.query.aulaIdx, 10);
-      const aulaIdx = Number.isFinite(aulaIdxParam) && aulaIdxParam >= 0 && aulaIdxParam < aulas.length
-        ? aulaIdxParam : 0;
+      // Índice fora do intervalo nunca vira aula 1 em silêncio: significa que a lista
+      // mudou desde que o modal a exibiu, e o usuário precisa escolher de novo.
+      const bruto = req.query.aulaIdx;
+      let aulaIdx = 0;
+      if (bruto !== undefined && bruto !== '') {
+        aulaIdx = parseInt(bruto, 10);
+        if (!Number.isInteger(aulaIdx) || aulaIdx < 0 || aulaIdx >= aulas.length) {
+          send(res, {
+            type: 'error',
+            message: `A aula escolhida não existe mais no plano (${aulas.length} aula(s) disponível(is)). Abra a seleção de novo e escolha outra aula.`
+          });
+          return;
+        }
+      }
       alvo = new Set([aulaIdx]); // preview: apenas a aula escolhida, sem persistência
     }
     if (refazer) sess.estadoAulas = {};
@@ -4591,6 +4646,10 @@ app.get('/api/conteudo', async (req, res) => {
 
     if (preview) {
       const previewIdx = [...alvo][0] ?? 0;
+      // Libera o disjuntor como no fim da geração completa: o preview atingiu o objetivo
+      // da rodada e não deve bloquear a geração seguinte.
+      if (sess.uso?.disjuntor) { sess.uso.disjuntor = null; governanca.gravarUso(sess); }
+      governanca.limparLiberadas(sess); // a liberação por unidade vale só para a rodada
       send(res, { type: 'done', preview: true, fullText: resultados[previewIdx]?.texto ?? '' });
       return;
     }
@@ -4607,6 +4666,7 @@ app.get('/api/conteudo', async (req, res) => {
     saveProject(sess);
     // Libera disjuntor ao concluir geração: o objetivo foi atingido; não deve bloquear rodadas futuras.
     if (sess.uso?.disjuntor) { sess.uso.disjuntor = null; governanca.gravarUso(sess); }
+    governanca.limparLiberadas(sess); // a liberação por unidade vale só para a rodada
 
     const incompletas = aulasIncompletas(sess);
     const estadoAulas = Object.fromEntries(Object.entries(sess.estadoAulas).map(([k, v]) => [k, { estado: v.estado, palavras: v.palavras }]));

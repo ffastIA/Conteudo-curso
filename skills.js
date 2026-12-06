@@ -17,6 +17,9 @@
 // Modelos centralizados em config/modelos.js (OPENAI_RESEARCH_MODEL,
 // OPENAI_CONTENT_MODEL, OPENAI_ECONOMY_MODEL), lidos na hora da chamada.
 const { MODEL_RESEARCH, MODEL_ECONOMY, modeloPesquisa, modeloEconomia, modeloConteudo } = require('./config/modelos');
+// Fonte única do tipo da seção (`sinótico` | `sintese` | `conteudo`). O módulo é puro
+// e não importa `skills.js`, então não há ciclo.
+const { tipoDaSecao } = require('./conteudo-secoes');
 
 /**
  * Definição de uma chamada ao LLM, devolvida por todas as skills.
@@ -60,11 +63,27 @@ function pedagCtxBlock(metodologia, bnccContext) {
 
 /**
  * Bloco "## Orientações do Instrutor" com instruções livres do usuário.
+ *
+ * As orientações descrevem a AULA inteira, mas a geração por seções remonta o prompt
+ * a cada chamada — sem a nota de escopo, uma instrução como "termine com uma dica"
+ * seria executada uma vez por seção. A nota é igual em todas as seções da mesma aula,
+ * portanto não quebra o prefixo estável do prompt (cache da OpenAI).
  * @param {?string} orientacoes
+ * @param {Object} [opcoes]
+ * @param {('aula'|'secao')} [opcoes.escopo='aula'] - `'secao'` acrescenta a nota de que
+ *   as orientações valem para a aula completa, não para a seção isolada.
  * @returns {string} Bloco, ou `''`.
+ * @example
+ * orientacoesBlock(texto, { escopo: 'secao' });
  */
-function orientacoesBlock(orientacoes) {
-  return orientacoes ? `\n\n## Orientações do Instrutor\n${orientacoes}` : '';
+function orientacoesBlock(orientacoes, { escopo = 'aula' } = {}) {
+  if (!orientacoes) return '';
+  const nota = escopo === 'secao'
+    ? '\n\n(Estas orientações descrevem a AULA COMPLETA, não esta seção isolada. Qualquer ' +
+      'elemento de abertura ou de fechamento pedido acima aparece UMA ÚNICA VEZ na aula, ' +
+      'na seção indicada em "## Elementos Estruturais Obrigatórios".)'
+    : '';
+  return `\n\n## Orientações do Instrutor\n${orientacoes}${nota}`;
 }
 
 /**
@@ -73,46 +92,59 @@ function orientacoesBlock(orientacoes) {
  * pelo usuário no campo de orientações (ex.: "dica de ouro"). Avaliação, prévia
  * e quadro sinótico são estruturais e ficam em {@link estruturaFixaBlock}.
  * @param {?string} orientacoes
- * @param {{tipo: (string|undefined)}|null} [secao] - Seção em curso; `null` para aula inteira (modo legado).
+ * @param {?{titulo: (string|undefined), tipo: (string|undefined)}} [secao] - Seção em curso;
+ *   `null` para aula inteira (modo legado). O tipo é resolvido por `tipoDaSecao`.
  * @returns {string} Bloco de regras, ou `''` sem keywords relevantes.
  */
 function orientacoesRegras(orientacoes, secao = null) {
   if (!orientacoes) return '';
-  const tipo = secao?.tipo ?? null;
-  const síntese = tipo === 'sintese' || tipo === null;
+  const tipo = secao === null ? 'aula' : tipoDaSecao(secao);
+  const fechaAula = tipo === 'aula' || tipo === 'sintese';
   const regras = [];
   if (/dica de ouro/i.test(orientacoes)) {
-    if (síntese)
+    if (fechaAula)
       regras.push('- OBRIGATÓRIO: finalize esta seção com "**💡 Dica de Ouro:**"');
     else
-      regras.push('- PROIBIDO NESTA SEÇÃO: NÃO inclua "💡 Dica de Ouro" — aparece APENAS na última seção da aula');
+      regras.push('- PROIBIDO NESTA SEÇÃO: NÃO inclua "💡 Dica de Ouro" — aparece APENAS na seção de Síntese da aula');
   }
   if (!regras.length) return '';
   return `\n\n## Regras das Orientações do Instrutor\n${regras.join('\n')}`;
 }
 
 /**
- * Elementos estruturais obrigatórios de toda geração de seção, independente
- * das orientações do usuário: avaliação ao final de cada seção e prévia da
- * próxima aula na Síntese (exceto na última aula do curso).
- * @param {{index: (number|undefined), total: (number|undefined)}} ctx - Contexto da aula; `index` e `total` definem posição no curso.
- * @param {{tipo: (string|undefined)}|null} [secao] - Seção em curso; `null` para aula inteira (modo legado).
+ * Elementos estruturais obrigatórios da geração, por tipo de seção. A aula é a
+ * unidade didática e a seção é um subconjunto dela: a avaliação fecha a SEÇÃO e vai
+ * em todas as seções de conteúdo; a Dica de Ouro e a prévia fecham a AULA e só cabem
+ * na Síntese; o quadro sinótico não leva nenhum dos três.
+ *
+ * O tipo vem de `tipoDaSecao` e nunca é nulo — tipo ausente significa seção de
+ * conteúdo. O caso "aula inteira" (modo legado `CONTEUDO_MODO=unico`) é declarado
+ * pelo chamador com `secao = null`.
+ * @param {{index: (number|undefined), total: (number|undefined)}} ctx - Contexto da aula;
+ *   `index` e `total` definem a posição no curso (a última aula não anuncia a próxima).
+ * @param {?{titulo: (string|undefined), tipo: (string|undefined)}} [secao] - Seção em curso;
+ *   `null` para aula inteira (modo legado).
  * @returns {string} Bloco de regras estruturais fixas.
+ * @example
+ * estruturaFixaBlock({ index: 6, total: 10 }, { titulo: 'Loops', tipo: 'conteudo' });
  */
 function estruturaFixaBlock(ctx, secao = null) {
-  const tipo = secao?.tipo ?? null;
-  const sinótico = tipo === 'sinótico';
-  const síntese = tipo === 'sintese' || tipo === null;
+  const tipo = secao === null ? 'aula' : tipoDaSecao(secao);
+  const fechaAula = tipo === 'aula' || tipo === 'sintese';
   const isÚltima = typeof ctx?.index === 'number' && typeof ctx?.total === 'number'
     && ctx.index >= ctx.total - 1;
   const regras = [];
-  if (!sinótico)
-    regras.push('- OBRIGATÓRIO: ao final desta seção, inclua "**✅ Verificação de Aprendizagem:**" com 2 perguntas de múltipla escolha ou reflexão');
-  if (síntese && !isÚltima)
-    regras.push('- OBRIGATÓRIO: encerre com "**📌 Na Próxima Aula:**" resumindo o que será visto na aula seguinte');
-  else if (síntese && isÚltima)
-    regras.push('- ATENÇÃO: esta é a última aula do curso — NÃO inclua "📌 Na Próxima Aula"');
-  if (!regras.length) return '';
+  if (tipo === 'sinótico') {
+    regras.push('- Esta é a seção de revisão da aula anterior: NÃO inclua "✅ Verificação de Aprendizagem", "💡 Dica de Ouro" nem "📌 Na Próxima Aula"');
+  } else {
+    regras.push('- OBRIGATÓRIO: ao final desta seção, inclua "**✅ Verificação de Aprendizagem:**" com 2 perguntas de múltipla escolha ou reflexão sobre o conteúdo DESTA seção');
+    if (fechaAula && !isÚltima)
+      regras.push('- OBRIGATÓRIO: encerre com "**📌 Na Próxima Aula:**" resumindo o que será visto na PRÓXIMA AULA do curso (consulte o "Mapa das demais aulas"), nunca na próxima seção');
+    else if (fechaAula && isÚltima)
+      regras.push('- ATENÇÃO: esta é a última aula do curso — NÃO inclua "📌 Na Próxima Aula"');
+    else
+      regras.push('- PROIBIDO NESTA SEÇÃO: NÃO inclua "📌 Na Próxima Aula", "💡 Dica de Ouro", síntese ou conclusão da aula — isso pertence à seção de Síntese, que vem depois');
+  }
   return `\n\n## Elementos Estruturais Obrigatórios\n${regras.join('\n')}`;
 }
 
@@ -806,8 +838,24 @@ const roteiroAulaSkill = ({ metaPalavras, ...ctx }) => ({
 });
 
 /**
+ * Enquadramento fixo da 2ª passada: a aula é a unidade didática e a seção é um
+ * subconjunto dela. Sem isso o modelo escreve cada seção como se fosse uma aula
+ * independente — abrindo com recapitulação e fechando com prévia da "próxima aula",
+ * que na verdade é a próxima seção. Texto invariante dentro da aula, por isso fica no
+ * prefixo estável do prompt (cache de prompt da OpenAI).
+ * @type {string}
+ */
+const ESCOPO_DA_SECAO =
+  '\nESCOPO DESTA CHAMADA: você está redigindo UMA seção de uma aula contínua. A AULA é a ' +
+  'unidade didática; a seção é uma parte dela, e o leitor lê todas em sequência.\n' +
+  '- NÃO recapitule a aula anterior: isso é feito uma única vez, na seção de Quadro Sinótico.\n' +
+  '- NÃO apresente nem encerre a aula, e NÃO anuncie a próxima aula: o fechamento pertence à seção de Síntese.\n' +
+  '- Continue de onde as seções anteriores pararam; não redefina conceitos já definidos nelas.\n';
+
+/**
  * Etapa 5, 2ª passada — redige uma seção da aula, com o dossiê de fontes e um teto de
- * saída por seção (não por aula inteira).
+ * saída por seção (não por aula inteira). O tipo da seção (`sinótico`, `sintese` ou
+ * `conteudo`) governa o formato e os elementos de fechamento permitidos.
  * @param {Object} dados
  * @param {{titulo: string, objetivo: string, tipo: string}} dados.secao - Seção a escrever.
  * @param {Object[]} dados.secoesPlanejadas - Todas as seções do roteiro.
@@ -816,8 +864,9 @@ const roteiroAulaSkill = ({ metaPalavras, ...ctx }) => ({
  * @returns {Skill}
  */
 const secaoConteudoSkill = ({ secao, secoesPlanejadas, resumoEscritas, metaPalavras, ...ctx }) => {
-  const sintese = /s[ií]ntese/i.test(secao.titulo);
-  const sinótico = secao.tipo === 'sinótico';
+  const tipo = tipoDaSecao(secao);
+  const sintese = tipo === 'sintese';
+  const sinótico = tipo === 'sinótico';
   return {
     model: modeloConteudo(),
     system:
@@ -829,14 +878,14 @@ const secaoConteudoSkill = ({ secao, secoesPlanejadas, resumoEscritas, metaPalav
       // Prefixo estável (igual em todas as seções da aula, para o cache de prompt da OpenAI): contexto da aula,
       // seções planejadas, dossiê, nível e contexto pedagógico. O variável (resumo, seção atual) vem por último.
       `Redija UMA seção do material de apoio técnico desta aula.\n\n${contextoAulaConteudo(ctx)}\n` +
-      `Seções planejadas para a aula (na ordem):\n${secoesPlanejadas.map((t, n) => `${n + 1}. ${t}`).join('\n')}` +
+      `Seções planejadas para a aula (na ordem):\n${secoesPlanejadas.map((t, n) => `${n + 1}. ${t}`).join('\n')}\n` +
+      ESCOPO_DA_SECAO +
       (ctx.pesquisaBloco || '') +
       nivelBlock(ctx.nivel) +
-      pedagCtxBlock(ctx.metodologia, ctx.bnccContext) + orientacoesBlock(ctx.orientacoes) + `\n\n` +
+      pedagCtxBlock(ctx.metodologia, ctx.bnccContext) + orientacoesBlock(ctx.orientacoes, { escopo: 'secao' }) + `\n\n` +
       `Resumo das seções já escritas (não repita o que já foi dito):\n${resumoEscritas || 'nenhuma — esta é a primeira seção'}\n\n` +
       `SEÇÃO A REDIGIR AGORA: "${secao.titulo}"${secao.objetivo ? ` — ${secao.objetivo}` : ''}\n` +
       `Meta: cerca de ${metaPalavras} palavras. Escreva a seção COMPLETA, sem interrompê-la, e não escreva outras seções.` +
-      orientacoesBlock(ctx.orientacoes) +
       orientacoesRegras(ctx.orientacoes, secao) +
       estruturaFixaBlock(ctx, secao) + `\n` +
       (ctx.pesquisaBloco && ctx.pesquisaBloco.includes('Regras de citação')
@@ -856,11 +905,14 @@ const secaoConteudoSkill = ({ secao, secoesPlanejadas, resumoEscritas, metaPalav
 
 /**
  * Expande uma seção que ficou abaixo da meta de palavras, sem repetir o que já existe.
+ * Recebe as mesmas regras de escopo da geração original para que a reescrita não perca
+ * nem invente elementos de fechamento da aula.
  * @param {Object} dados - `secao`, `textoAtual`, `metaPalavras`, `palavrasAtuais`, `aulaTitulo`,
- *   `nivel`, `metodologia`, `bnccContext` e `orientacoes`.
+ *   `nivel`, `metodologia`, `bnccContext`, `orientacoes` e a posição da aula no curso
+ *   (`index`, `total`).
  * @returns {Skill}
  */
-const expandirSecaoSkill = ({ secao, textoAtual, metaPalavras, palavrasAtuais, aulaTitulo, nivel, metodologia, bnccContext, orientacoes }) => ({
+const expandirSecaoSkill = ({ secao, textoAtual, metaPalavras, palavrasAtuais, aulaTitulo, nivel, metodologia, bnccContext, orientacoes, index, total }) => ({
   model: modeloConteudo(),
   system:
     'Você é um especialista técnico e educador. Aprofunde uma seção de material didático ' +
@@ -871,9 +923,12 @@ const expandirSecaoSkill = ({ secao, textoAtual, metaPalavras, palavrasAtuais, a
     `exemplos práticos adicionais, casos reais e erros comuns — mantendo o escopo, o título ` +
     `"## ${secao.titulo}" e as subseções existentes. Devolva a seção COMPLETA reescrita, sem comentários.\n\n` +
     `Seção atual:\n${textoAtual}` +
+    ESCOPO_DA_SECAO +
     nivelBlock(nivel) +
     pedagCtxBlock(metodologia, bnccContext) +
-    orientacoesBlock(orientacoes)
+    orientacoesBlock(orientacoes, { escopo: 'secao' }) +
+    orientacoesRegras(orientacoes, secao) +
+    estruturaFixaBlock({ index, total }, secao)
 });
 
 // ── Avaliação sobre o conteúdo integral (change avaliacao-conteudo-integral) ──

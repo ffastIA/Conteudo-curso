@@ -2,10 +2,30 @@
 
 const {
   contarPalavras, parseRoteiroAula, estimarMetaPalavrasAula, distribuirMetaPalavras,
-  verificarCompletude, caudaAberta, blocoDeCodigoAberto
+  verificarCompletude, caudaAberta, blocoDeCodigoAberto,
+  tipoDaSecao, limparFechamentosForaDeEscopo
 } = require('../../conteudo-secoes');
 
 const palavras = (n, p = 'palavra') => Array.from({ length: n }, () => p).join(' ');
+
+describe('tipoDaSecao', () => {
+  test.each([
+    ['tipo explícito sinótico', { titulo: 'Quadro Sinótico', tipo: 'sinótico' }, 'sinótico'],
+    ['tipo explícito síntese', { titulo: 'Fechamento', tipo: 'sintese' }, 'sintese'],
+    ['tipo com caixa e acento diferentes', { titulo: 'Fechamento', tipo: 'SINTESE' }, 'sintese'],
+    ['tipo ausente, deduzido do título', { titulo: 'Síntese da Aula' }, 'sintese'],
+    ['tipo fora do enum cai no título', { titulo: 'Quadro Sinótico — Revisão da Aula Anterior', tipo: 'teorica' }, 'sinótico'],
+    ['seção comum com tipo', { titulo: 'Fundamentos da Lógica', tipo: 'teorica' }, 'conteudo'],
+    ['seção comum sem tipo', { titulo: 'Fundamentos da Lógica' }, 'conteudo']
+  ])('%s', (_nome, secao, esperado) => {
+    expect(tipoDaSecao(secao)).toBe(esperado);
+  });
+
+  test('tipo ausente nunca vira síntese (regressão: toda seção fechava a aula)', () => {
+    expect(tipoDaSecao({ titulo: 'Criação de Algoritmos Simples' })).toBe('conteudo');
+    expect(tipoDaSecao({})).toBe('conteudo');
+  });
+});
 
 describe('parseRoteiroAula', () => {
   test('lê o JSON de seções e garante a síntese por último', () => {
@@ -36,6 +56,114 @@ describe('parseRoteiroAula', () => {
     ['vazio', '']
   ])('inválido (%s) devolve null', (_nome, entrada) => {
     expect(parseRoteiroAula(entrada)).toBeNull();
+  });
+
+  test('normaliza o tipo de cada seção devolvida', () => {
+    const r = parseRoteiroAula(JSON.stringify({ secoes: [
+      { titulo: 'Variáveis e tipos', tipo: 'teorica' },
+      { titulo: 'Fechamento da aula', tipo: 'SINTESE' }
+    ] }));
+    expect(r.map(s => s.tipo)).toEqual(['conteudo', 'sintese']);
+  });
+
+  test('move o quadro sinótico para a primeira posição', () => {
+    const r = parseRoteiroAula(JSON.stringify({ secoes: [
+      { titulo: 'Variáveis e tipos', tipo: 'teorica' },
+      { titulo: 'Quadro Sinótico — Revisão da Aula Anterior', tipo: 'sinótico' },
+      { titulo: 'Funções', tipo: 'pratica' }
+    ] }));
+    expect(r.map(s => s.titulo)).toEqual([
+      'Quadro Sinótico — Revisão da Aula Anterior', 'Variáveis e tipos', 'Funções', 'Síntese'
+    ]);
+  });
+
+  test('descarta o quadro sinótico na primeira aula do curso', () => {
+    const r = parseRoteiroAula(JSON.stringify({ secoes: [
+      { titulo: 'Quadro Sinótico — Revisão da Aula Anterior', tipo: 'sinótico' },
+      { titulo: 'Variáveis e tipos', tipo: 'teorica' }
+    ] }), { primeiraAula: true });
+    expect(r.map(s => s.titulo)).toEqual(['Variáveis e tipos', 'Síntese']);
+  });
+
+  test('sem o parâmetro, o comportamento anterior é preservado', () => {
+    const r = parseRoteiroAula(JSON.stringify({ secoes: [
+      { titulo: 'Quadro Sinótico', tipo: 'sinótico' },
+      { titulo: 'Variáveis e tipos', tipo: 'teorica' }
+    ] }));
+    expect(r.map(s => s.titulo)).toEqual(['Quadro Sinótico', 'Variáveis e tipos', 'Síntese']);
+  });
+});
+
+describe('limparFechamentosForaDeEscopo', () => {
+  const secao = (titulo, tipo, corpo) => ({ titulo, tipo, texto: `## ${titulo}\n\n${corpo}` });
+  const DICA = '**💡 Dica de Ouro:** teste sempre em partes.';
+  const VERIF = '**✅ Verificação de Aprendizagem:**\n1. O que é um algoritmo?\n2. Para que serve um laço?';
+  const PROX = '**📌 Na Próxima Aula:** veremos funções.';
+  const comTudo = (titulo, tipo) => secao(titulo, tipo, `corpo da seção\n\n${DICA}\n\n${VERIF}\n\n${PROX}`);
+
+  test('seção de conteúdo perde Dica e Próxima Aula, mas mantém a Verificação', () => {
+    const secoes = [comTudo('Fundamentos', 'conteudo')];
+    const { removidos } = limparFechamentosForaDeEscopo(secoes);
+    expect(removidos.map(r => r.bloco)).toEqual(['💡 Dica de Ouro', '📌 Na Próxima Aula']);
+    expect(secoes[0].texto).toContain('✅ Verificação de Aprendizagem');
+    expect(secoes[0].texto).toContain('Para que serve um laço?');
+    expect(secoes[0].texto).not.toContain('Dica de Ouro');
+    expect(secoes[0].texto).not.toContain('Na Próxima Aula');
+  });
+
+  test('quadro sinótico perde os três blocos', () => {
+    const secoes = [comTudo('Quadro Sinótico', 'sinótico')];
+    const { removidos } = limparFechamentosForaDeEscopo(secoes);
+    expect(removidos).toHaveLength(3);
+    expect(secoes[0].texto).toBe('## Quadro Sinótico\n\ncorpo da seção');
+  });
+
+  test('síntese preserva os três blocos', () => {
+    const secoes = [comTudo('Síntese', 'sintese')];
+    const { removidos } = limparFechamentosForaDeEscopo(secoes);
+    expect(removidos).toEqual([]);
+    expect(secoes[0].texto).toContain('Dica de Ouro');
+    expect(secoes[0].texto).toContain('Na Próxima Aula');
+  });
+
+  test('na última aula do curso a síntese perde só a prévia', () => {
+    const secoes = [comTudo('Síntese', 'sintese')];
+    const { removidos } = limparFechamentosForaDeEscopo(secoes, { ultimaAula: true });
+    expect(removidos.map(r => r.bloco)).toEqual(['📌 Na Próxima Aula']);
+    expect(secoes[0].texto).toContain('Dica de Ouro');
+    expect(secoes[0].texto).toContain('Verificação de Aprendizagem');
+  });
+
+  test('é idempotente', () => {
+    const secoes = [comTudo('Fundamentos', 'conteudo'), comTudo('Síntese', 'sintese')];
+    limparFechamentosForaDeEscopo(secoes);
+    const antes = secoes.map(s => s.texto);
+    const { removidos } = limparFechamentosForaDeEscopo(secoes);
+    expect(removidos).toEqual([]);
+    expect(secoes.map(s => s.texto)).toEqual(antes);
+  });
+
+  test('reconhece variação de emoji, negrito e cabeçalho', () => {
+    const secoes = [
+      secao('A', 'conteudo', 'corpo\n\n🎯 Dica de Ouro: comente o código.'),
+      secao('B', 'conteudo', 'corpo\n\nDica de Ouro: sem emoji nenhum.'),
+      secao('C', 'conteudo', 'corpo\n\n### 📌 Na Próxima Aula\nveremos laços.')
+    ];
+    const { removidos } = limparFechamentosForaDeEscopo(secoes);
+    expect(removidos).toHaveLength(3);
+    expect(secoes.map(s => s.texto)).toEqual(['## A\n\ncorpo', '## B\n\ncorpo', '## C\n\ncorpo']);
+  });
+
+  test('não corta menção em texto corrido', () => {
+    const secoes = [secao('A', 'conteudo', 'Veremos na próxima aula o restante do assunto.')];
+    const { removidos } = limparFechamentosForaDeEscopo(secoes);
+    expect(removidos).toEqual([]);
+    expect(secoes[0].texto).toContain('na próxima aula o restante');
+  });
+
+  test('o tipo é deduzido quando o roteiro não o informa', () => {
+    const secoes = [{ titulo: 'Síntese da Aula', texto: `## Síntese da Aula\n\ncorpo\n\n${PROX}` }];
+    expect(limparFechamentosForaDeEscopo(secoes).removidos).toEqual([]);
   });
 });
 

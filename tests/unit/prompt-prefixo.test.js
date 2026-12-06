@@ -61,6 +61,83 @@ describe('secaoConteudoSkill', () => {
   });
 });
 
+// A aula é a unidade didática e a seção é um subconjunto dela (change
+// secao-como-parte-da-aula): abertura e fechamento pertencem à aula, não à seção.
+describe('escopo da seção dentro da aula', () => {
+  const sk = (secao, extra = {}) => skills.secaoConteudoSkill({
+    ...CTX, ...extra, secao, secoesPlanejadas: PLANEJADAS, resumoEscritas: '', metaPalavras: 500
+  }).user;
+
+  test('toda seção declara que é parte de uma aula contínua', () => {
+    const u = sk({ titulo: 'Seção 1', tipo: 'conteudo' });
+    expect(u).toContain('ESCOPO DESTA CHAMADA');
+    expect(u).toContain('NÃO recapitule a aula anterior');
+    expect(u).toContain('NÃO apresente nem encerre a aula');
+  });
+
+  test('seção de conteúdo exige a Verificação e proíbe fechar a aula', () => {
+    const u = sk({ titulo: 'Seção 1', tipo: 'teorica' });
+    expect(u).toContain('✅ Verificação de Aprendizagem');
+    expect(u).toContain('PROIBIDO NESTA SEÇÃO');
+    expect(u).toContain('NÃO inclua "📌 Na Próxima Aula", "💡 Dica de Ouro"');
+  });
+
+  test('seção sem tipo não é tratada como síntese (regressão do tipo perdido)', () => {
+    const u = sk({ titulo: 'Criação de Algoritmos Simples' });
+    expect(u).toContain('PROIBIDO NESTA SEÇÃO');
+    expect(u).not.toContain('OBRIGATÓRIO: encerre com');
+  });
+
+  test('o quadro sinótico não leva fechamentos nem subseções técnicas', () => {
+    const u = sk({ titulo: 'Quadro Sinótico — Revisão da Aula Anterior', tipo: 'sinótico' });
+    expect(u).toContain('Apresente um quadro resumo dos conceitos-chave da aula anterior');
+    expect(u).not.toContain('### Fundamentação técnica');
+    expect(u).toContain('NÃO inclua "✅ Verificação de Aprendizagem", "💡 Dica de Ouro" nem "📌 Na Próxima Aula"');
+  });
+
+  test('a síntese encerra a aula e anuncia a PRÓXIMA AULA, não a próxima seção', () => {
+    const u = sk({ titulo: 'Síntese', tipo: 'sintese' });
+    expect(u).toContain('OBRIGATÓRIO: encerre com "**📌 Na Próxima Aula:**"');
+    expect(u).toContain('PRÓXIMA AULA do curso');
+    expect(u).toContain('nunca na próxima seção');
+  });
+
+  test('na última aula do curso a síntese não anuncia próxima aula', () => {
+    const u = sk({ titulo: 'Síntese', tipo: 'sintese' }, { index: 2, total: 3 });
+    expect(u).toContain('esta é a última aula do curso');
+    expect(u).not.toContain('OBRIGATÓRIO: encerre com');
+  });
+
+  test('as orientações entram uma única vez e declaram escopo de aula', () => {
+    const u = sk({ titulo: 'Seção 1', tipo: 'conteudo' }, { orientacoes: 'Use analogias e termine com uma Dica de Ouro' });
+    expect(u.split('## Orientações do Instrutor')).toHaveLength(2);
+    expect(u).toContain('Estas orientações descrevem a AULA COMPLETA');
+    expect(u).toContain('NÃO inclua "💡 Dica de Ouro" — aparece APENAS na seção de Síntese');
+  });
+
+  test('a mesma orientação vira obrigação na síntese', () => {
+    const u = sk({ titulo: 'Síntese', tipo: 'sintese' }, { orientacoes: 'termine com uma Dica de Ouro' });
+    expect(u).toContain('OBRIGATÓRIO: finalize esta seção com "**💡 Dica de Ouro:**"');
+  });
+
+  test('sem orientações, nenhum bloco nem nota de escopo é incluído', () => {
+    const u = sk({ titulo: 'Seção 1', tipo: 'conteudo' });
+    expect(u).not.toContain('## Orientações do Instrutor');
+    expect(u).not.toContain('AULA COMPLETA');
+  });
+
+  test('a expansão de seção curta carrega as mesmas regras de escopo', () => {
+    const u = skills.expandirSecaoSkill({
+      secao: { titulo: 'Seção 1', tipo: 'conteudo' }, textoAtual: 'TEXTO-ATUAL', metaPalavras: 500,
+      palavrasAtuais: 200, aulaTitulo: 'Aula Um', nivel: 'intermediario', metodologia: 'METODOLOGIA-ABP',
+      bnccContext: null, orientacoes: 'termine com uma Dica de Ouro', index: 0, total: 3
+    }).user;
+    expect(u).toContain('ESCOPO DESTA CHAMADA');
+    expect(u).toContain('PROIBIDO NESTA SEÇÃO');
+    expect(u).toContain('✅ Verificação de Aprendizagem');
+  });
+});
+
 describe('revisaoSecaoSkill', () => {
   const sk = (n, texto) => skills.revisaoSecaoSkill({
     config: { nome: 'Curso X', nivel: 'intermediario', publico: 'Devs', modalidade: 'online' },
