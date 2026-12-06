@@ -4590,7 +4590,8 @@ app.get('/api/conteudo', async (req, res) => {
     if (falha) throw falha;
 
     if (preview) {
-      send(res, { type: 'done', preview: true, fullText: resultados[0]?.texto ?? '' });
+      const previewIdx = [...alvo][0] ?? 0;
+      send(res, { type: 'done', preview: true, fullText: resultados[previewIdx]?.texto ?? '' });
       return;
     }
 
