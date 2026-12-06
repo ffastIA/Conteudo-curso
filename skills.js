@@ -68,33 +68,52 @@ function orientacoesBlock(orientacoes) {
 }
 
 /**
- * Regras estruturais obrigatórias derivadas das orientações do instrutor.
- * Detecta keywords nas orientações e gera instruções prescritivas para que
- * elementos solicitados (dica de ouro, avaliação de compreensão, prévia) sejam
- * incluídos de forma consistente em cada seção — sem depender de interpretação
- * livre do modelo.
+ * Regras opcionais derivadas das orientações livres do instrutor.
+ * Injeta obrigação ou proibição apenas para elementos explicitamente mencionados
+ * pelo usuário no campo de orientações (ex.: "dica de ouro"). Avaliação, prévia
+ * e quadro sinótico são estruturais e ficam em {@link estruturaFixaBlock}.
  * @param {?string} orientacoes
- * @param {{tipo?: string}|null} [secao] - Seção em curso; `null` para aula inteira (modo legado).
- * @returns {string} Bloco de regras obrigatórias, ou `''` sem keywords relevantes.
+ * @param {{tipo: (string|undefined)}|null} [secao] - Seção em curso; `null` para aula inteira (modo legado).
+ * @returns {string} Bloco de regras, ou `''` sem keywords relevantes.
  */
 function orientacoesRegras(orientacoes, secao = null) {
   if (!orientacoes) return '';
   const tipo = secao?.tipo ?? null;
-  const sinótico = tipo === 'sinótico';
   const síntese = tipo === 'sintese' || tipo === null;
   const regras = [];
-  if (/dica de ouro/i.test(orientacoes) && !sinótico)
-    regras.push(tipo === null
-      ? '- OBRIGATÓRIO: ao final de cada objetivo/seção, inclua um parágrafo começando com "**💡 Dica de Ouro:**"'
-      : '- OBRIGATÓRIO: finalize esta seção com um parágrafo começando com "**💡 Dica de Ouro:**"');
-  if (/avalia[cç][aã]o|compreens[aã]o/i.test(orientacoes) && !sinótico)
-    regras.push(tipo === null
-      ? '- OBRIGATÓRIO: após cada objetivo, inclua um bloco "**✅ Verificação de Aprendizagem:**" com 2 perguntas de múltipla escolha ou reflexão'
-      : '- OBRIGATÓRIO: inclua um bloco "**✅ Verificação de Aprendizagem:**" com 2 perguntas dentro do corpo desta seção');
-  if (/pr[eé]via|próxima aula/i.test(orientacoes) && síntese)
-    regras.push('- OBRIGATÓRIO: encerre com um bloco "**📌 Na Próxima Aula:**" resumindo o que será visto na aula seguinte');
+  if (/dica de ouro/i.test(orientacoes)) {
+    if (síntese)
+      regras.push('- OBRIGATÓRIO: finalize esta seção com "**💡 Dica de Ouro:**"');
+    else
+      regras.push('- PROIBIDO NESTA SEÇÃO: NÃO inclua "💡 Dica de Ouro" — aparece APENAS na última seção da aula');
+  }
   if (!regras.length) return '';
-  return `\n\n## Regras Obrigatórias desta Seção (das Orientações do Instrutor)\n${regras.join('\n')}`;
+  return `\n\n## Regras das Orientações do Instrutor\n${regras.join('\n')}`;
+}
+
+/**
+ * Elementos estruturais obrigatórios de toda geração de seção, independente
+ * das orientações do usuário: avaliação ao final de cada seção e prévia da
+ * próxima aula na Síntese (exceto na última aula do curso).
+ * @param {{index: (number|undefined), total: (number|undefined)}} ctx - Contexto da aula; `index` e `total` definem posição no curso.
+ * @param {{tipo: (string|undefined)}|null} [secao] - Seção em curso; `null` para aula inteira (modo legado).
+ * @returns {string} Bloco de regras estruturais fixas.
+ */
+function estruturaFixaBlock(ctx, secao = null) {
+  const tipo = secao?.tipo ?? null;
+  const sinótico = tipo === 'sinótico';
+  const síntese = tipo === 'sintese' || tipo === null;
+  const isÚltima = typeof ctx?.index === 'number' && typeof ctx?.total === 'number'
+    && ctx.index >= ctx.total - 1;
+  const regras = [];
+  if (!sinótico)
+    regras.push('- OBRIGATÓRIO: ao final desta seção, inclua "**✅ Verificação de Aprendizagem:**" com 2 perguntas de múltipla escolha ou reflexão');
+  if (síntese && !isÚltima)
+    regras.push('- OBRIGATÓRIO: encerre com "**📌 Na Próxima Aula:**" resumindo o que será visto na aula seguinte');
+  else if (síntese && isÚltima)
+    regras.push('- ATENÇÃO: esta é a última aula do curso — NÃO inclua "📌 Na Próxima Aula"');
+  if (!regras.length) return '';
+  return `\n\n## Elementos Estruturais Obrigatórios\n${regras.join('\n')}`;
 }
 
 /**
@@ -649,7 +668,8 @@ const conteudoSkill = ({ nome, duracao, nivel, publico, aula, index, total, emen
     pesquisaBloco +
     pedagCtxBlock(metodologia, bnccContext) +
     orientacoesBlock(orientacoes) +
-    orientacoesRegras(orientacoes)
+    orientacoesRegras(orientacoes) +
+    estruturaFixaBlock({ index, total })
 });
 
 // ── Fundamentação do conteúdo em pesquisa (change conteudo-fundamentado-em-pesquisa) ──
@@ -778,12 +798,11 @@ const roteiroAulaSkill = ({ metaPalavras, ...ctx }) => ({
     nivelBlock(ctx.nivel) +
     pedagCtxBlock(ctx.metodologia, ctx.bnccContext) +
     orientacoesBlock(ctx.orientacoes) +
-    (ctx.orientacoes && /quadro sin[oó]tico|sin[oó]tico/i.test(ctx.orientacoes)
-      ? `\n\nREGRA OBRIGATÓRIA: As orientações do instrutor exigem um "quadro sinótico". ` +
-        `A PRIMEIRA seção do JSON DEVE ter tipo "sinótico":\n` +
+    (ctx.index > 0
+      ? `\n\nREGRA ESTRUTURAL: A PRIMEIRA seção DO JSON DEVE ter tipo "sinótico":\n` +
         `{"titulo": "Quadro Sinótico — Revisão da Aula Anterior", "objetivo": "Recapitulação dos conceitos centrais da aula anterior", "tipo": "sinótico"}\n` +
-        `Consulte o "Mapa das demais aulas" para identificar a aula anterior e especifique o conteúdo dela no objetivo.`
-      : '')
+        `Consulte o "Mapa das demais aulas" para identificar a aula anterior e especifique os conceitos dela.`
+      : `\n\nNota: Esta é a PRIMEIRA aula do curso — NÃO inclua seção de Quadro Sinótico.`)
 });
 
 /**
@@ -818,7 +837,8 @@ const secaoConteudoSkill = ({ secao, secoesPlanejadas, resumoEscritas, metaPalav
       `SEÇÃO A REDIGIR AGORA: "${secao.titulo}"${secao.objetivo ? ` — ${secao.objetivo}` : ''}\n` +
       `Meta: cerca de ${metaPalavras} palavras. Escreva a seção COMPLETA, sem interrompê-la, e não escreva outras seções.` +
       orientacoesBlock(ctx.orientacoes) +
-      orientacoesRegras(ctx.orientacoes, secao) + `\n` +
+      orientacoesRegras(ctx.orientacoes, secao) +
+      estruturaFixaBlock(ctx, secao) + `\n` +
       (ctx.pesquisaBloco && ctx.pesquisaBloco.includes('Regras de citação')
         ? `Nesta seção, cite com [F#] pelo menos uma fonte do dossiê (de preferência duas) nas afirmações factuais aplicáveis.\n`
         : '') + `\n` +

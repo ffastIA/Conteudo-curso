@@ -519,6 +519,8 @@ Responda SOMENTE com este JSON:
 
 ## Orientações do Instrutor
 {{orientacoes}}
+
+Nota: Esta é a PRIMEIRA aula do curso — NÃO inclua seção de Quadro Sinótico.
 ```
 
 ---
@@ -585,6 +587,9 @@ Meta: cerca de 2700 palavras. Escreva a seção COMPLETA, sem interrompê-la, e 
 
 ## Orientações do Instrutor
 {{orientacoes}}
+
+## Elementos Estruturais Obrigatórios
+- OBRIGATÓRIO: ao final desta seção, inclua "**✅ Verificação de Aprendizagem:**" com 2 perguntas de múltipla escolha ou reflexão
 
 Formato: comece exatamente com a linha "## {{secao.titulo}}". Depois use as subseções "### Fundamentação técnica" (definições, princípios, terminologia correta), "### Exemplos práticos" (exemplos, analogias e casos reais do mercado) e "### Erros comuns e pontos de atenção".
 ```
@@ -677,6 +682,10 @@ Para CADA objetivo listado, produza individualmente: fundamentação técnica ap
 
 ## Orientações do Instrutor
 {{orientacoes}}
+
+## Elementos Estruturais Obrigatórios
+- OBRIGATÓRIO: ao final desta seção, inclua "**✅ Verificação de Aprendizagem:**" com 2 perguntas de múltipla escolha ou reflexão
+- OBRIGATÓRIO: encerre com "**📌 Na Próxima Aula:**" resumindo o que será visto na aula seguinte
 ```
 
 ## Etapa 5★ — Revisão de qualidade
