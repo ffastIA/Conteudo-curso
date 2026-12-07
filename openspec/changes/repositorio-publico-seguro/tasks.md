@@ -5,11 +5,11 @@ ciphertext já publicado continua abrível pela passphrase atual.
 
 - [ ] 1.1 Revogar `GAMMA_API_KEY` no painel do Gamma
 - [ ] 1.2 Revogar `HEYGEN_API_KEY` no painel do HeyGen
-- [ ] 1.3 Rotacionar `OPENAI_API_KEY` em platform.openai.com e substituir no `.env`
-- [ ] 1.4 Rotacionar `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` e substituir no `.env`
-- [ ] 1.5 Remover as variáveis `GAMMA_*` e `HEYGEN_*` do `.env` local
-- [ ] 1.6 Gerar passphrase nova: `node scripts/env-crypto.js keygen`
-- [ ] 1.7 Recriptografar: `npm run env:encrypt`
+- [x] 1.3 Rotacionar `OPENAI_API_KEY` em platform.openai.com e substituir no `.env` — feito em 2026-12-07; autenticação verificada (HTTP 200 em `GET /v1/models`)
+- [x] 1.4 Rotacionar `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` e substituir no `.env` — feito em 2026-12-07; autenticação verificada (HTTP 200 no host autohospedado)
+- [x] 1.5 Remover as variáveis `GAMMA_*` e `HEYGEN_*` do `.env` local — 5 removidas, 8 variáveis vivas preservadas
+- [x] 1.6 Gerar passphrase nova: `node scripts/env-crypto.js keygen` — a passphrase anterior podia ter sido distribuída por WhatsApp (o `.env.example` mandava), e era ela que protegia as chaves recém-rotacionadas
+- [x] 1.7 Recriptografar: `npm run env:encrypt` — ciclo verificado: `decrypt(.env.encrypted)` reproduz o `.env` byte a byte, e passphrase errada não abre
 
 ## 2. Tirar o ciphertext do versionamento
 
@@ -19,6 +19,7 @@ ciphertext já publicado continua abrível pela passphrase atual.
 - [x] 2.4 `scripts/env-crypto.js` — `warnIfKeyTracked` passa a cobrir `.env`, `.env.key` e `.env.encrypted`, com o comando de correção na mensagem
 - [x] 2.5 `scripts/env-crypto.js` — `cmdKeygen` grava `.env.key` com `mode: 0o600` e a mensagem nomeia os canais proibidos
 - [x] 2.6 `scripts/env-crypto.js` — cabeçalho do módulo registra que o ciphertext não é versionado
+- [x] 2.7 `scripts/env-crypto.js` — mensagem de sucesso do `encrypt` dizia "pode ser commitado no git com segurança"; passou a dizer o contrário
 
 ## 3. Eliminar Gamma e HeyGen
 

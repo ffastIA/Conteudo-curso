@@ -127,7 +127,7 @@ function cmdEncrypt() {
   };
 
   fs.writeFileSync(ENC_PATH, JSON.stringify(envelope, null, 2) + '\n', 'utf-8');
-  process.stdout.write(`✅ .env.encrypted gerado — pode ser commitado no git com segurança.\n`);
+  process.stdout.write(`✅ .env.encrypted gerado — NÃO commite: distribua por canal seguro.\n`);
 }
 
 function cmdDecrypt() {
