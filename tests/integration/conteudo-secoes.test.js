@@ -473,16 +473,17 @@ describe('escopo dos fechamentos da aula', () => {
     expect(texto.match(/Verificação de Aprendizagem/g)).toHaveLength(3);
     expect(texto.indexOf('Dica de Ouro')).toBeGreaterThan(texto.indexOf('## Síntese'));
 
-    const aviso = eventos.find(e => e.type === 'warning' && /fora de escopo/.test(e.message || ''));
+    // `text` (e não `message`): é o campo que o cliente lê nos eventos `warning`
+    const aviso = eventos.find(e => e.type === 'warning' && /fora de escopo/.test(e.text || ''));
     expect(aviso).toBeDefined();
-    expect(aviso.message).toContain('Variáveis em JavaScript');
+    expect(aviso.text).toContain('Variáveis em JavaScript');
   });
 
   test('sem violação, nenhum aviso de escopo é emitido', async () => {
     const ag = await sessaoComPlano();
     OpenAI.__setResponses([ROTEIRO, SEC1, SEC2, SEC3]);
     const eventos = await sse(ag, '/api/conteudo');
-    expect(eventos.find(e => e.type === 'warning' && /fora de escopo/.test(e.message || ''))).toBeUndefined();
+    expect(eventos.find(e => e.type === 'warning' && /fora de escopo/.test(e.text || ''))).toBeUndefined();
   });
 });
 

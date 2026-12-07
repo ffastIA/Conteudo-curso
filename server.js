@@ -1830,6 +1830,28 @@ function sseHeaders(res) {
 }
 
 /**
+ * Mantém viva uma resposta SSE de longa duração escrevendo um comentário SSE
+ * (`: ping`) em intervalo fixo. Sem isso, uma geração longa que fique minutos sem
+ * emitir evento pode ser cortada por inatividade — o TCP keep-alive de `sseHeaders`
+ * é camada 4 e não resolve. O comentário é ignorado pelo `EventSource`, portanto não
+ * chega ao `onmessage` do cliente nem altera o contrato de eventos.
+ *
+ * Fica fora de `sseHeaders` de propósito: rotas SSE curtas não precisam do ciclo.
+ * Chame a função devolvida no `finally` da rota, junto de `res.end()`.
+ * @param {express.Response} res
+ * @param {number} [ms] - Intervalo entre pings; padrão `SSE_HEARTBEAT_MS` ou 15000.
+ * @returns {function(): void} Função que encerra o ciclo (idempotente).
+ * @example
+ * const pararPing = heartbeatSSE(res);
+ * try { ... } finally { pararPing(); res.end(); }
+ */
+function heartbeatSSE(res, ms = Number(process.env.SSE_HEARTBEAT_MS) || 15_000) {
+  const timer = setInterval(() => { if (!res.writableEnded) res.write(': ping\n\n'); }, ms);
+  if (typeof timer.unref === 'function') timer.unref();
+  return () => clearInterval(timer);
+}
+
+/**
  * Envia um evento SSE (`data: {json}`). Eventos `done` são enriquecidos com tokens,
  * custo e link do trace.
  * @param {express.Response} res
@@ -2425,7 +2447,7 @@ app.post('/api/orientacoes', (req, res) => {
   res.json({ ok: true });
 });
 
-// ── GET /api/aulas — lista aulas do plano para seleção de preview ────────────
+// ── GET /api/aulas — aulas do plano (seleção de preview) + estado por aula ───
 app.get('/api/aulas', (req, res) => {
   const sess = getSession(req, res);
   // Restauração lazy: quando sess.aulas não está em memória (p.ex. após reinício do
@@ -2443,8 +2465,12 @@ app.get('/api/aulas', (req, res) => {
       if (reconstruidas.length) sess.aulas = reconstruidas;
     }
   }
-  if (!sess.aulas?.length) return res.json({ aulas: [] });
-  res.json({ aulas: sess.aulas.map((a, i) => ({ idx: i, titulo: a.titulo || `Aula ${i + 1}` })) });
+  // `estadoAulas` acompanha a lista para que a UI consiga mostrar o progresso real
+  // depois de uma queda de conexão no meio da geração, sem recarregar o projeto.
+  const estadoAulas = Object.fromEntries(
+    Object.entries(estadoAulasAtual(sess)).map(([k, v]) => [k, { estado: v.estado, palavras: v.palavras }]));
+  if (!sess.aulas?.length) return res.json({ aulas: [], estadoAulas });
+  res.json({ aulas: sess.aulas.map((a, i) => ({ idx: i, titulo: a.titulo || `Aula ${i + 1}` })), estadoAulas });
 });
 
 // ── GET /api/search (SSE) ───────────────────────────────────────────────────
@@ -3073,6 +3099,7 @@ app.get('/api/plano-aula', async (req, res) => {
   const sess = getSession(req, res);
   sseHeaders(res);
   const client = clientAbort(res);
+  const pararPing = heartbeatSSE(res); // rota longa: um plano por aula, curso inteiro
   const { observacoes = '' } = req.query;
   sess.inputs.observacoesAula = observacoes;
   const { nome, duracao, nivel, publico, modalidade, objetivos, carga } = sess.config;
@@ -3183,6 +3210,7 @@ app.get('/api/plano-aula', async (req, res) => {
     logger.error(err);
     send(res, { type: 'error', message: err.message || 'Erro ao gerar plano de aula' });
   } finally {
+    pararPing();
     res.end();
   }
 });
@@ -4073,8 +4101,9 @@ function lerJsonSeguro(arquivo) {
 /**
  * Gera um texto em streaming; se terminar com finish_reason 'length', pede
  * continuação (até MAX_CONTINUACOES_CONTEUDO vezes) e concatena.
- * Guarda em aulaNN_conteudo.partial.txt o que foi gerado de uma aula interrompida pela
- * governança (pausa por orçamento ou disjuntor): nunca vai para o arquivo oficial.
+ * Guarda em aulaNN_conteudo.partial.txt o que foi gerado de uma aula interrompida —
+ * pela governança (pausa por orçamento ou disjuntor) ou por desconexão do cliente.
+ * Nunca vai para o arquivo oficial: aula interrompida não é conteúdo aprovado.
  * @param {Object} sess
  * @param {number} numeroAula - Número 1-based.
  * @param {string} texto
@@ -4248,6 +4277,14 @@ async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalav
     }
     observabilidade.definirContexto({ secao: undefined });
 
+    // Desconexão no meio da aula: o laço acima sai por `break`, sem exceção, e o chamador
+    // descarta o resultado. Sem isto as seções já escritas se perdiam — nem como parcial.
+    // O `.txt` oficial continua intocado: aula interrompida nunca vira conteúdo oficial.
+    if (client.disconnected) {
+      guardarParcialAula(sess, i + 1, secoes.map(s => s.texto).filter(Boolean).join('\n\n'));
+      return { texto: '', secoes, ...conteudoSecoes.verificarCompletude({ secoes }), finishReason: 'stop', completionTokens: tokens, continuacoes, modo: 'secoes' };
+    }
+
     // Garantia mecânica do escopo: o prompt proíbe fechar a aula fora da síntese, mas o
     // modelo pode desobedecer. Limpar ANTES da verificação dá à passada de expansão a
     // chance de recompor a seção, em vez de marcá-la curta por efeito da própria limpeza.
@@ -4286,7 +4323,7 @@ async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalav
     if (removidos.length) {
       const detalhe = removidos.map(r => `"${r.bloco}" em "${r.titulo}"`).join('; ');
       const aviso = `Aula ${i + 1}: ${removidos.length} bloco(s) de fechamento fora de escopo removido(s) — ${detalhe}. Eles pertencem à seção de Síntese da aula.`;
-      send(res, { type: 'warning', message: aviso });
+      send(res, { type: 'warning', text: aviso }); // o cliente lê `text` nos warnings
       logger.warn(`[conteudo] ${aviso}`);
     }
     verificacao = conteudoSecoes.verificarCompletude({ secoes });
@@ -4334,19 +4371,31 @@ async function gerarAulaPassadaUnica({ res, sess, client, ctxSkill }) {
 }
 
 /**
- * Lista de aulas (1-based) cujo conteúdo está marcado incompleto — vem da sessão
- * ou, quando a sessão foi perdida, do projeto.json. Estado ausente = completa.
+ * Estado de completude por aula — da sessão ou, quando a sessão foi perdida (ou o
+ * cliente caiu no meio da geração), do projeto.json gravado em disco.
  * @param {Object} sess
- * @returns {number[]}
+ * @returns {Object<string, Object>} Mapa `"01" → { estado, palavras, ... }`; vazio se não houver nada.
+ * @example
+ * estadoAulasAtual(sess); // { '01': { estado: 'completa', palavras: 1820 } }
  */
-function aulasIncompletas(sess) {
+function estadoAulasAtual(sess) {
   let estados = sess?.estadoAulas;
   if (!estados && (sess?.config?.nome || sess?.config?.pastaProjeto)) {
     try {
       estados = JSON.parse(fs.readFileSync(path.join(courseScrDir(sess), 'projeto.json'), 'utf-8')).estadoAulas;
     } catch { /* sem projeto.json: nenhuma aula marcada */ }
   }
-  return Object.entries(estados || {})
+  return estados || {};
+}
+
+/**
+ * Lista de aulas (1-based) cujo conteúdo está marcado incompleto — vem da sessão
+ * ou, quando a sessão foi perdida, do projeto.json. Estado ausente = completa.
+ * @param {Object} sess
+ * @returns {number[]}
+ */
+function aulasIncompletas(sess) {
+  return Object.entries(estadoAulasAtual(sess))
     .filter(([, v]) => v?.estado === 'incompleta')
     .map(([k]) => Number(k))
     .sort((a, b) => a - b);
@@ -4381,6 +4430,10 @@ app.get('/api/conteudo', async (req, res) => {
   }
   sseHeaders(res);
   const client = clientAbort(res);
+  // Rota mais longa do sistema (um curso de 20 aulas fica aberto por dezenas de
+  // minutos): sem ping periódico a conexão pode cair por inatividade.
+  const pararPing = heartbeatSSE(res);
+  const abertaEm = Date.now();
   const { nome, nivel, publico, duracao, modalidade, objetivos, carga } = sess.config;
   const numAulasEsperado = Math.max(1, Math.round((Number(carga) * 60) / Number(duracao)));
 
@@ -4559,7 +4612,9 @@ app.get('/api/conteudo', async (req, res) => {
           saveProject(sess);
         }
         if (client.disconnected) {
-          logger.warn(`[sse] cliente desconectou durante a geração da aula ${i + 1} — interrompendo /api/conteudo`);
+          // O tempo decorrido distingue queda por inatividade de queda imediata e é a
+          // pista principal se o problema reaparecer apesar do heartbeat.
+          logger.warn(`[sse] cliente desconectou durante a geração da aula ${i + 1} após ${Math.round((Date.now() - abertaEm) / 1000)}s de rota aberta — interrompendo /api/conteudo`);
           return;
         }
         if (err instanceof OpenAI.APIUserAbortError) {
@@ -4678,6 +4733,7 @@ app.get('/api/conteudo', async (req, res) => {
       send(res, { type: 'error', message: err.message || 'Erro ao gerar conteúdo' });
     }
   } finally {
+    pararPing();
     res.end();
   }
 });
@@ -5236,7 +5292,7 @@ app.get('/api/revisao-qualidade', async (req, res) => {
   const resumosMelhoriasPorAula = [];
   const logRevisao = []; // registro de leitura: todas as seções de cada aula
 
-  const heartbeat = setInterval(() => { if (!res.writableEnded) res.write(': ping\n\n'); }, 15_000);
+  const heartbeat = heartbeatSSE(res);
   try {
     for (let i = 0; i < aulas.length; i++) {
       if (client.disconnected) break;
@@ -5354,7 +5410,7 @@ app.get('/api/revisao-qualidade', async (req, res) => {
     logger.error(err);
     send(res, { type: 'error', message: err.message || 'Erro ao gerar revisão de qualidade' });
   } finally {
-    clearInterval(heartbeat);
+    heartbeat();
     res.end();
   }
 });
@@ -5526,6 +5582,7 @@ app.get('/api/aplicar-melhorias/confirmar', async (req, res) => {
 
   sseHeaders(res);
   const client = clientAbort(res);
+  const pararPing = heartbeatSSE(res); // rota longa: reescreve o curso inteiro aula a aula
   send(res, { type: 'progress', message: 'Iniciando aplicação de melhorias...' });
 
   // Governança (antes de criar o snapshot do ciclo e de gastar): disparo anterior sem decisão,
@@ -5548,6 +5605,7 @@ app.get('/api/aplicar-melhorias/confirmar', async (req, res) => {
     }
   } catch (err) {
     send(res, { type: 'error', message: err.message });
+    pararPing();
     return res.end();
   }
 
@@ -6056,6 +6114,7 @@ app.get('/api/aplicar-melhorias/confirmar', async (req, res) => {
     logger.error(err);
     send(res, { type: 'error', message: err.message || 'Erro ao aplicar melhorias' });
   } finally {
+    pararPing();
     res.end();
   }
 });
@@ -6354,9 +6413,17 @@ if (require.main === module) {
   for (const aviso of orcamento.validarModelos()) logger.warn(`[modelos] ${aviso.mensagem}`);
   const HOST = hostDeBind();
   setInterval(limparSessoesInativas, 30 * 60 * 1000).unref();
-  app.listen(PORT, HOST, () => {
+  const servidor = app.listen(PORT, HOST, () => {
     logger.info(`Servidor rodando em http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT} (bind ${HOST})`);
   });
+  // Timeouts explícitos: as rotas SSE da geração ficam abertas por horas, e os padrões
+  // do Node (requestTimeout 300 s) podem encerrar a resposta em silêncio no meio de um
+  // curso longo. 0 desliga o limite; o encerramento fica a cargo do abort do cliente e
+  // dos timeouts por chamada (STALL_TIMEOUT_MS e makeAbortSignal).
+  servidor.requestTimeout = 0;
+  servidor.headersTimeout = 120_000;
+  servidor.keepAliveTimeout = 120_000;
+  servidor.timeout = 0;
 }
 
 module.exports = app;

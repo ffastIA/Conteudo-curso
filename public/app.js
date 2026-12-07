@@ -210,6 +210,48 @@ function warnLog(panel, msg) {
   panel.scrollTop = panel.scrollHeight;
 }
 
+// ── Reconexão SSE ────────────────────────────────────────────────────────────
+/** Máximo de quedas CONSECUTIVAS antes de desistir e devolver o controle ao usuário. */
+const MAX_RECONEXOES = 5;
+
+/**
+ * Espera antes da próxima tentativa de reconexão: 2 s dobrando a cada tentativa,
+ * com teto de 30 s. Cinco tentativas cobrem cerca de um minuto de indisponibilidade,
+ * o bastante para um restart do servidor.
+ * @param {number} tentativa - 1 para a primeira tentativa.
+ * @returns {number} Espera em milissegundos.
+ * @example
+ * calcularEsperaReconexao(1); // => 2000
+ * calcularEsperaReconexao(9); // => 30000 (teto)
+ */
+function calcularEsperaReconexao(tentativa) {
+  const n = Math.max(1, Number(tentativa) || 1);
+  return Math.min(30_000, 2_000 * 2 ** (n - 1));
+}
+
+/**
+ * Normaliza os parâmetros de `executarConteudo` para uma retomada após queda.
+ *
+ * Repetir os parâmetros originais quebraria a retomada de dois jeitos: `refazer`
+ * zera `estadoAulas` no servidor e recomeçaria o curso do zero (a intenção de refazer
+ * já foi cumprida na primeira conexão), e uma lista de aulas alvo faz o servidor
+ * ignorar `aulaJaCompleta`, devolvendo à fila as que já ficaram prontas.
+ * @param {{aulas: (number[]|undefined), refazer: (boolean|undefined)}} [original={}] - Parâmetros da chamada que caiu.
+ * @param {Object<string, {estado: string}>} [estadoAulas={}] - Estado por aula (chave `"07"`), como em `state.estadoAulas`.
+ * @returns {{aulas: (number[]|undefined), refazer: (boolean|undefined)}} Parâmetros da retomada.
+ * @example
+ * parametrosDaRetomada({ refazer: true }, estado);        // => {}
+ * parametrosDaRetomada({ aulas: [3, 7] }, { '03': { estado: 'completa' } }); // => { aulas: [7] }
+ */
+function parametrosDaRetomada(original = {}, estadoAulas = {}) {
+  const pronta = (n) => ['completa', 'curta'].includes(estadoAulas?.[String(n).padStart(2, '0')]?.estado);
+  if (original.aulas?.length) {
+    const pendentes = original.aulas.filter(n => !pronta(n));
+    return pendentes.length ? { aulas: pendentes } : {};
+  }
+  return {};
+}
+
 // ── Renderiza markdown básico ────────────────────────────────────────────────
 /**
  * Escapa os caracteres especiais de HTML.
@@ -262,9 +304,15 @@ function mostrarCustoEtapa(panel, msg) {
  * @param {function(): void} [opcoes.onRetomar] - Reexecuta a etapa depois de o usuário
  *   decidir sobre uma pausa de orçamento ou um disparo do disjuntor. Sem ele, a etapa
  *   precisa ser acionada de novo manualmente.
+ * @param {function(): void} [opcoes.aoReconectar] - Refaz a chamada depois de uma queda
+ *   de conexão. Só as etapas que o servidor sabe retomar devem passar isto; sem ele, a
+ *   queda vira erro definitivo, como antes.
+ * @param {number} [opcoes.tentativaAtual=0] - Quedas consecutivas já ocorridas, propagado
+ *   pela própria reconexão. Zera ao primeiro evento recebido, para que uma geração longa
+ *   com quedas espaçadas não esgote o teto.
  * @returns {EventSource}
  */
-function streamSSE(url, { logPanel, resultEl, onSite, onDone, onError, onRetomar }) {
+function streamSSE(url, { logPanel, resultEl, onSite, onDone, onError, onRetomar, aoReconectar, tentativaAtual = 0 }) {
   const resultArea = document.getElementById(resultEl);
   resultArea.innerHTML = '';
   resultArea.classList.add('active');
@@ -272,6 +320,8 @@ function streamSSE(url, { logPanel, resultEl, onSite, onDone, onError, onRetomar
   let fullText = '';
   let rafHandle = null;
   let decisaoPendente = null; // pausa por orçamento / disjuntor: a decisão abre depois do evento de erro
+  let quedas = tentativaAtual;
+  let encerrado = false; // done/error: a queda posterior do stream não é falha de conexão
 
   // Agrupa (coalesce) qualquer quantidade de eventos 'token' chegados entre
   // frames em uma única atualização de DOM, evitando custo O(n²) ao
@@ -296,6 +346,8 @@ function streamSSE(url, { logPanel, resultEl, onSite, onDone, onError, onRetomar
 
   es.onmessage = e => {
     const msg = JSON.parse(e.data);
+    // A conexão entregou dados: a sequência de falhas consecutivas termina aqui.
+    quedas = 0;
 
     if (msg.type === 'progress') {
       if (msg.message === 'Concluído') {
@@ -309,6 +361,7 @@ function streamSSE(url, { logPanel, resultEl, onSite, onDone, onError, onRetomar
       fullText += msg.text;
       scheduleRender();
     } else if (msg.type === 'done') {
+      encerrado = true;
       cancelScheduledRender();
       clearSpinner(logPanel);
       mostrarCustoEtapa(logPanel, msg);
@@ -324,7 +377,9 @@ function streamSSE(url, { logPanel, resultEl, onSite, onDone, onError, onRetomar
       const decidir = tratarEventoOrcamento(msg, logPanel);
       if (decidir) decisaoPendente = decidir;
     } else if (msg.type === 'error') {
+      encerrado = true;
       cancelScheduledRender();
+      clearSpinner(logPanel);
       errLog(logPanel, msg.message);
       es.close();
       refreshTokenCounter();
@@ -340,11 +395,34 @@ function streamSSE(url, { logPanel, resultEl, onSite, onDone, onError, onRetomar
   };
 
   es.onerror = () => {
+    if (encerrado) return; // `done`/`error` já fecharam o stream: isto é só o fim do socket
     cancelScheduledRender();
-    errLog(logPanel, 'Erro de conexão com o servidor.');
+    clearSpinner(logPanel); // sem isto a última linha de progresso gira para sempre
     es.close();
     refreshTokenCounter();
-    if (onError) onError('Erro de conexão');
+
+    // Disjuntor ou pausa de orçamento: o servidor avisou e derrubou a conexão em
+    // seguida. Quem manda é a decisão do usuário, não a reconexão automática.
+    if (decisaoPendente) {
+      const decidir = decisaoPendente;
+      decisaoPendente = null;
+      if (onError) onError('Erro de conexão');
+      decidir().then(seguir => { if (seguir && onRetomar) onRetomar(); });
+      return;
+    }
+
+    if (!aoReconectar || quedas >= MAX_RECONEXOES) {
+      errLog(logPanel, aoReconectar
+        ? `Conexão perdida ${MAX_RECONEXOES} vezes seguidas. Confira se o servidor está no ar e use "↻ Retomar geração" para continuar de onde parou.`
+        : 'Erro de conexão com o servidor.');
+      if (onError) onError('Erro de conexão');
+      return;
+    }
+
+    const tentativa = quedas + 1;
+    const espera = calcularEsperaReconexao(tentativa);
+    warnLog(logPanel, `Conexão perdida — retomando em ${Math.round(espera / 1000)}s (tentativa ${tentativa} de ${MAX_RECONEXOES}).`);
+    setTimeout(() => aoReconectar(tentativa), espera);
   };
 
   return es;
@@ -1089,6 +1167,32 @@ function atualizarBannerRetomar() {
 }
 
 /**
+ * Lê em `GET /api/aulas` o estado de completude que o servidor tem em disco e o grava
+ * em `state.estadoAulas`. Necessário porque uma queda de conexão não emite `done`: sem
+ * isso o cliente não sabe quantas aulas ficaram prontas.
+ * @returns {Promise<Object<string, {estado: string}>>} O estado conhecido (o anterior, se a busca falhar).
+ */
+async function buscarEstadoAulas() {
+  try {
+    const r = await fetch('/api/aulas');
+    const data = await r.json();
+    if (data?.estadoAulas && Object.keys(data.estadoAulas).length) state.estadoAulas = data.estadoAulas;
+  } catch { /* servidor fora do ar: segue com o que o cliente já sabe */ }
+  return state.estadoAulas || {};
+}
+
+/**
+ * Busca o estado por aula no servidor e atualiza os selos e o banner de retomada.
+ * Usado quando a geração termina sem `done` (queda de conexão ou erro definitivo),
+ * para o usuário ver o progresso real e o caminho de retomada.
+ * @returns {Promise<void>}
+ */
+async function sincronizarEstadoAulas() {
+  renderEstadosAulas(await buscarEstadoAulas());
+  atualizarBannerRetomar();
+}
+
+/**
  * Inicia a geração retomando a partir das aulas pendentes (pula as já completas).
  */
 function retomarGeracao() {
@@ -1176,30 +1280,56 @@ async function executarPreview(aulaIdx = 0) {
 }
 
 /**
+ * `EventSource` ativo da Etapa 5. Serve de trava: dois streams concorrentes
+ * escreveriam no mesmo painel de log e gerariam as mesmas aulas duas vezes.
+ * @type {?EventSource}
+ */
+let streamConteudoAtivo = null;
+
+/**
  * Etapa 5 — gera o conteúdo das aulas (`/api/conteudo`), retomável; confirma antes
- * se a estimativa passar do saldo do orçamento.
+ * se a estimativa passar do saldo do orçamento. Se a conexão cair, a chamada é
+ * refeita sozinha com os parâmetros normalizados por `parametrosDaRetomada`, até
+ * `MAX_RECONEXOES` quedas consecutivas.
  * @param {Object} [opcoes]
  * @param {?number[]} [opcoes.aulas=null] - Só estas aulas (1-based); `null` = todas.
  * @param {boolean} [opcoes.refazer=false] - Ignora as aulas já completas.
+ * @param {number} [opcoes.tentativa=0] - Quedas consecutivas já ocorridas. Acima de
+ *   zero indica reconexão automática: a confirmação de orçamento não é repetida,
+ *   porque o usuário já autorizou esta geração.
  * @returns {Promise<void>}
  */
-async function executarConteudo({ aulas = null, refazer = false } = {}) {
-  if (!(await confirmarEstimativa('conteudo'))) return;
+async function executarConteudo({ aulas = null, refazer = false, tentativa = 0 } = {}) {
+  if (streamConteudoAtivo) return; // já há uma geração em andamento
+  if (!tentativa && !(await confirmarEstimativa('conteudo'))) return;
   document.getElementById('bannerRetomarGeracao').style.display = 'none';
   document.getElementById('conteudoResultCard').style.display = 'block';
   document.getElementById('conteudoActions').style.display = 'none';
   document.getElementById('conteudoEstados').style.display = 'none';
   document.getElementById('bannerDone').classList.remove('active');
 
-  const logPanel = initLog('logConteudo');
+  // Reconexão continua o mesmo log: limpá-lo apagaria o histórico da geração e o
+  // próprio aviso da queda, dando a impressão de que tudo recomeçou do zero.
+  const logPanel = tentativa ? document.getElementById('logConteudo') : initLog('logConteudo');
+  if (tentativa) addLog(logPanel, '↻ Reconectando ao servidor e retomando de onde parou...');
   document.getElementById('btnConteudo').disabled = true;
 
   const query = aulas?.length ? `?aulas=${aulas.join(',')}` : (refazer ? '?refazer=1' : '');
-  streamSSE(`/api/conteudo${query}`, {
+  // A retomada nunca repete `refazer` nem a lista original: ver `parametrosDaRetomada`.
+  const retomar = async (n = 0) => {
+    streamConteudoAtivo = null;
+    // Com lista alvo o servidor não pula as prontas sozinho: a lista precisa do estado atual.
+    if (aulas?.length) await buscarEstadoAulas();
+    executarConteudo({ ...parametrosDaRetomada({ aulas, refazer }, state.estadoAulas), tentativa: n });
+  };
+  streamConteudoAtivo = streamSSE(`/api/conteudo${query}`, {
     logPanel,
     resultEl: 'resultConteudo',
-    onRetomar: () => executarConteudo({ aulas, refazer }), // o servidor pula as aulas já completas
+    tentativaAtual: tentativa,
+    onRetomar: () => retomar(), // o servidor pula as aulas já completas
+    aoReconectar: retomar,
     onDone(_texto, msg) {
+      streamConteudoAtivo = null;
       document.getElementById('btnConteudo').disabled = false;
       renderEstadosAulas(msg?.estadoAulas, msg?.incompletas);
       const total = Object.keys(msg?.estadoAulas || {}).length;
@@ -1224,7 +1354,12 @@ async function executarConteudo({ aulas = null, refazer = false } = {}) {
       atualizarBannerRetomar();
     },
     onError() {
+      streamConteudoAtivo = null;
       document.getElementById('btnConteudo').disabled = false;
+      // Sem isto o banner fica escondido desde o início da geração e o usuário
+      // perde o caminho de retomada justamente quando mais precisa dele. O estado
+      // vem do servidor porque a queda não chega a emitir `done`.
+      sincronizarEstadoAulas();
     }
   });
 }
