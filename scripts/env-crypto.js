@@ -6,6 +6,11 @@
 //   node scripts/env-crypto.js keygen   → gera .env.key com passphrase aleatória
 //   node scripts/env-crypto.js encrypt  → .env → .env.encrypted
 //   node scripts/env-crypto.js decrypt  → .env.encrypted → stdout
+//
+// O .env.encrypted NÃO é versionado: o repositório é público e ciphertext
+// commitado é ciphertext publicado para sempre. Ele e o .env.key viajam
+// juntos por canal seguro (ver "Deploy em múltiplas máquinas" no
+// .env.example).
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -27,13 +32,26 @@ function deriveKey(passphrase, salt) {
   return crypto.pbkdf2Sync(passphrase, salt, PBKDF2_ITERATIONS, PBKDF2_KEYLEN, PBKDF2_DIGEST);
 }
 
-// ── Detecção de .env.key rastreado pelo git ──────────────────────────────────
+// ── Detecção de arquivos de segredo rastreados pelo git ──────────────────────────────────
 
+/** Arquivos que nunca podem estar no índice do git. */
+const SEGREDOS_NUNCA_VERSIONADOS = ['.env', '.env.key', '.env.encrypted'];
+
+/**
+ * Avisa na stderr se algum arquivo de segredo estiver rastreado pelo git.
+ * Roda antes de keygen e de encrypt porque é nesses dois momentos que o
+ * conteúdo muda — se o arquivo estiver no índice, a mudança seria publicada.
+ * O `.env.encrypted` entrou na lista quando o repositório virou público:
+ * ciphertext versionado é ciphertext publicado, e a passphrase é o único
+ * segredo que o separa do texto em claro.
+ * @returns {void}
+ */
 function warnIfKeyTracked() {
   try {
-    const tracked = execSync('git ls-files .env.key', { cwd: ROOT }).toString().trim();
-    if (tracked) {
-      process.stderr.write('⚠️  ATENÇÃO: .env.key está sendo rastreado pelo git — adicione-o ao .gitignore\n');
+    const rastreados = execSync(`git ls-files ${SEGREDOS_NUNCA_VERSIONADOS.join(' ')}`, { cwd: ROOT })
+      .toString().trim().split(/\r?\n/).filter(Boolean);
+    for (const arquivo of rastreados) {
+      process.stderr.write(`⚠️  ATENÇÃO: ${arquivo} está rastreado pelo git — rode "git rm --cached ${arquivo}" e confira o .gitignore\n`);
     }
   } catch {
     // git não disponível ou não é repositório — ignorar silenciosamente
@@ -61,13 +79,21 @@ function decryptEnv(encryptedPath, keyPath) {
 
 // ── Subcomandos ──────────────────────────────────────────────────────────────
 
+/**
+ * Gera uma passphrase aleatória de 32 bytes e grava em `.env.key`, legível só
+ * pelo dono do arquivo (modo 0600 — o Windows ignora o modo, por isso a
+ * permissão não substitui o cuidado no transporte).
+ * @returns {void}
+ */
 function cmdKeygen() {
   warnIfKeyTracked();
   const passphrase = crypto.randomBytes(32).toString('base64url');
-  fs.writeFileSync(KEY_PATH, passphrase + '\n', 'utf-8');
+  fs.writeFileSync(KEY_PATH, passphrase + '\n', { encoding: 'utf-8', mode: 0o600 });
   process.stdout.write(`✅ Passphrase gerada e gravada em .env.key\n`);
-  process.stdout.write(`   Compartilhe este arquivo via canal seguro (1Password, WhatsApp, etc.)\n`);
-  process.stdout.write(`   NUNCA commite .env.key no git.\n`);
+  process.stdout.write(`   Transporte por gerenciador de senhas compartilhado (1Password,\n`);
+  process.stdout.write(`   Bitwarden) ou entrega presencial. NUNCA por WhatsApp, e-mail,\n`);
+  process.stdout.write(`   Slack ou Teams: a mensagem fica no histórico do serviço.\n`);
+  process.stdout.write(`   NUNCA commite .env.key nem .env.encrypted no git.\n`);
 }
 
 function cmdEncrypt() {

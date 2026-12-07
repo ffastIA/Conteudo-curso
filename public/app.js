@@ -259,12 +259,25 @@ function parametrosDaRetomada(original = {}, estadoAulas = {}) {
 
 // ── Renderiza markdown básico ────────────────────────────────────────────────
 /**
- * Escapa os caracteres especiais de HTML.
- * @param {*} s
- * @returns {string}
+ * Escapa os caracteres especiais de HTML, **incluindo aspas**: o valor é
+ * interpolado tanto em texto quanto dentro de atributos delimitados por aspas
+ * duplas, e boa parte do que passa aqui (ids do catálogo de temas, URLs e
+ * títulos de fontes, títulos de aula) é escolhida pelo modelo a partir de
+ * resultados de busca na web — conteúdo não confiável.
+ *
+ * Sem escapar a aspa, um valor como `a" onerror="x` fecha o atributo e
+ * introduz um handler de evento na mesma origem que guarda o cookie de sessão.
+ * Equivalente a `esc` (`public/markdown.js`) e `orcEsc` (`public/orcamento.js`);
+ * os três devem continuar iguais.
+ * @param {*} s - Qualquer valor; `null`/`undefined` viram string vazia.
+ * @returns {string} HTML seguro para interpolar em texto ou em atributo.
+ * @example
+ * escHtml('a" onerror="x');  // => 'a&quot; onerror=&quot;x'
  */
 function escHtml(s) {
-  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  return String(s ?? '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 /**
@@ -680,7 +693,7 @@ function executarPesquisa({ semBusca = false } = {}) {
       const item = document.createElement('div');
       item.className = 'site-item';
       item.innerHTML =
-        `<img src="https://www.google.com/s2/favicons?sz=16&domain=${domain}" alt="" onerror="this.style.display='none'">` +
+        `<img src="https://www.google.com/s2/favicons?sz=16&domain=${escHtml(domain)}" alt="" onerror="this.style.display='none'">` +
         `<a href="${escHtml(site.url)}" target="_blank" rel="noopener">${escHtml(site.title || site.url)}</a>`;
       list.appendChild(item);
     },
@@ -1958,7 +1971,7 @@ document.getElementById('importarFileInput').addEventListener('change', async (e
     if (data.detectadoPor === 'ambiguo') {
       selDiv.style.display = 'block';
       const sel = document.getElementById('importarStageSeletor');
-      sel.innerHTML = (data.candidatos || []).map(c => `<option value="${c.stage}">${c.titulo}</option>`).join('');
+      sel.innerHTML = (data.candidatos || []).map(c => `<option value="${escHtml(c.stage)}">${escHtml(c.titulo)}</option>`).join('');
       // Hint da etapa de origem do clique pré-seleciona (usuário pode trocar)
       const hint = _importarStageBuffer;
       if (hint && (data.candidatos || []).some(c => c.stage === hint)) {

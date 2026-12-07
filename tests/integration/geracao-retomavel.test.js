@@ -2,11 +2,6 @@
 
 jest.mock('openai');
 
-// Cadência curta do polling do Gamma (lida do env na carga do módulo).
-process.env.GAMMA_POLL_INTERVAL_MS = '20';
-process.env.GAMMA_POLL_TIMEOUT_MS = '300';
-process.env.GAMMA_TEMPLATE_IDS = '';
-
 const request = require('supertest');
 const OpenAI = require('openai');
 const os = require('os');

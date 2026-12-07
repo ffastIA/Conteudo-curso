@@ -10,8 +10,6 @@ process.env.LANGFUSE_HOST = 'http://langfuse.test:3001';
 process.env.LANGFUSE_PUBLIC_KEY = 'pk-lf-teste-publica';
 process.env.LANGFUSE_SECRET_KEY = 'sk-lf-teste-segredo';
 process.env.LANGFUSE_CAPTURE = 'metadados';
-process.env.HEYGEN_API_KEY = process.env.HEYGEN_API_KEY || 'test-key';
-process.env.HEYGEN_AVATAR_IDS = '';
 
 const request = require('supertest');
 const OpenAI = require('openai');

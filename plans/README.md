@@ -30,9 +30,9 @@ dependências respeitadas. Não é obrigatório seguir a ordem — é a recomend
 | 007 | Desconexão na Etapa 6 trunca o curso em memória | P1 | S | LOW | — | TODO |
 | 008 | Reconhecer a síntese pelo `tipo`, não pelo título | P1 | S | LOW | (015 ajuda) | TODO |
 | 010 | Plano de aula truncado não vira oficial | P1 | S | LOW | — | TODO |
-| 009 | `escHtml` não escapa aspas; dois sinks sem escape | P1 | S | LOW | — | TODO |
-| 020 | Higiene de credenciais (checklist manual + `keygen`) | P1/P3 | S+M | LOW | — | TODO |
-| 006 | Documentação descreve três etapas que não existem mais | P2 | M | LOW | — | TODO |
+| 009 | `escHtml` não escapa aspas; dois sinks sem escape | P1 | S | LOW | — | DONE (2026-12-07, em `repositorio-publico-seguro`) |
+| 020 | Higiene de credenciais (checklist manual + `keygen`) | P1/P3 | S+M | LOW | — | PARCIAL — código feito em `repositorio-publico-seguro`; rotação manual pendente |
+| 006 | Documentação descreve três etapas que não existem mais | P2 | M | LOW | — | SUPERADO por `repositorio-publico-seguro` (2026-12-07) |
 | 011 | Gate de aula incompleta não cobre o entregável final | P2 | S | LOW | — | TODO |
 | 012 | Import de aula não reconstrói o curso nem o estado | P2 | M | MED | (015 ajuda) | TODO |
 | 016 | CI no GitHub Actions (lint + docs + testes) | P2 | S | LOW | — | TODO |
@@ -171,7 +171,7 @@ projeto); a qualidade pedagógica dos prompts em `skills.js`.
 | 004 | CLAUDE.md + .env.example + README atualizado | P2 | S | — | DONE |
 | 005 | Remover mcp-server.js (morto e com execSync sem guarda) | P2 | S | — | DONE |
 
-Status values: TODO | IN PROGRESS | DONE | BLOCKED (com motivo em 1 linha) | REJECTED (com justificativa em 1 linha)
+Status values: TODO | IN PROGRESS | DONE | PARCIAL | SUPERADO (por qual trabalho) | BLOCKED (com motivo em 1 linha) | REJECTED (com justificativa em 1 linha)
 
 Status dos planos 001–005 conferido contra o código em 2026-10-24: erros de pré-condição SSE
 visíveis (`sseError`), baseline de testes e mock da OpenAI, abort por desconexão do cliente,

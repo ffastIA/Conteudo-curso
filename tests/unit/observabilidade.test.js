@@ -132,7 +132,7 @@ describe('envio OTLP ao Langfuse', () => {
     expect(attr(raiz, 'langfuse.trace.metadata.tokens_total')).toBe('1500');
   });
 
-  test('spans de chamadas externas (Gamma/HeyGen) trazem status e duração', async () => {
+  test('spans de chamadas externas trazem status e duração', async () => {
     const fetchImpl = fetchOk();
     const obs = criarObservabilidade({ env: ENV_BASE, fetchImpl, logger: logger() });
     const ctx = obs.criarContexto({ etapa: 'video-avatar_gerar' });

@@ -6,7 +6,7 @@
 
 ## 1. O que é o sistema
 
-Aplicação web que **automatiza a criação de material didático completo** para cursos de formação tecnológica profissional. A partir de uma especificação básica (nome, público-alvo, carga horária, objetivos), o sistema produz ementa, planos de ensino e de aula, conteúdo técnico por aula, relatório de qualidade pedagógica e PPC (Projeto Pedagógico de Curso) — mais, como etapas opcionais, slides de apresentação (`.pptx`, via API do Gamma) e roteiros de vídeo por aula. Todo entregável é exportado como `.docx`/`.pptx` formatado.
+Aplicação web que **automatiza a criação de material didático completo** para cursos de formação tecnológica profissional. A partir de uma especificação básica (nome, público-alvo, carga horária, objetivos), o sistema produz ementa, planos de ensino e de aula, conteúdo técnico por aula, relatório de qualidade pedagógica e PPC (Projeto Pedagógico de Curso). Todo entregável é exportado como `.docx` formatado.
 
 **Público-alvo do sistema:** instrutores, coordenadores pedagógicos e gestores de cursos técnicos que precisam produzir material didático de qualidade em tempo reduzido.
 
@@ -16,7 +16,7 @@ Aplicação web que **automatiza a criação de material didático completo** pa
 
 ## 2. Estado atual do projeto
 
-### 2.1 Pipeline implementado (etapas 0–10)
+### 2.1 Pipeline implementado (etapas 0–7)
 
 | # | Etapa | Endpoint | Status |
 |---|-------|----------|--------|
@@ -28,18 +28,12 @@ Aplicação web que **automatiza a criação de material didático completo** pa
 | 5 | Conteúdo por aula | `GET /api/conteudo` (SSE) | ✅ Implementado |
 | 5★/6 | Revisão de qualidade + Aplicação de melhorias | `GET /api/revisao-qualidade` (SSE), `POST /api/aplicar-melhorias`, `GET /api/aplicar-melhorias/confirmar` (SSE) | ✅ Implementado |
 | 7 | Agente de Qualidade Pedagógica + PPC | `GET /api/qualidade` (SSE), `GET /api/ppc` (SSE) | ✅ Implementado |
-| 8 | Slides (via API do Gamma) | `GET /api/estilos-visuais`, `POST /api/estilos-visuais/selecionar`, `GET /api/slides/templates`, `POST /api/slides/template`, `GET /api/slides/parametros`, `POST /api/slides/parametros`, `GET /api/slides/gerar` (SSE) | ✅ Implementado |
-| 9 | Roteiros de vídeo | `POST /api/roteiro/blocos`, `GET /api/roteiro/prompt`, `POST /api/roteiro/aprovar`, `GET /api/roteiro/gerar` (SSE) | ✅ Implementado |
-| 10 | Vídeo com avatar (HeyGen) | `GET /api/heygen/avatares`, `GET /api/heygen/vozes`, `POST /api/heygen/config`, `GET/POST /api/video-avatar/parametros`, `GET /api/video-avatar/roteiro/gerar` (SSE), `GET /api/video-avatar/gerar` (SSE) | ✅ Implementado |
 
-As etapas 8, 9 e 10 são opcionais e independentes: não bloqueiam nem são
-bloqueadas pelas demais, exceto exigirem respectivamente a Etapa 5
-(Conteúdo), a Etapa 4 (Plano de Aula) e a Etapa 5 (Conteúdo) novamente já
-concluídas. A numeração acima é a usada na navegação do frontend
-(`data-step` em `public/index.html`). Diferente das etapas 8 e 9, a Etapa 10
-não avança automaticamente entre aulas — o usuário escolhe manualmente qual
-aula trabalhar a cada rodada (ver capability `video-avatar-generation` em
-`openspec/specs/`).
+A numeração acima é a usada na navegação do frontend (`data-step` em
+`public/index.html`). As etapas 8 (slides via Gamma), 9 (roteiros de vídeo) e
+10 (vídeo com avatar via HeyGen) foram removidas do produto no commit
+`6a2470d`; a numeração das demais foi preservada para não invalidar as
+referências em specs arquivadas.
 
 Endpoints transversais (não amarrados a uma etapa específica):
 `GET /api/escolher-pasta` (seletor nativo de pasta, só em loopback),
@@ -82,8 +76,6 @@ detalhe de um requisito específico.
 Backend:   Node.js 18+ + Express 4.18
 Frontend:  Vanilla JS + HTML5 + CSS3 (sem frameworks)
 IA:        OpenAI SDK v4 (maxRetries: 0 — espera de 429 e novas tentativas no helper comRateLimit)
-Slides:    API do Gamma v1.0 (REST, chamada direta via fetch — sem SDK)
-Vídeo:     API do HeyGen v3, fluxo "Avatar Video" (REST, fetch — sem SDK)
 Docs:      docx v9 (geração) + mammoth v1 (extração de .docx importado)
 Testes:    Jest 30.4.2 + Supertest 7.2.2
 Protocolo: Server-Sent Events (SSE) para todas as operações assíncronas
@@ -95,11 +87,9 @@ Logs:      logger JSON próprio (`logger.js`); observabilidade opcional via Lang
 
 | Modelo/Serviço | Casos de uso |
 |--------|-------------|
-| `gpt-4o-mini` (`OPENAI_ECONOMY_MODEL`) | Todas as skills de geração de texto: ementa, planos, revisão de qualidade, aplicação de melhorias, metodologia, qualidade pedagógica, PPC, estilo visual, roteiros |
+| `gpt-4o-mini` (`OPENAI_ECONOMY_MODEL`) | Todas as skills de geração de texto: ementa, planos, revisão de qualidade, aplicação de melhorias, metodologia, qualidade pedagógica, PPC |
 | `gpt-4o-mini` (`OPENAI_CONTENT_MODEL`) | Conteúdo das aulas (roteiro da aula, seções e expansão); herda o modelo de economia quando a variável não existe |
 | `gpt-4o` (`OPENAI_RESEARCH_MODEL`) | Pesquisa web (geral e por módulo) pela Responses API com a ferramenta `web_search` — `gpt-4o-search-preview` foi descontinuado e `chat.completions` + `web_search_options` retorna 400 (ver `docs/decisoes/pesquisa-api.md`). O fallback sem busca só roda por decisão do usuário e fica rotulado (`legado`/`sem_web`) |
-| API do Gamma (`POST /generations`) | Geração de texto e imagem dos slides (Etapa 8) — substitui a antiga montagem local via `pptxgenjs` + `gpt-image-1.5`; instruções por template em `GAMMA_TEMPLATE_PROMPTS` |
-| API do HeyGen (v3) | Vídeo com avatar (Etapa 10) |
 
 Os modelos ficam em `config/modelos.js` (padrão atual, sobrescrito por
 `OPENAI_RESEARCH_MODEL`, `OPENAI_CONTENT_MODEL` e `OPENAI_ECONOMY_MODEL`) e os
@@ -121,12 +111,11 @@ custo.js           — estimativa de custo, trava de orçamento e disjuntor
 logger.js          — logs JSON estruturados (LOG_LEVEL) com reqId e sem segredos
 docx-markdown.js   — Markdown → elementos docx (listas, tabelas, código, links)
 config/            — modelos.js (modelos por ambiente) e precos-modelos.json e cambio.json (cotação do dólar)
-PromptRoteiro.docx — Template-fonte do prompt de roteiro de vídeo (Etapa 9), lido em runtime
-public/index.html  — Frontend HTML (Etapas 0–10, formulários, log panels)
+public/index.html  — Frontend HTML (Etapas 0–7, formulários, log panels)
 public/app.js      — Frontend JS (SSE streaming, BNCC UI, navegação entre etapas, estimativas)
 public/markdown.js — Análise e renderização de Markdown, compartilhada com o gerador de .docx
 public/style.css   — Estilos (card-based, responsivo)
-openspec/specs/    — 63 capabilities canônicas e validadas (fonte de verdade atual do sistema)
+openspec/specs/    — 58 capabilities canônicas e validadas (fonte de verdade atual do sistema)
 openspec/changes/  — Changes do OpenSpec (ativas e arquivadas em changes/archive/)
 docs/              — decisões (docs/decisoes), guia do Langfuse e linha de base do curso de referência (docs/baseline)
 scripts/           — Smoke da pesquisa, geração da linha de base, dataset do Langfuse e criptografia do .env
@@ -207,25 +196,10 @@ observacoesMelhorias  object|null   (observações extraídas do .docx anotado, 
 modoLegadoMelhorias   bool          (upload sem a seção estruturada de melhorias)
 conteudoFinal         string        (Etapa 6, ao concluir o ciclo de melhorias)
 relatorioQualidade    string        (Agente de Qualidade, Etapa 7)
-estiloVisual          { id, titulo, housePrompt }|null   (Etapa 8)
-slidesPendente        { index, texto, quantidade }|null  (parâmetros aprovados aguardando geração)
-slidesGerados         string[]      (arquivos aula{NN}_slides.pptx já gerados nesta sessão)
-roteiroBlocos         number|null   (1–6, escolhido uma única vez por curso — Etapa 9)
-roteiroPendente       { index, texto }|null
-roteirosGerados       string[]      (arquivos roteiro{NN}.docx já gerados nesta sessão)
-heygenConfig          { avatarId, avatarName, avatarType, voiceId, voiceName,
-                         expressiveness, motionPrompt }|null  (Etapa 10, 1x por curso)
-roteiroAvatarPendente { index, segundos }|null
-roteirosAvatarGerados string[]      (arquivos roteiroAvatar{NN}.docx já gerados nesta sessão)
-duracaoAvatarDefault  number|null   (sticky — última duração em segundos usada)
-videosAvatarGerados   object[]      ({ index, numero, titulo, baseName, geradoEm, heygen }; heygen = { saldoInicialUsd, saldoFinalUsd, consumoUsd?, moeda, apurado, origem: automatica|manual, motivo?, iniciadoEm, finalizadoEm, traceId, traceEnviado })
 inputs                object        (inputs do usuário por etapa — topicos, limite, ajustesEnsino, observacoesAula)
-slidesTemplate        { id, nome }|null   (template Gamma escolhido para o curso)
-geracoesExternas      object        (ids de gerações pendentes no Gamma/HeyGen, para retomar após queda)
 custoProjetoUsd       number        (custo acumulado do projeto; também em projeto.json)
 uso                   object        (governança de custo, espelho de scr/uso.json: gasto por dia/etapa/modelo, calibração da
                                      estimativa, tetos ajustados, perfil, modelosEscolhidos (modelo por papel escolhido na tela), pausa, disjuntor e puladas; ver docs/governanca-de-custo.md)
-custoHeygenUsd        number        (soma dos consumos HeyGen apurados = diferença de saldo da carteira; separado do custo em tokens; derivado de videosAvatarGerados[].heygen)
 ultimoAcesso          number        (epoch ms — sessões inativas por mais de 12 h são descartadas)
 ```
 
@@ -288,13 +262,6 @@ Cada skill retorna `{ model, system, user }` (a pesquisa web acrescenta `searchC
 | `perfilDocenteSkill` | mini | Perfil de formação e experiência recomendados para o professor (PPC) |
 | `infraestruturaSkill` | mini | Recursos, equipamentos e ambiente necessários (PPC) |
 | `ppcAssemblySkill` | mini | Monta PPC formal com 12 seções numeradas |
-| `estiloVisualSkill` | mini | Gera o menu de 3–5 estilos visuais coerentes com o curso (Etapa 8) |
-| `roteiroSkill` | mini | Gera o roteiro de vídeo de uma aula a partir do prompt aprovado (Etapa 9) |
-| `roteiroAvatarSkill` | mini | Roteiro falado para o avatar, com duração em segundos (Etapa 10) |
-
-> A geração dos slides em si (texto e imagem de cada card, Etapa 8) não usa
-> uma skill de prompt local — é delegada à API do Gamma (`POST /generations`),
-> que recebe o conteúdo da aula e o `housePrompt` do estilo escolhido.
 
 **Helpers (sem chamada de API):**
 - `summarizeLessons(aulas, { excludeIndex })` — mapa enxuto das aulas para contexto sequencial
@@ -348,7 +315,7 @@ passa a ser um ciclo supervisionado pelo revisor humano:
 Cada projeto tem uma pasta raiz (`pastaProjeto`, obrigatória desde a
 Etapa 1 — ver capability `project-folder`); `saídas/{curso-slug}/` só é
 usada como fallback para projetos legados criados antes dessa
-obrigatoriedade. Entregáveis (`.docx`/`.pptx`) ficam na raiz; artefatos
+obrigatoriedade. Entregáveis (`.docx`) ficam na raiz; artefatos
 internos (`.txt`, `.json`) ficam em `{pastaProjeto}/scr/`:
 
 ```
@@ -364,10 +331,6 @@ internos (`.txt`, `.json`) ficam em `{pastaProjeto}/scr/`:
   {nome}_conteudo_final.docx           scr/conteudo_final.txt           (conclusão da Etapa 6)
   relatorio_qualidade.docx             scr/relatorio_qualidade.txt      (Agente de Qualidade, Etapa 7)
   ppc_completo.docx                    scr/ppc_completo.txt             (Etapa 7)
-  aula01_slides.pptx                   (... por aula — Etapa 8, gerado via Gamma)
-  roteiro01.docx                       scr/roteiro01.txt   (... por aula — Etapa 9)
-  roteiroAvatar01.docx                 scr/roteiroAvatar01.txt (... por aula — Etapa 10)
-  videos/aula01_video.mp4              (... por aula — Etapa 10, gerado via HeyGen, subpasta criada sob demanda)
   scr/projeto.json                     — estado estruturado da sessão (config, bncc, aulas, inputs, stages)
   scr/score_historico.json             — histórico de scores por ciclo de melhorias
   scr/uso.json                         — governança de custo: gasto, calibração, tetos, perfil, pausa e disjuntor (gravação atômica)
@@ -382,7 +345,7 @@ internos (`.txt`, `.json`) ficam em `{pastaProjeto}/scr/`:
 ```
 
 - **Slug**: `"Nome do Curso"` → `"Nome_do_Curso"` (espaços viram `_`) — usado apenas no fallback legado
-- Cada etapa persiste `.txt`/`.json` (memória para próximas etapas) **e** o entregável (`.docx`/`.pptx`)
+- Cada etapa persiste `.txt`/`.json` (memória para próximas etapas) **e** o entregável (`.docx`)
 - Sem truncamento por caracteres: aulas e documentos de referência entram inteiros nos prompts; quando passam de `AVALIACAO_MAX_TOKENS_ENTRADA` a avaliação usa map-reduce por seção, sem perder trechos
 
 ### Rastreamento de tokens
@@ -390,7 +353,6 @@ internos (`.txt`, `.json`) ficam em `{pastaProjeto}/scr/`:
 - Acumulado por projeto em `scr/token_usage.json` (`{ total, porDia, atualizadoEm }`), sobrevive a restarts — ver capability `token-usage-tracking`
 - `GET /api/tokens` retorna ambos; o contador da UI exibe o total do projeto ao lado do total da sessão e o valor em US$ do projeto
 - `GET /api/consumo` (capability `token-cost-report`): tokens por modelo (entrada, entrada em cache, saída), tarifa de `config/precos-modelos.json` e valor em US$ calculado na consulta, por modelo, etapa e dia, com a busca web e a conciliação com o gasto registrado. Os contadores brutos ficam em `scr/uso.json` (`consumo`); o US$ nunca é gravado ali; com cotação em `config/cambio.json` (`usdBrl`), acrescenta também o valor em reais (`valor-em-reais`)
-- Consumo do HeyGen: `GET /api/heygen/saldo` e `POST /api/heygen/saldo/atualizar` leem `GET /v3/users/me`; o consumo de cada vídeo é a diferença de saldo antes/depois, gravado em `videosAvatarGerados[].heygen` e somado em `custoHeygenUsd`; no Langfuse vão os spans `heygen.saldo`/`heygen.video`, o metadado `custo_heygen_usd` e o score `heygen_consumo_usd`
 - Custo em USD por projeto: `custoProjetoUsd` em `projeto.json`, calculado do `usage` com `config/precos-modelos.json`; tetos opcionais (`ORCAMENTO_MAX_USD`, `ORCAMENTO_DIA_MAX_USD`, `ORCAMENTO_ETAPA_MAX_USD`; `ORCAMENTO_USD` é sinônimo) com reserva antes e acerto depois, alerta em 80%, pausa e retomada, perfis Econômico/Padrão/Premium, modelo por papel, juiz final em cascata e disjuntor com gatilhos de custo, erro repetido, ciclo sem ganho e continuações (`GET/POST /api/orcamento`; capabilities `cost-budget`, `cost-profiles`, `cost-circuit-breaker`)
 
 ---
@@ -456,9 +418,34 @@ ${pedagCtxBlock(metodologia, bnccContext)}`
 
 ---
 
-### Decisão: `.env.encrypted` versionado
+### Decisão: `.env.encrypted` fora do versionamento
 
-O `.env.encrypted` (AES com passphrase em `.env.key`, fora do git — ver `env-encryption`) continua no repositório: é o meio de levar as chaves a outras máquinas/AWS sem expô-las em texto. A segurança depende só do sigilo da passphrase; se ela vazar, gire-a (`env:keygen` + `env:encrypt`) e revogue as chaves de API. Reavaliar se o repositório deixar de ser privado.
+**Revisada em 2026-12-07** (`repositorio-publico-seguro`). A decisão anterior
+mantinha o `.env.encrypted` no repositório e terminava com a condição
+"reavaliar se o repositório deixar de ser privado". O repositório é público, e
+é esta a reavaliação.
+
+O `.env.encrypted` sai do git e entra no `.gitignore`, junto de `.env` e
+`.env.key`. Ciphertext versionado é ciphertext publicado para sempre: a
+passphrase passa a ser a única coisa que o separa do texto em claro, e um
+vazamento dela expõe retroativamente todas as versões do histórico.
+
+A ferramenta continua: `scripts/env-crypto.js` ainda é o meio de levar as
+chaves a outra máquina sem digitá-las. O que muda é o canal — o par
+`.env.encrypted` + `.env.key` viaja por gerenciador de senhas compartilhado ou
+entrega presencial, nunca por chat. O custo é real: o fluxo "git pull e pronto"
+acabou.
+
+**Não houve reescrita de histórico.** O que está publicado é ciphertext, e a
+passphrase nunca foi commitada; rotacionar as credenciais torna as versões
+antigas inservíveis sem quebrar clones e forks.
+
+### Decisão: chave de integração removida é revogada no provedor
+
+Apagar a variável do `.env` não desativa nada. Quando uma integração sai do
+produto, a chave dela é revogada no painel do provedor — senão continua válida,
+e num repositório público ela pode estar dentro de um ciphertext que qualquer
+um já baixou.
 
 ## 10. O que não fazer (non-goals permanentes)
 

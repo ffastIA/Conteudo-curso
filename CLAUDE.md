@@ -21,6 +21,15 @@ código §8, gaps priorizados §9, non-goals §10).
 - Non-goals permanentes: códigos BNCC específicos, certificação oficial,
   PPC regulado (SENAI/SENAC/MEC), multi-tenancy/autenticação, WebSockets.
 
+## Segredos (o repositório é público)
+- Nada de segredo, caminho pessoal, nome de cliente ou dado de curso em
+  arquivo versionado — inclusive em comentário, exemplo, spec ou plano.
+- `.env`, `.env.key` e `.env.encrypted` **nunca** são commitados. Ciphertext
+  versionado é ciphertext publicado: o histórico não se apaga.
+- Chave de integração removida do produto é **revogada no provedor**, não só
+  apagada do `.env`.
+- Script de uso único com caminho de máquina hardcoded não entra no repo.
+
 ## Documentação (obrigatória em todo código novo ou alterado)
 - Ao terminar qualquer mudança de código, use a skill `finalizar-mudanca`
   (ou `/finalizar-mudanca`): ela roda `npm run lint:docs`, `npm run docs` e

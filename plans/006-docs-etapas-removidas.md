@@ -1,5 +1,12 @@
 # Plan 006: Alinhar a documentação ao sistema que existe hoje (Etapas 8–10 foram removidas)
 
+> **SUPERADO em 2026-12-07** pela change OpenSpec `repositorio-publico-seguro`,
+> que executou este escopo e foi além: as variáveis `GAMMA_*`/`HEYGEN_*` saíram
+> do `.env.example` (ver abaixo), as 5 specs foram **aposentadas** em vez de
+> movidas, e o `PromptRoteiro.docx` saiu do versionamento. **Não execute este
+> plano** — ele fica como registro do diagnóstico.
+
+
 > **Executor instructions**: Siga este plano passo a passo. Rode todo comando de
 > verificação e confirme o resultado esperado antes de ir ao próximo passo. Se
 > ocorrer qualquer item de "STOP conditions", pare e reporte — não improvise.
@@ -117,14 +124,14 @@ Convenções do repo que se aplicam aqui:
 
 **Fora de escopo — NÃO toque:**
 
-- **PROIBIDO remover qualquer variável de `.env.example`.** Regra permanente do
-  dono do projeto: *"Não apague as chaves existentes no env, mesmo que não sejam
-  mais utilizadas."* As entradas `GAMMA_*` e `HEYGEN_*` **permanecem no arquivo**;
-  você só muda o texto do comentário para dizer que não estão em uso. Remover uma
-  linha de chave é falha do plano, mesmo que ela esteja morta.
+- ~~**PROIBIDO remover qualquer variável de `.env.example`.**~~ **REVOGADO em
+  2026-12-07.** A regra *"não apague as chaves existentes no env"* foi suspensa
+  pelo dono do projeto para Gamma e HeyGen especificamente: as chaves foram
+  revogadas nos provedores e as variáveis saíram do `.env.example` e do `.env`.
+  `OPENAI_API_KEY` e `LANGFUSE_*` permanecem. Ver `repositorio-publico-seguro`.
 - `server.js`, `skills.js`, `public/**` — nenhuma mudança de código nesta tarefa.
 - `openspec/changes/reconexao-sse-geracao/` e `openspec/changes/secao-como-parte-da-aula/` — changes ativas, com tarefas manuais abertas.
-- `PromptRoteiro.docx` — **não delete o arquivo.** Só corrija a descrição dele no `PROJECT.md` e no `.gitignore`. Decidir se o binário sai do repo é do dono.
+- ~~`PromptRoteiro.docx` — **não delete o arquivo.**~~ **Decidido em 2026-12-07**: o binário saiu do versionamento (`git rm --cached`), continua em disco.
 - `docs/tutoriais/catalogo-de-prompts.md` — é gerado; só entre no commit via `npm run docs`.
 
 ## Git workflow

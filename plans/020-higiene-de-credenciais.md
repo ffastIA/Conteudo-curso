@@ -1,5 +1,13 @@
 # Plan 020: Higiene das credenciais — checklist manual + ajuste no `keygen`
 
+> **PARCIALMENTE SUPERADO em 2026-12-07** pela change OpenSpec
+> `repositorio-publico-seguro`: o Passo 5 (texto do `keygen` e permissão do
+> arquivo) já foi executado, o `.env.encrypted` saiu do versionamento e o
+> `.env.example` foi reescrito. **O checklist manual de rotação continua
+> valendo** e é a parte que importa — ver tarefas 1.1 a 1.7 em
+> `openspec/changes/repositorio-publico-seguro/tasks.md`.
+
+
 > **ATENÇÃO, EXECUTOR**: a maior parte deste plano **não é para você**. É um
 > checklist que **o dono do projeto** executa à mão, porque envolve credenciais
 > reais. Você executa **somente o Passo 5** (texto do `keygen` e permissão do
@@ -42,24 +50,26 @@ força bruta. O risco não é criptográfico — é de **manuseio da chave**:
   computador de quem recebeu. Se vazar um dia, vale para **todas** as versões já
   commitadas do `.env.encrypted` — inclusive as antigas, que continuam no
   histórico do git para sempre.
-- O projeto inteiro vive dentro de uma pasta sincronizada com o OneDrive
-  (`.../OneDrive - Engine Tecnologia/...`). Isso significa que `.env` (texto
-  puro) e `.env.key` (a chave mestra), embora fora do git, estão **sincronizados
-  para a nuvem corporativa** — e, se a pasta for compartilhada, para quem tiver
-  acesso a ela.
+- O projeto vive dentro de uma pasta sincronizada com armazenamento em nuvem
+  corporativo. Isso significa que `.env` (texto puro) e `.env.key` (a chave
+  mestra), embora fora do git, estão **sincronizados para a nuvem** — e, se a
+  pasta for compartilhada, para quem tiver acesso a ela.
 
 Nada disso é uma invasão em curso. É uma folga grande demais entre "chave
 privada" e "ciphertext público", e o conserto é barato.
 
 ## O que NÃO fazer
 
-O dono do projeto definiu, e isso vale permanentemente:
+Esta seção registrava a regra *"não apague as chaves existentes no env, mesmo
+que não sejam mais utilizadas"*. Ela foi **revogada pelo dono do projeto em
+2026-12-07** para Gamma e HeyGen: as duas chaves foram revogadas nos provedores
+e as variáveis saíram do `.env` e do `.env.example`.
 
-> **"Não apague as chaves existentes no env, mesmo que não sejam mais utilizadas"**
-
-Portanto: **nenhuma variável sai de `.env` ou de `.env.example`**, em nenhuma
-circunstância, nem as de integrações desativadas. Rotacionar é trocar o
-**valor**, nunca remover a linha.
+O que continua valendo, e é o essencial para quem executar: **nenhum agente
+toca em credencial.** Não abra, não leia, não copie, não imprima `.env`,
+`.env.key` ou `.env.encrypted`; não rode `npm run env:decrypt`; não escreva
+valor de credencial em log, commit ou relatório. A rotação é trabalho manual do
+dono.
 
 ## Estado atual
 
@@ -118,11 +128,12 @@ que não precisa existir". Rotacione, no painel de cada serviço:
 
 - [ ] `OPENAI_API_KEY` — platform.openai.com → nova chave, revogar a antiga
 - [ ] `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY`
-- [ ] `GAMMA_API_KEY`
-- [ ] `HEYGEN_API_KEY`
+- [ ] `GAMMA_API_KEY` — **revogar** (integração removida do produto)
+- [ ] `HEYGEN_API_KEY` — **revogar** (integração removida do produto)
 
-Em cada caso: **substitua o valor** no `.env`. **Não apague a linha**, mesmo de
-integração que você não usa mais.
+Para `OPENAI_API_KEY` e `LANGFUSE_*`: **substitua o valor** no `.env`. Para
+Gamma e HeyGen: revogue no painel do provedor e **apague a linha** — a
+integração não existe mais no código.
 
 ### 1.3 Gerar uma passphrase nova e recriptografar
 
@@ -144,16 +155,16 @@ máquina, melhor ainda: não compartilhe.
 
 ### 1.5 Tirar os segredos em texto puro da pasta sincronizada
 
-`.env` e `.env.key` estão dentro da pasta do OneDrive. Opções, da mais simples à
-mais trabalhosa:
+`.env` e `.env.key` estão dentro da pasta sincronizada. Opções, da mais simples
+à mais trabalhosa:
 
-- [ ] Excluir esses dois arquivos da sincronização (OneDrive → configurações da
-      pasta), se o cliente permitir arquivo a arquivo;
+- [ ] Excluir esses dois arquivos da sincronização, se o cliente de nuvem
+      permitir arquivo a arquivo;
 - [ ] Mover o projeto para fora da pasta sincronizada;
 - [ ] Aceitar o risco conscientemente, registrando a decisão — se a pasta é
       pessoal e não compartilhada, o risco é bem menor.
 
-Verifique também quem mais tem acesso à pasta `Engine Tecnologia`.
+Verifique também quem mais tem acesso à pasta sincronizada.
 
 ### 1.6 Conferir que nada mais vazou
 

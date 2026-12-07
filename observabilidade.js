@@ -561,7 +561,7 @@ function criarObservabilidade({ env = process.env, fetchImpl = (...a) => fetch(.
   }
 
   /**
-   * Registra uma chamada externa que não é LLM (Gamma, HeyGen, downloads).
+   * Registra uma chamada externa que não é LLM (hoje, downloads de arquivo).
    * @param {Object} dados
    * @param {string} dados.nome
    * @param {number} dados.inicio - Início em epoch ms.

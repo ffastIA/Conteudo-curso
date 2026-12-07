@@ -142,7 +142,7 @@ endpoint — o menu de escolha de quantidade na UI não muda.
 
 - Mudança aditiva e opt-in via `.env` — sem `GAMMA_TEMPLATE_IDS` definida,
   nenhum comportamento ou tela muda.
-- Ativação: adicionar `GAMMA_TEMPLATE_IDS=g_vp0mr1stb6e8vch,...` ao `.env`
+- Ativação: adicionar `GAMMA_TEMPLATE_IDS=g_xxxxxxxxxxxx,...` ao `.env`
   local do usuário (não commitado, mesmo padrão de `HEYGEN_AVATAR_IDS`).
 
 ## Open Questions

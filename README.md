@@ -4,8 +4,8 @@ Aplicação web (Node.js + Express) que automatiza a criação de material
 didático completo para cursos de formação tecnológica profissional. A partir
 de uma especificação básica (nome, público-alvo, carga horária, objetivos), o
 sistema produz ementa, planos de ensino e de aula, conteúdo técnico por aula,
-slides, relatório de qualidade pedagógica e PPC (Projeto Pedagógico de Curso)
-— todos exportáveis como `.docx`/`.pptx` formatados.
+relatório de qualidade pedagógica e PPC (Projeto Pedagógico de Curso) — todos
+exportáveis como `.docx` formatados.
 
 ## Pipeline
 
@@ -41,9 +41,8 @@ node server.js
 
 Acesse: [http://localhost:3000](http://localhost:3000)
 
-> `.docx` e tela renderizam listas, tabelas, código, itálico e links. Instruções
-> específicas de template do Gamma ficam em `GAMMA_TEMPLATE_PROMPTS` (JSON por id
-> de template) e os modelos em `OPENAI_RESEARCH_MODEL`, `OPENAI_CONTENT_MODEL` e
+> `.docx` e tela renderizam listas, tabelas, código, itálico e links. Os modelos
+> ficam em `OPENAI_RESEARCH_MODEL`, `OPENAI_CONTENT_MODEL` e
 > `OPENAI_ECONOMY_MODEL` — ver `.env.example`.
 
 > Por padrão o servidor escuta só em `127.0.0.1`. Em container ou rede local,
@@ -113,28 +112,8 @@ Acesse: [http://localhost:3000](http://localhost:3000)
 | POST   | `/api/finalizar-conteudo`               | Consolida o conteúdo final da Etapa 6                   |
 | GET    | `/api/qualidade`                        | SSE — relatório técnico-pedagógico                      |
 | GET    | `/api/ppc`                              | SSE — monta o PPC completo                              |
-| GET    | `/api/estilos-visuais`                  | Lista estilos visuais para os slides                    |
-| POST   | `/api/estilos-visuais/selecionar`       | Seleciona o estilo visual                               |
-| GET    | `/api/slides/templates`                 | Lista os templates Gamma configurados                   |
-| POST   | `/api/slides/template`                  | Escolhe o template Gamma do curso                       |
-| GET    | `/api/slides/parametros`                | Parâmetros sugeridos de uma aula                        |
-| POST   | `/api/slides/parametros`                | Aprova quantidade de slides e observações               |
-| GET    | `/api/slides/gerar`                     | SSE — gera os slides `.pptx` da aula (Gamma)            |
-| POST   | `/api/roteiro/blocos`                   | Define o número de blocos do roteiro                    |
-| GET    | `/api/roteiro/prompt`                   | Prompt do roteiro preenchido para revisão               |
-| POST   | `/api/roteiro/aprovar`                  | Aprova o prompt do roteiro                              |
-| GET    | `/api/roteiro/gerar`                    | SSE — gera os roteiros de vídeo                         |
-| GET    | `/api/heygen/avatares`                  | Lista avatares do HeyGen                                |
-| GET    | `/api/heygen/vozes`                     | Lista vozes do HeyGen                                   |
-| GET    | `/api/heygen/saldo`                     | Saldo da carteira HeyGen (só saldo, moeda e recarga)    |
-| POST   | `/api/heygen/saldo/atualizar`           | Botão "Atualizar saldo"; completa o consumo não apurado |
 | GET    | `/api/orcamento`                        | Tetos, gasto por escopo/etapa/modelo, perfil e alertas  |
 | POST   | `/api/orcamento`                        | Ajusta tetos/perfil/modelo por papel e registra a decisão após pausa ou disjuntor |
-| POST   | `/api/heygen/config`                    | Salva avatar, voz e expressividade                      |
-| GET    | `/api/video-avatar/parametros`          | Parâmetros do vídeo de uma aula                         |
-| POST   | `/api/video-avatar/parametros`          | Aprova a duração do vídeo                               |
-| GET    | `/api/video-avatar/roteiro/gerar`       | SSE — roteiro falado do avatar                          |
-| GET    | `/api/video-avatar/gerar`               | SSE — gera o vídeo `.mp4` (HeyGen)                      |
 | POST   | `/api/carregar-projeto`                 | Restaura um projeto salvo a partir do disco             |
 | POST   | `/api/importar`                         | Detecta a etapa de um `.docx` enviado pelo usuário      |
 | POST   | `/api/importar/confirmar`               | Sobrescreve uma etapa com a versão editada pelo usuário |
@@ -146,7 +125,7 @@ Acesse: [http://localhost:3000](http://localhost:3000)
 - Estado da sessão mantido em memória, identificado por cookie `sessionId`
   (HttpOnly), com restauração a partir do disco via `/api/carregar-projeto`.
 - Cada etapa que gera conteúdo persiste em disco tanto o texto (`.txt`,
-  memória para as próximas etapas) quanto o entregável (`.docx`/`.pptx`),
+  memória para as próximas etapas) quanto o entregável (`.docx`),
   na pasta do projeto (`scr/` para os `.txt`/`.json`).
 - Modelos de IA em uso: `gpt-4o-mini` para as skills de geração e `gpt-4o`
   (Responses API + `web_search`) para a pesquisa web; todos configuráveis por

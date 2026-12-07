@@ -1880,7 +1880,8 @@ const tokenUsage = { prompt: 0, completion: 0, total: 0 };
 
 /**
  * Nome estável do span de uma chamada externa: provedor + método + caminho sem
- * ids (ex.: "heygen.get.v3/videos", "gamma.post.generations", "download.get.arquivo").
+ * ids (ex.: "download.get.arquivo"). Hoje o único provedor é `download` — as
+ * integrações de slides e vídeo saíram do produto.
  * @param {string} url
  * @param {Object} [init] - Opções do `fetch`.
  * @returns {string}
@@ -1897,8 +1898,9 @@ function nomeSpanExterno(url, init) {
 }
 
 /**
- * fetch das integrações externas (Gamma, HeyGen e downloads) com span de
- * observabilidade (status e duração). Devolve exatamente a resposta do fetch.
+ * fetch de serviços externos que não são o modelo (hoje, downloads de
+ * arquivo) com span de observabilidade (status e duração). Devolve
+ * exatamente a resposta do fetch.
  * @param {string} url
  * @param {Object} [init]
  * @returns {Promise<Response>}

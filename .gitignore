@@ -5,6 +5,9 @@ node_modules/
 .env
 # Passphrase mestra para criptografia do .env (NUNCA commitar)
 .env.key
+# Segredos criptografados: o repositório é público, ciphertext versionado é
+# ciphertext publicado. Distribuir por canal seguro (ver .env.example).
+.env.encrypted
 
 # Saídas geradas
 saídas/
@@ -29,13 +32,12 @@ coverage/
 # Claude Code
 .claude/
 
+# Pasta de trabalho local da skill /improve (não é submódulo)
+improve/
+
 # Artefatos de build
 *.docx
 scripts/revisao_anotada_teste.docx
-
-# Exceção: template de origem lido em runtime pela Etapa 9 (Roteiros), não é
-# um artefato gerado — precisa ser versionado.
-!PromptRoteiro.docx
 
 # OS
 .DS_Store
