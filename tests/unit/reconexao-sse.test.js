@@ -69,8 +69,10 @@ describe('parametrosDaRetomada', () => {
     expect(parametrosDaRetomada({ aulas: [1, 2, 3, 7] }, estado)).toEqual({ aulas: [3, 7] });
   });
 
-  test('lista alvo inteiramente pronta vira retomada sem parâmetros', () => {
-    expect(parametrosDaRetomada({ aulas: [1, 2] }, estado)).toEqual({});
+  test('lista alvo inteiramente pronta devolve null — nada a retomar', () => {
+    // `{}` significaria "gere tudo que não está completo": a retomada varreria o curso
+    // inteiro e geraria aulas que o usuário não pediu nesta rodada.
+    expect(parametrosDaRetomada({ aulas: [1, 2] }, estado)).toBeNull();
   });
 
   test('sem estado conhecido, a lista alvo é mantida', () => {

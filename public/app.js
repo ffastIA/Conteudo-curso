@@ -236,18 +236,23 @@ function calcularEsperaReconexao(tentativa) {
  * zera `estadoAulas` no servidor e recomeçaria o curso do zero (a intenção de refazer
  * já foi cumprida na primeira conexão), e uma lista de aulas alvo faz o servidor
  * ignorar `aulaJaCompleta`, devolvendo à fila as que já ficaram prontas.
+ *
+ * Quando a lista alvo inteira já ficou pronta, devolve `null` — e não `{}`, que para o
+ * servidor significa "gere tudo que não está completo" e colocaria na fila aulas que o
+ * usuário nunca pediu nesta rodada.
  * @param {{aulas: (number[]|undefined), refazer: (boolean|undefined)}} [original={}] - Parâmetros da chamada que caiu.
  * @param {Object<string, {estado: string}>} [estadoAulas={}] - Estado por aula (chave `"07"`), como em `state.estadoAulas`.
- * @returns {{aulas: (number[]|undefined), refazer: (boolean|undefined)}} Parâmetros da retomada.
+ * @returns {?{aulas: (number[]|undefined), refazer: (boolean|undefined)}} Parâmetros da retomada, ou `null` se não restou nada a gerar.
  * @example
  * parametrosDaRetomada({ refazer: true }, estado);        // => {}
  * parametrosDaRetomada({ aulas: [3, 7] }, { '03': { estado: 'completa' } }); // => { aulas: [7] }
+ * parametrosDaRetomada({ aulas: [3] }, { '03': { estado: 'completa' } });    // => null
  */
 function parametrosDaRetomada(original = {}, estadoAulas = {}) {
   const pronta = (n) => ['completa', 'curta'].includes(estadoAulas?.[String(n).padStart(2, '0')]?.estado);
   if (original.aulas?.length) {
     const pendentes = original.aulas.filter(n => !pronta(n));
-    return pendentes.length ? { aulas: pendentes } : {};
+    return pendentes.length ? { aulas: pendentes } : null;
   }
   return {};
 }
@@ -1320,7 +1325,16 @@ async function executarConteudo({ aulas = null, refazer = false, tentativa = 0 }
     streamConteudoAtivo = null;
     // Com lista alvo o servidor não pula as prontas sozinho: a lista precisa do estado atual.
     if (aulas?.length) await buscarEstadoAulas();
-    executarConteudo({ ...parametrosDaRetomada({ aulas, refazer }, state.estadoAulas), tentativa: n });
+    const parametros = parametrosDaRetomada({ aulas, refazer }, state.estadoAulas);
+    if (!parametros) {
+      // Todas as aulas desta rodada já ficaram prontas: reconectar aqui pediria uma
+      // geração sem alvo, que varreria o curso inteiro e geraria aulas não solicitadas.
+      addLog(logPanel, 'As aulas desta rodada já estão prontas — nada a retomar.', 'done');
+      document.getElementById('btnConteudo').disabled = false;
+      sincronizarEstadoAulas();
+      return;
+    }
+    executarConteudo({ ...parametros, tentativa: n });
   };
   streamConteudoAtivo = streamSSE(`/api/conteudo${query}`, {
     logPanel,

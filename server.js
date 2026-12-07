@@ -4231,10 +4231,11 @@ function comTituloDaSecao(texto, titulo) {
  * `conteudo-secoes.limparFechamentosForaDeEscopo` remove, antes e depois da expansão,
  * o que o modelo tiver escrito fora de escopo — avisando o cliente por evento `warning`.
  * @param {Object} dados - `res`, `sess`, `client`, `ctxSkill` (contexto comum da skill),
- *   `aula` e `metaPalavrasAula`.
+ *   `aula`, `metaPalavrasAula` e `preview` (pré-visualização não grava nada em disco,
+ *   nem o texto parcial de uma aula interrompida).
  * @returns {Promise<Object>} Texto da aula, seções e resultado da verificação de completude.
  */
-async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalavrasAula }) {
+async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalavrasAula, preview = false }) {
   const i = ctxSkill.index;
   send(res, { type: 'progress', message: `Aula ${i + 1}: planejando as seções...` });
   let plano = null;
@@ -4281,7 +4282,9 @@ async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalav
     // descarta o resultado. Sem isto as seções já escritas se perdiam — nem como parcial.
     // O `.txt` oficial continua intocado: aula interrompida nunca vira conteúdo oficial.
     if (client.disconnected) {
-      guardarParcialAula(sess, i + 1, secoes.map(s => s.texto).filter(Boolean).join('\n\n'));
+      // Pré-visualização não persiste nada: gravar o parcial aqui sobrescreveria o
+      // texto de uma interrupção real da mesma aula só porque o modal foi fechado.
+      if (!preview) guardarParcialAula(sess, i + 1, secoes.map(s => s.texto).filter(Boolean).join('\n\n'));
       return { texto: '', secoes, ...conteudoSecoes.verificarCompletude({ secoes }), finishReason: 'stop', completionTokens: tokens, continuacoes, modo: 'secoes' };
     }
 
@@ -4329,7 +4332,7 @@ async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalav
     verificacao = conteudoSecoes.verificarCompletude({ secoes });
   } catch (err) {
     // Pausa por orçamento ou disjuntor no meio da aula: o que já foi escrito vai para o .partial (nunca para o oficial).
-    if (ehErroDeGovernanca(err)) guardarParcialAula(sess, i + 1, [...secoes.map(x => x.texto), err.parcial].filter(Boolean).join('\n\n'));
+    if (ehErroDeGovernanca(err) && !preview) guardarParcialAula(sess, i + 1, [...secoes.map(x => x.texto), err.parcial].filter(Boolean).join('\n\n'));
     throw err;
   }
 
@@ -4425,6 +4428,12 @@ function parseAulasAlvo(valor, total) {
 // responde `error` se N estiver fora do intervalo ou se não houver plano.
 app.get('/api/conteudo', async (req, res) => {
   const sess = getSession(req, res);
+  // Sessão sem curso configurado: ou a Etapa 1 nunca foi feita, ou o servidor reiniciou e
+  // perdeu a sessão (ela vive só em memória). Sem esta recusa a reconexão automática do
+  // cliente cairia em planLessons com config vazia, planejando e gerando um curso novo.
+  if (!sess.config?.nome && !sess.config?.pastaProjeto) {
+    return sseError(res, 'A sessão do curso não está mais ativa (o servidor pode ter sido reiniciado). Recarregue a página e reabra o projeto para continuar de onde parou.');
+  }
   if (exigePesquisaModulos(sess)) {
     return sseError(res, 'Antes de gerar o conteúdo, faça a pesquisa por módulo (ou escolha "gerar sem pesquisa por módulo").');
   }
@@ -4599,7 +4608,7 @@ app.get('/api/conteudo', async (req, res) => {
         resultado = await governanca.emUnidade(sess, { tipo: 'aula', numero: i + 1, estimativaUsd: estimativaDaAula(sess) }, async () => {
           let r = null;
           if (conteudoModo() === 'secoes') {
-            r = await gerarAulaPorSecoes({ res: resAula, sess, client, ctxSkill, aula, metaPalavrasAula });
+            r = await gerarAulaPorSecoes({ res: resAula, sess, client, ctxSkill, aula, metaPalavrasAula, preview });
             if (!r) {
               send(res, { type: 'warning', text: `Aula ${i + 1}: o roteiro das seções veio inválido — gerando em passada única.` });
             }

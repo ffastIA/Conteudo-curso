@@ -103,3 +103,30 @@ da rota e a aula em que parou, para que uma reincidência seja diagnosticável.
 #### Scenario: Log identifica onde parou
 - **WHEN** o cliente desconecta durante `GET /api/conteudo`
 - **THEN** o log registra a aula em que parou e há quanto tempo a rota estava aberta
+
+### Requirement: Pré-visualização não grava texto parcial
+A geração em modo `?preview=1` SHALL NOT persistir nada em disco, nem o texto
+parcial de uma aula interrompida — por desconexão ou por governança. Fechar o
+modal de pré-visualização derruba a conexão como qualquer outra queda, e gravar
+o parcial ali sobrescreveria o texto de uma interrupção real da mesma aula.
+
+#### Scenario: Modal de preview fechado no meio da aula
+- **WHEN** o usuário fecha a pré-visualização da aula 7 enquanto ela é gerada
+- **THEN** `aula07_conteudo.partial.txt` não é criado nem sobrescrito
+
+### Requirement: Sessão perdida é recusada com mensagem clara
+`GET /api/conteudo` SHALL recusar qualquer requisição cuja sessão não tenha
+curso configurado, com evento `error` explicando que a sessão não está mais
+ativa e pedindo que a página seja recarregada.
+
+A sessão vive apenas na memória do processo: um reinício do servidor a descarta
+e a requisição seguinte chega com `config` vazia. A rota SHALL NOT seguir para o
+planejamento de aulas nesse estado — com `config` vazia isso planejaria e geraria
+um curso novo, gastando API, e a reconexão automática do cliente dispara essa
+chamada sem intervenção do usuário.
+
+#### Scenario: Reconexão após reinício do servidor
+- **WHEN** o servidor é reiniciado durante a geração e o cliente reconecta sozinho
+- **THEN** a rota responde evento `error` informando que a sessão não está mais ativa
+- **AND** nenhuma chamada ao modelo é feita
+- **AND** o cliente encerra a etapa, reabilitando o botão e mostrando o caminho de retomada

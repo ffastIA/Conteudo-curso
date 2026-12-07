@@ -57,7 +57,18 @@ conexão, o teto passa a significar "o servidor não está respondendo agora", q
 é o caso em que parar é correto.
 
 Backoff 2s → 4s → 8s → 16s → 30s (teto). Cinco tentativas cobrem ~60s de
-indisponibilidade, suficiente para um restart de servidor.
+indisponibilidade — o bastante para uma oscilação de rede ou um proxy que
+derrubou a conexão ociosa.
+
+**O que a reconexão NÃO resolve: restart do servidor.** A sessão vive só em
+`sessions[id]`, em memória; reiniciar o processo a descarta, e a requisição
+seguinte chega com `config` vazia, sem como saber de que curso se trata. A
+reconexão então não tem o que retomar: `GET /api/conteudo` recusa com evento
+`error` ("a sessão do curso não está mais ativa"), e a UI encerra a etapa com o
+banner de retomada visível. Sem essa recusa a rota seguiria para `planLessons`
+com `config` vazia e planejaria um curso novo — gasto real de API disparado
+automaticamente, sem o usuário pedir. Persistir a sessão em disco para retomar
+de verdade após restart é outra change.
 
 ### 4. Normalizar o que a reconexão pede
 

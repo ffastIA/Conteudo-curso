@@ -39,8 +39,17 @@
 - [x] 5.8 `npm run docs`
 - [x] 5.9 `npm test` verde
 
-## 6. Verificação manual
+## 6. Correções da revisão de código
 
-- [ ] 6.1 Curso longo: passar das 5 primeiras aulas sem queda (teste do heartbeat)
-- [ ] 6.2 Parar o servidor no meio da aula 3 e subir de novo: o log avisa a espera, o spinner para, e a geração continua da aula 3 sem refazer 1 e 2
-- [ ] 6.3 Deixar o servidor parado até esgotar o teto: erro claro, botão habilitado e banner "↻ Retomar geração" visível com as aulas preservadas
+- [x] 6.1 `parametrosDaRetomada` devolve `null` quando a lista alvo já está inteiramente pronta — `{}` fazia a retomada varrer o curso e gerar aulas não solicitadas
+- [x] 6.2 `executarConteudo` — retomada sem nada pendente encerra a etapa (log, botão reabilitado, selos e banner) em vez de reabrir o stream
+- [x] 6.3 `GET /api/conteudo` recusa sessão sem curso configurado (servidor reiniciado) com evento `error` claro, antes de chegar em `planLessons`
+- [x] 6.4 `gerarAulaPorSecoes` recebe `preview` e não grava `.partial` em pré-visualização (desconexão e governança)
+- [x] 6.5 Testes das três correções e specs atualizadas (`retomar-geracao-ui`, `sse-client-disconnect`)
+
+## 7. Verificação manual
+
+- [ ] 7.1 Curso longo: passar das 5 primeiras aulas sem queda (teste do heartbeat)
+- [ ] 7.2 Derrubar só a conexão no meio da aula 3 (desligar a rede/Wi-Fi por ~10 s, mantendo `node server.js` rodando): o log avisa a espera, o spinner para, e a geração continua da aula 3 sem refazer 1 e 2
+- [ ] 7.3 Deixar a conexão caída até esgotar o teto: erro claro, botão habilitado e banner "↻ Retomar geração" visível com as aulas preservadas
+- [ ] 7.4 Reiniciar o servidor no meio da geração: a reconexão recebe "a sessão do curso não está mais ativa", a etapa encerra e nenhuma aula nova é gerada

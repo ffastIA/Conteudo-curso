@@ -52,7 +52,12 @@ normalizar os parâmetros, SHALL NOT repeti-los como estavam:
   intenção de refazer já foi cumprida na primeira conexão;
 - chamada original com lista de aulas alvo: a retomada SHALL pedir apenas as
   aulas da lista que ainda não ficaram prontas, porque com alvo definido o
-  servidor não aplica `aulaJaCompleta`.
+  servidor não aplica `aulaJaCompleta`;
+- chamada original com lista de aulas alvo inteiramente pronta: a retomada SHALL
+  NOT refazer a chamada. Pedir sem parâmetros equivaleria a "gere tudo que não
+  está completo" e colocaria na fila aulas que o usuário não pediu nesta rodada —
+  com gasto real de API. A UI SHALL encerrar a etapa informando que não há o que
+  retomar, reabilitando o botão e reavaliando o banner de retomada.
 
 #### Scenario: Retomada de geração normal
 - **WHEN** a geração foi iniciada sem parâmetros e a conexão cai
@@ -66,6 +71,12 @@ normalizar os parâmetros, SHALL NOT repeti-los como estavam:
 #### Scenario: Retomada de regeneração de aulas específicas
 - **WHEN** a geração foi iniciada para as aulas 3, 7 e 9, a aula 3 ficou pronta e a conexão caiu
 - **THEN** a retomada pede apenas as aulas 7 e 9
+
+#### Scenario: Lista alvo inteiramente pronta não dispara geração do curso
+- **WHEN** a geração foi iniciada para as aulas 3 e 7, as duas ficaram prontas e a conexão caiu antes do evento `done`
+- **THEN** nenhuma nova chamada de `GET /api/conteudo` é feita
+- **AND** o log informa que não há o que retomar
+- **AND** o botão da Etapa 5 é reabilitado com os selos e o banner atualizados
 
 ### Requirement: Um único stream de geração por vez
 O cliente SHALL rastrear o `EventSource` ativo da Etapa 5 e SHALL recusar

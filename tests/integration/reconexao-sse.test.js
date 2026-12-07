@@ -145,6 +145,20 @@ describe('desconexão no meio da aula preserva o que já foi escrito', () => {
     expect(FONTE).toContain('if (client.disconnected) return;');
   });
 
+  test('pré-visualização não grava parcial — nem na desconexão, nem na governança', () => {
+    const inicio = FONTE.indexOf('async function gerarAulaPorSecoes(');
+    const fim = FONTE.indexOf('async function gerarAulaPassadaUnica(', inicio);
+    const corpo = FONTE.slice(inicio, fim);
+    // `preview` chega pela assinatura e condiciona TODA gravação de parcial da função:
+    // fechar o modal do preview não pode sobrescrever o parcial de uma interrupção real.
+    expect(corpo).toMatch(/async function gerarAulaPorSecoes\(\{[^}]*preview = false/);
+    const gravacoes = corpo.match(/guardarParcialAula\(/g) || [];
+    expect(gravacoes.length).toBeGreaterThan(0);
+    expect(corpo.match(/!preview\) guardarParcialAula\(|!preview\)\s*\n?\s*guardarParcialAula\(/g) || [])
+      .toHaveLength(gravacoes.length);
+    expect(FONTE).toContain('metaPalavrasAula, preview });'); // a rota propaga o flag
+  });
+
   test('a rota registra a desconexão com a aula e o tempo de rota aberta', () => {
     expect(FONTE).toMatch(/cliente desconectou durante a geração da aula \$\{i \+ 1\} após \$\{Math\.round\(\(Date\.now\(\) - abertaEm\)/);
   });
@@ -172,5 +186,21 @@ describe('desconexão no meio da aula preserva o que já foi escrito', () => {
     expect(r.body.aulas).toHaveLength(2);
     expect(r.body.estadoAulas['01']).toMatchObject({ estado: 'completa' });
     expect(r.body.estadoAulas['02']).toMatchObject({ estado: 'completa' });
+  });
+});
+
+describe('sessão perdida (servidor reiniciado) não vira geração de um curso novo', () => {
+  test('/api/conteudo sem curso configurado recusa com erro claro, sem chamar o modelo', async () => {
+    // A sessão vive só em memória: depois de um restart o cookie aponta para nada e
+    // `sess.config` volta vazio. Sem esta recusa a reconexão automática do cliente
+    // chegaria em `planLessons` e planejaria um curso do zero.
+    OpenAI.__setResponder(() => 'Não deveria ser chamado.');
+
+    const eventos = parseSSE(await sseBruto(request.agent(app), '/api/conteudo'));
+
+    const erro = eventos.find(e => e.type === 'error');
+    expect(erro).toBeDefined();
+    expect(erro.message).toMatch(/sessão do curso não está mais ativa/i);
+    expect(OpenAI.__getMock().mock.calls).toHaveLength(0);
   });
 });
