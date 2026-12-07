@@ -44,13 +44,13 @@ desnecessário reescrever o histórico.
 
 ## 5. Documentação (CLAUDE.md §Documentação)
 
-- [ ] 5.1 `PROJECT.md` — remover as Etapas 8 e 10 do pipeline, do stack, da tabela de APIs externas, do modelo de dados, do mapa de arquivos e da observabilidade de custo
-- [ ] 5.2 `PROJECT.md` — reescrever a decisão "`.env.encrypted` versionado", cujo próprio gatilho ("reavaliar se o repositório deixar de ser privado") disparou
-- [ ] 5.3 `PROJECT.md` — remover a descrição do `PromptRoteiro.docx`
-- [ ] 5.4 `README.md` — remover as linhas de rota de slides/HeyGen e a menção a `GAMMA_TEMPLATE_PROMPTS`
-- [ ] 5.5 `CLAUDE.md` — acrescentar a política de segredos em "Regras que sempre se aplicam"
-- [ ] 5.6 `npm run lint:docs && npm run docs && npm test` verdes; `docs/tutoriais/catalogo-de-prompts.md` no commit se mudar
-- [ ] 5.7 `npx openspec validate --specs` sem falhas
+- [x] 5.1 `PROJECT.md` — remover as Etapas 8 e 10 do pipeline, do stack, da tabela de APIs externas, do modelo de dados, do mapa de arquivos e da observabilidade de custo — verificado: 0 linhas de Etapa 8/9/10 na tabela, 0 no stack, 0 campos mortos no modelo de dados
+- [x] 5.2 `PROJECT.md` — reescrever a decisão "`.env.encrypted` versionado", cujo próprio gatilho ("reavaliar se o repositório deixar de ser privado") disparou — decisão "`.env.encrypted` fora do versionamento" substitui a anterior, citando o gatilho que ela mesma definia
+- [x] 5.3 `PROJECT.md` — remover a descrição do `PromptRoteiro.docx` — verificado: 0 ocorrências de `PromptRoteiro` no PROJECT.md
+- [x] 5.4 `README.md` — remover as linhas de rota de slides/HeyGen e a menção a `GAMMA_TEMPLATE_PROMPTS` — verificado: 0 ocorrências de slides/heygen/gamma/video-avatar no README.md
+- [x] 5.5 `CLAUDE.md` — acrescentar a política de segredos em "Regras que sempre se aplicam" — seção "Segredos (o repositório é público)" acrescentada
+- [x] 5.6 `npm run lint:docs && npm run docs && npm test` verdes; `docs/tutoriais/catalogo-de-prompts.md` no commit se mudar — lint:docs limpo, docs sem mudança no catálogo, 57 suítes / 876 testes
+- [x] 5.7 `npx openspec validate --specs` sem falhas — 58 passed, 0 failed
 
 ## 6. Correção de segurança que precede o push (plano 009)
 
