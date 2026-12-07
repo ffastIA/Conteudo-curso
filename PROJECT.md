@@ -23,14 +23,27 @@ Aplicação web que **automatiza a criação de material didático completo** pa
 | 0 | Base Pedagógica (BNCC) | `GET /api/bncc`, `POST /api/bncc/selecionar`, `POST /api/bncc/pular` | ✅ Implementado |
 | 1 | Configuração do curso + Metodologia + Ementa | `POST /api/config`, `GET /api/metodologia` (SSE), `POST /api/metodologia/confirmar` | ✅ Implementado |
 | 2 | Pesquisa web geral + pesquisa por módulo | `GET /api/search` (SSE), `GET /api/pesquisa-modulos` (SSE), `GET /api/pesquisa-modulos/status`, `POST /api/pesquisa-modulos/pular` | ✅ Implementado |
-| 3 | Plano de ensino | `GET /api/plano-ensino` (SSE) | ✅ Implementado |
+| 2.5 | Curadoria de Temas | `GET /api/curadoria/extrair` (SSE), `GET /api/curadoria/consolidar` (SSE), `POST /api/curadoria/confirmar`, `GET /api/curadoria/pesquisa-complementar` (SSE) | ✅ Implementado |
+| 3 | Plano de ensino | `GET /api/plano-ensino` (SSE) — exige catálogo de temas aprovado | ✅ Implementado |
 | 4 | Plano de aulas | `GET /api/plano-aula` (SSE) | ✅ Implementado |
-| 5 | Conteúdo por aula | `GET /api/conteudo` (SSE) | ✅ Implementado |
+| 5 | Conteúdo por aula | `GET /api/conteudo` (SSE), `POST /api/conteudo/preview/aprovar` (aprova a pré-visualização de uma aula antes da geração completa; grava `scr/preview_aprovado.txt`) | ✅ Implementado |
 | 5★/6 | Revisão de qualidade + Aplicação de melhorias | `GET /api/revisao-qualidade` (SSE), `POST /api/aplicar-melhorias`, `GET /api/aplicar-melhorias/confirmar` (SSE) | ✅ Implementado |
 | 7 | Agente de Qualidade Pedagógica + PPC | `GET /api/qualidade` (SSE), `GET /api/ppc` (SSE) | ✅ Implementado |
 
+A **Etapa 2.5 (Curadoria de Temas)** fica entre a pesquisa e o plano de ensino
+e é **obrigatória**, não opcional: `extrair` tira tópicos de cada consulta da
+pesquisa (mais uma busca dedicada aos objetivos do curso), `consolidar` os
+funde num catálogo único classificado por nível, a tela pausa o fluxo para o
+usuário marcar por checkbox o que entra no curso, e `confirmar` grava as
+decisões. `pesquisa-complementar?tema=X` acrescenta um tema que faltou (409 se
+já existir). O gate é explícito: `GET /api/plano-ensino` responde **400** sem
+`scr/catalogo_temas.json` e **400** se nenhum tema estiver selecionado — o
+humano decide o escopo antes que qualquer plano seja gerado. Ver as capabilities
+`curadoria-temas`, `curadoria-extracao`, `curadoria-ui` e
+`curadoria-pesquisa-objetivos`.
+
 A numeração acima é a usada na navegação do frontend (`data-step` em
-`public/index.html`). As etapas 8 (slides via Gamma), 9 (roteiros de vídeo) e
+`public/index.html`, onde a curadoria é `data-step="25"`). As etapas 8 (slides via Gamma), 9 (roteiros de vídeo) e
 10 (vídeo com avatar via HeyGen) foram removidas do produto no commit
 `6a2470d`; a numeração das demais foi preservada para não invalidar as
 referências em specs arquivadas.
@@ -43,8 +56,11 @@ estimados antes de pesquisa por módulo, conteúdo e revisão),
 `POST /api/carregar-projeto` (retomar projeto existente),
 `POST /api/importar` + `POST /api/importar/confirmar` (reimportar `.docx`
 editado), `POST /api/export/:step` (exportar qualquer etapa),
-`POST /api/finalizar-conteudo` e `GET /api/dev/seed` (dados de exemplo, só
-com `ENABLE_DEV_SEED=true`).
+`POST /api/finalizar-conteudo`, `GET /api/aulas` (aulas do plano e estado de
+conclusão por aula — é o que a UI lê para montar o progresso real depois de uma
+queda de conexão), `POST /api/orientacoes` (atualiza as orientações ao instrutor
+sem re-submeter o formulário de configuração) e `GET /api/dev/seed` (dados de
+exemplo, só com `ENABLE_DEV_SEED=true`).
 
 **Contagem de endpoints:** `server.js` registra 37 handlers (36 sempre ativos
 mais `/api/dev/seed`, condicional). Reproduza com
@@ -185,6 +201,9 @@ bncc                  { ativo: bool, publico: string, nivel: string, itens: [] }
 metodologia           string
 ementa                string
 pesquisa              string
+catalogoTemas         { temas: [{ id, tema, sinonimos, fontes, frequencia, nivel,
+                         sugerido, justificativa, origem: pesquisa|objetivo|complementar,
+                         selecionado }] }|null   (Etapa 2.5; espelho de scr/catalogo_temas.json)
 planoEnsino           string
 planoAula             string
 aulas                 LessonMeta[]
@@ -239,6 +258,8 @@ Cada skill retorna `{ model, system, user }` (a pesquisa web acrescenta `searchC
 | `pesquisaWebSkill` | pesquisa (`gpt-4o` + `web_search`) | Uma consulta de pesquisa geral (tendências, ferramentas, certificações, referências) |
 | `pesquisaModuloSkill` | pesquisa (`gpt-4o` + `web_search`) | Pesquisa por módulo do plano de ensino, alimentando o dossiê de fontes das aulas |
 | `pesquisaFallbackSkill` | mini | Pesquisa sem busca web, só por decisão do usuário após falha da busca (resultado rotulado) |
+| `extrairTopicosSkill` | mini | Extrai tópicos educacionais de uma consulta de pesquisa (Etapa 2.5) |
+| `consolidarCatalogoSkill` | pesquisa | Funde os tópicos num catálogo único, classificado por nível e com frequência e fontes por tema (Etapa 2.5) |
 | `ementaSkill` | mini | Ementa do curso em 2 parágrafos objetivos |
 | `planoEnsinoSkill` | mini | Plano com módulos, metodologia, avaliação, bibliografia |
 | `planLessonsSkill` | mini | Divide curso em aulas — resposta JSON (`LessonMeta[]`) |
@@ -339,6 +360,9 @@ internos (`.txt`, `.json`) ficam em `{pastaProjeto}/scr/`:
   scr/token_usage.json                 — consumo de tokens acumulado do projeto
   scr/pesquisa.json                    — metadados da pesquisa geral (modelo, consultas, fontes, achados, status)
   scr/pesquisa_modulos.json            — pesquisa por módulo (consultas, fontes e achados por módulo)
+  scr/topicos_por_pesquisa.json        — tópicos extraídos de cada consulta (Etapa 2.5, entrada da consolidação)
+  scr/catalogo_temas.json              — catálogo de temas com as decisões do usuário (Etapa 2.5; sem ele a Etapa 3 responde 400)
+  scr/preview_aprovado.txt             — texto de exemplo aprovado na pré-visualização da Etapa 5
   scr/geracao_log.json                 — uma linha por chamada ao LLM (traceId, etapa, tokens, custo) e resumo por aula
   scr/revisao_log.json, notas_aulas.json — registro de leitura e notas da revisão de qualidade
   scr/plano_aula_progresso.json        — progresso temporário do plano de aula (removido ao consolidar)
@@ -406,7 +430,7 @@ ${pedagCtxBlock(metodologia, bnccContext)}`
 | G04 | Persistência | Reduzido | Sessão continua in-memory, mas é totalmente reconstruível do disco sem chamada à OpenAI (`session-persistence`, `session-auto-restore`, `project-load`) |
 | G05 | Confiabilidade | ✅ Resolvido | Espera adaptativa de 429 (`retry-after`, backoff com teto), repetição de falhas transitórias e geração retomável (`geracao-retomavel`); retry dedicado da pesquisa web (`web-search-resilience`) |
 | G06 | Observabilidade | ✅ Resolvido | Logger JSON próprio (`logger.js`, `LOG_LEVEL`) com `etapa`, `aula` e `reqId` (= `traceId`), sem segredos (`custo-e-logs`) |
-| G07 | Testes | Melhorado | Baseline (`test-verification-baseline`): gate de cobertura 70% de linhas (real ~90%), mock da OpenAI que rejeita o que a API real rejeita, com erros, Responses API e truncamento; confira o número atual com `npm test` (63 suítes e 923 testes em 2026-11-05) — a verificação com a chave real (`scripts/smoke-pesquisa.js`) continua manual |
+| G07 | Testes | Melhorado | Baseline (`test-verification-baseline`): gate de cobertura 70% de linhas (real ~90%), mock da OpenAI que rejeita o que a API real rejeita, com erros, Responses API e truncamento; confira o número atual com `npm test` (57 suítes e 876 testes em 2026-12-07; eram 63 e 923 em 2026-11-05 — a queda é a remoção das suítes de slides e vídeo junto com as etapas, em `6a2470d`) — a verificação com a chave real (`scripts/smoke-pesquisa.js`) continua manual |
 | G08 | UX | ✅ Resolvido | `GET /api/estimativa` e a UI mostram a faixa de tokens/custo antes de pesquisa por módulo, conteúdo e revisão; custo acumulado em `projeto.json`; `ORCAMENTO_USD` opcional (`custo-e-logs`) |
 | G09 | Portabilidade | Baixo | Seletor nativo de pasta é Windows-only por design (PowerShell + `System.Windows.Forms`) |
 | G10 | Escalabilidade | Baixo | Sem rate limiting próprio — múltiplos usuários podem esgotar quota da API (a espera de 429 e `CONTEUDO_PARALELISMO` ≤ 2 só protegem uma instância) |

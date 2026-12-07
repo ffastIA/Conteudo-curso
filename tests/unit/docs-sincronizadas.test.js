@@ -29,6 +29,15 @@ describe('PROJECT.md', () => {
     expect(project).toContain(`Express + ${rotas.length} handlers`);
   });
 
+  // A contagem sozinha nao basta: ela vem de um grep sobre o server.js, entao
+  // acompanha o codigo assim que alguem atualiza o numero — sem que ninguem
+  // precise descrever a rota nova. Foi assim que a Etapa 2.5 (Curadoria) entrou
+  // com 4 rotas e ficou invisivel no guia canonico, com a suite verde.
+  test('toda rota do servidor aparece no documento canônico, não só na contagem', () => {
+    const faltando = rotas.filter(r => !project.includes(r.caminho)).map(r => r.caminho);
+    expect(faltando).toEqual([]);
+  });
+
   test('o cookie documentado é o real (sessionId), não o antigo sid', () => {
     expect(server).toMatch(/res\.cookie\('sessionId'/);
     expect(project).toContain('`sessionId`');
