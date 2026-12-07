@@ -1,10 +1,13 @@
 ## 1. Rotação de credenciais (manual, só o dono do projeto)
 
-Pré-requisito de tudo. Enquanto não for feito, o resto é cosmético: o
-ciphertext já publicado continua abrível pela passphrase atual.
+**Concluída em 2026-12-07.** Era pré-requisito de tudo: enquanto as chaves
+antigas fossem válidas, tirar o arquivo do git seria cosmético. Com as quatro
+credenciais rotacionadas ou revogadas, as seis versões do `.env.encrypted` no
+histórico público passaram a conter apenas segredos mortos — que é o que torna
+desnecessário reescrever o histórico.
 
-- [ ] 1.1 Revogar `GAMMA_API_KEY` no painel do Gamma
-- [ ] 1.2 Revogar `HEYGEN_API_KEY` no painel do HeyGen
+- [x] 1.1 Revogar `GAMMA_API_KEY` no painel do Gamma — revogada em 2026-12-07
+- [x] 1.2 Revogar `HEYGEN_API_KEY` no painel do HeyGen — revogada em 2026-12-07
 - [x] 1.3 Rotacionar `OPENAI_API_KEY` em platform.openai.com e substituir no `.env` — feito em 2026-12-07; autenticação verificada (HTTP 200 em `GET /v1/models`)
 - [x] 1.4 Rotacionar `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` e substituir no `.env` — feito em 2026-12-07; autenticação verificada (HTTP 200 no host autohospedado)
 - [x] 1.5 Remover as variáveis `GAMMA_*` e `HEYGEN_*` do `.env` local — 5 removidas, 8 variáveis vivas preservadas

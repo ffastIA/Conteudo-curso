@@ -31,7 +31,7 @@ dependências respeitadas. Não é obrigatório seguir a ordem — é a recomend
 | 008 | Reconhecer a síntese pelo `tipo`, não pelo título | P1 | S | LOW | (015 ajuda) | TODO |
 | 010 | Plano de aula truncado não vira oficial | P1 | S | LOW | — | TODO |
 | 009 | `escHtml` não escapa aspas; dois sinks sem escape | P1 | S | LOW | — | DONE (2026-12-07, em `repositorio-publico-seguro`) |
-| 020 | Higiene de credenciais (checklist manual + `keygen`) | P1/P3 | S+M | LOW | — | PARCIAL — código feito em `repositorio-publico-seguro`; rotação manual pendente |
+| 020 | Higiene de credenciais (checklist manual + `keygen`) | P1/P3 | S+M | LOW | — | DONE (2026-12-07, em `repositorio-publico-seguro`) |
 | 006 | Documentação descreve três etapas que não existem mais | P2 | M | LOW | — | SUPERADO por `repositorio-publico-seguro` (2026-12-07) |
 | 011 | Gate de aula incompleta não cobre o entregável final | P2 | S | LOW | — | TODO |
 | 012 | Import de aula não reconstrói o curso nem o estado | P2 | M | MED | (015 ajuda) | TODO |

@@ -1,11 +1,13 @@
 # Plan 020: Higiene das credenciais — checklist manual + ajuste no `keygen`
 
-> **PARCIALMENTE SUPERADO em 2026-12-07** pela change OpenSpec
-> `repositorio-publico-seguro`: o Passo 5 (texto do `keygen` e permissão do
-> arquivo) já foi executado, o `.env.encrypted` saiu do versionamento e o
-> `.env.example` foi reescrito. **O checklist manual de rotação continua
-> valendo** e é a parte que importa — ver tarefas 1.1 a 1.7 em
-> `openspec/changes/repositorio-publico-seguro/tasks.md`.
+> **CONCLUÍDO em 2026-12-07** pela change OpenSpec `repositorio-publico-seguro`.
+> O `.env.encrypted` saiu do versionamento, o `.env.example` foi reescrito, o
+> `keygen` ganhou modo 0600 e mensagem sem canais inseguros, e o checklist
+> manual foi executado inteiro: OpenAI e Langfuse rotacionadas, Gamma e HeyGen
+> revogadas nos provedores, passphrase nova e `.env.encrypted` regerado. As
+> versões antigas no histórico público contêm apenas credenciais mortas — ver
+> tarefas 1.1 a 1.7 em `openspec/changes/repositorio-publico-seguro/tasks.md`.
+> **Este plano fica como registro do diagnóstico; não há nada a executar.**
 
 
 > **ATENÇÃO, EXECUTOR**: a maior parte deste plano **não é para você**. É um
