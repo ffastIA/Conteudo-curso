@@ -390,105 +390,17 @@ const PESQUISA_MAX_RETENTATIVAS = 2;
 const SEARCH_FALLBACK_TIMEOUT_MS = 30_000;
 const STALL_TIMEOUT_MS = Number(process.env.STALL_TIMEOUT_MS ?? 120_000);
 const CONTEUDO_SEARCH_TIMEOUT_MS = 90_000;
-// Teto de tokens de saída por aula, uniforme em todas as gerações de conteúdo
-// (streaming e web-search) — teto prático de saída do gpt-4o-mini. Elevado de
-// 10.000 para 16.000 em 2026-07-05 após aulas densas truncarem mesmo após
-// continuação (ver change aumentar-teto-e-continuacoes-melhorias).
-const MAX_TOKENS_AULA = Number(process.env.MAX_TOKENS_AULA) || conteudoSecoes.TETO_SAIDA_PADRAO;
-
-/** Fator palavra→token e margem usados para derivar o orçamento de cada chamada. */
-const ORCAMENTO = {
-  fator: Number(process.env.TOKENS_POR_PALAVRA) || conteudoSecoes.TOKENS_POR_PALAVRA,
-  margem: Number(process.env.MARGEM_ORCAMENTO) || conteudoSecoes.MARGEM_ORCAMENTO,
-  get teto() { return MAX_TOKENS_AULA; }
-};
-
-/**
- * Multiplicadores da meta por nível, lidos do ambiente. Só sobrescreve o que
- * vier definido — os demais níveis mantêm o padrão.
- * @returns {{basico: number, avancado: number, padrao: number}}
- */
-function fatoresNivelDoAmbiente() {
-  return {
-    basico: Number(process.env.FATOR_NIVEL_BASICO) || conteudoSecoes.FATORES_NIVEL.basico,
-    avancado: Number(process.env.FATOR_NIVEL_AVANCADO) || conteudoSecoes.FATORES_NIVEL.avancado,
-    padrao: Number(process.env.FATOR_NIVEL_PADRAO) || conteudoSecoes.FATORES_NIVEL.padrao
-  };
-}
-
-/**
- * Teto de objetivos de aprendizagem por aula efetivamente aplicado: o menor
- * entre o que o ambiente pede (`MAX_OBJETIVOS_POR_AULA`) e a guarda absoluta do
- * parse. Serve a dois usos que precisam concordar: é o número dito ao modelo no
- * roteiro e o número com que o roteiro é conferido.
- *
- * **Não é proteção contra truncamento.** A invariante do orçamento é por
- * chamada, e cada seção é uma chamada — ela vale igual com 2 ou com 12
- * objetivos. Este teto limita o custo, o tempo e o tamanho do documento final.
- * @returns {number}
- */
-function maxObjetivosPorAula() {
-  const pedido = Number(process.env.MAX_OBJETIVOS_POR_AULA) || conteudoSecoes.MAX_OBJETIVOS_PADRAO;
-  return Math.min(Math.max(1, Math.floor(pedido)), conteudoSecoes.MAX_SECOES_ABSOLUTO);
-}
-
-/**
- * Teto de palavras por objetivo efetivamente aplicado: o menor entre o que o
- * ambiente pede e o que **sobra** no orçamento de saída depois de reservada a
- * parcela dos artefatos de exemplo.
- *
- * É este `Math.min` que torna a garantia **estrutural** em vez de assertada —
- * nenhuma combinação de `.env` e de escolha de exemplos produz um pedido que não
- * caiba. Avisa quando limita, para que a diferença não seja silenciosa.
- *
- * A reserva usa a quantidade **máxima** que qualquer seção pode carregar, mesmo
- * no escopo "por aula", em que só uma seção a carregaria. Conservador de
- * propósito: a invariante vale sem depender de qual seção o modelo escolheu.
- * @param {number} [exemplosPorSecao=0] - Artefatos que uma seção pode conter.
- * @returns {number}
- */
-function metaMaxPorObjetivo(exemplosPorSecao = 0) {
-  const pedido = Number(process.env.PALAVRAS_MAX_POR_OBJETIVO) || conteudoSecoes.PALAVRAS_MAX_POR_OBJETIVO;
-  const reserva = Math.max(0, Math.round(Number(exemplosPorSecao) || 0)) * palavrasPorExemplo();
-  const cabe = conteudoSecoes.palavrasQueCabem(ORCAMENTO.teto, ORCAMENTO) - reserva;
-  if (pedido > cabe) {
-    logger.warn(`[conteudo] PALAVRAS_MAX_POR_OBJETIVO=${pedido} não cabe no teto de saída ` +
-      `(${ORCAMENTO.teto} tokens${reserva ? `, ${reserva} palavras reservadas para exemplos` : ''}); usando ${cabe}.`);
-    return cabe;
-  }
-  return pedido;
-}
-
-/**
- * Palavras reservadas por artefato de exemplo no orçamento de saída.
- * @returns {number}
- */
-function palavrasPorExemplo() {
-  return Number(process.env.PALAVRAS_POR_EXEMPLO) || conteudoSecoes.PALAVRAS_POR_EXEMPLO;
-}
-
-/**
- * Escolha de exemplos do criador do curso, normalizada: escopo (`objetivo` ou
- * `aula`) e quantidade (0 a 3). Projeto anterior a este controle, sem a escolha
- * gravada, cai no padrão do ambiente e, na falta dele, no padrão do módulo.
- *
- * **Não** usa o idioma `Number(process.env.X) || PADRAO` que o resto do arquivo
- * usa: aqui o `0` é uma escolha legítima ("sem artefatos numerados"), e aquele
- * idioma a trataria como ausência, devolvendo o padrão.
- * @param {Object} sess - Sessão do projeto.
- * @returns {{escopo: ('objetivo'|'aula'), quantidade: number}}
- */
-function exemplosDaConfig(sess) {
-  const naConfig = sess?.config?.exemplosQtd;
-  const noAmbiente = process.env.EXEMPLOS_QTD_PADRAO;
-  const quantidade = naConfig !== undefined && naConfig !== null && naConfig !== ''
-    ? naConfig
-    : (noAmbiente !== undefined && noAmbiente !== '' ? noAmbiente : undefined);
-  return conteudoSecoes.normalizarExemplos({
-    escopo: sess?.config?.exemplosEscopo || process.env.EXEMPLOS_ESCOPO_PADRAO,
-    quantidade
-  });
-}
+// O orçamento da Etapa 5 (teto por aula, fatores de nível, teto de objetivos,
+// palavras por objetivo e a escolha de exemplos) vive em `orcamento-etapa5.js`.
+// Saiu daqui para poder ser importado por teste sem levantar o Express — era a
+// ausência disso que fazia o teste da invariante reimplementar a função.
+const orcamentoEtapa5 = require('./orcamento-etapa5');
+orcamentoEtapa5.definirAviso(m => logger.warn(m));
+const {
+  MAX_TOKENS_AULA, ORCAMENTO, fatoresNivelDoAmbiente, maxObjetivosPorAula,
+  palavrasParaProsa, metaMaxPorObjetivo, metaDeProsa, palavrasPorExemplo,
+  palavrasPorExemploEfetivo, exemplosDaConfig
+} = orcamentoEtapa5;
 // Máximo de tentativas de continuação quando a aplicação de melhorias corta
 // por limite de tokens antes de desistir e preservar o conteúdo anterior.
 const MAX_CONTINUACOES_MELHORIA = 2;
@@ -4549,7 +4461,11 @@ async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalav
       // para a grande — uma seção de 2.160 palavras ocupa ~3.888 tokens e
       // estourava com 3% de folga. E, sem a parcela dos exemplos, o corte
       // cairia justamente no artefato, que vem por último na seção.
-      const maxTokensSecao = conteudoSecoes.orcamentoDeSaida(s.meta + (s.exemplos || 0) * palavrasPorExemplo(), ORCAMENTO);
+      // `palavrasPorExemploEfetivo` e não `palavrasPorExemplo`: a fatia de cada
+      // artefato é limitada para que a reserva inteira caiba no teto. Usar o
+      // pedido bruto aqui reabriria a conta que `metaDeProsa()` fechou.
+      const maxTokensSecao = conteudoSecoes.orcamentoDeSaida(
+        s.meta + (s.exemplos || 0) * palavrasPorExemploEfetivo(s.exemplos || 0), ORCAMENTO);
       const r = await gerarComContinuacao(res, sk, sess, client, { maxTokens: maxTokensSecao, nome: 'conteudo.secao', governar: true });
       s.texto = comTituloDaSecao(r.texto, s.titulo);
       s.truncada = r.truncada;
@@ -4814,16 +4730,11 @@ app.get('/api/conteudo', async (req, res) => {
     if (refazer) sess.estadoAulas = {};
     sess.estadoAulas = sess.estadoAulas || {};
     // Dimensionado POR OBJETIVO, não pela duração: o roteiro cria uma seção por
-    // objetivo de aprendizagem. O teto vem do ambiente, mas nunca acima do que
-    // cabe no orçamento de saída depois de reservada a parcela dos exemplos —
-    // `metaMaxPorObjetivo()` aplica o `Math.min`. A meta é só da PROSA.
+    // objetivo de aprendizagem. Teto, piso e fator de nível são aplicados por
+    // `metaDeProsa()` (`orcamento-etapa5.js`), que é onde a invariante do
+    // orçamento vive e pode ser executada por teste. A meta é só da PROSA.
     const exemplos = exemplosDaConfig(sess);
-    const metaPalavrasObjetivo = conteudoSecoes.metaPorObjetivo({
-      nivel,
-      maxPorObjetivo: metaMaxPorObjetivo(exemplos.quantidade),
-      metaMin: Number(process.env.META_PALAVRAS_MIN) || conteudoSecoes.META_PALAVRAS_MIN,
-      fatoresNivel: fatoresNivelDoAmbiente()
-    });
+    const metaPalavrasObjetivo = metaDeProsa({ nivel, exemplos: exemplos.quantidade });
     send(res, {
       type: 'progress',
       message: alvo

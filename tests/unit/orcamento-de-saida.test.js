@@ -92,6 +92,36 @@ describe('A INVARIANTE: nenhum pedido da Etapa 5 excede o teto do modelo', () =>
     }
   });
 
+  // Esta é a versão da invariante depois de b5091ff, em que o pedido de uma
+  // seção passou a ter DOIS termos: a prosa e os artefatos de exemplo. O
+  // `Math.min` no `metaMin` é o que impede o piso editorial de vencer o limite
+  // físico — sem ele, piso + reserva estouram o teto e a resposta trunca.
+  //
+  // A asserção é sobre PALAVRAS, não sobre o retorno de `orcamentoDeSaida()`.
+  // Aquela função faz `Math.min(teto, ...)`, então "o orçamento cabe no teto" é
+  // verdade por construção e não pode falhar. O que pode falhar é pedir mais
+  // texto do que cabe, e é isso que se mede aqui.
+  test('a invariante vale com artefatos de exemplo na conta', () => {
+    const porExemplo = [400, 1000, 2000];
+    const exemplos = [0, 1, 2, 3];
+    const cabe = c.palavrasQueCabem();
+
+    for (const p of porExemplo) {
+      for (const n of exemplos) {
+        // A fatia de cada artefato cede primeiro, se a reserva inteira não
+        // couber; depois cede o piso. É a ordem que o `orcamento-etapa5.js` aplica.
+        const porArtefato = n === 0 ? p : Math.min(p, Math.floor(cabe / n));
+        const teto = Math.max(0, cabe - n * porArtefato);
+        const meta = c.metaPorObjetivo({
+          maxPorObjetivo: teto,
+          metaMin: Math.min(c.META_PALAVRAS_MIN, teto)
+        });
+        expect({ p, n, cabe: meta + n * porArtefato <= cabe })
+          .toEqual({ p, n, cabe: true });
+      }
+    }
+  });
+
   test('o pior caso concebível — uma seção no teto por objetivo — ainda cabe', () => {
     expect(c.orcamentoDeSaida(c.PALAVRAS_MAX_POR_OBJETIVO)).toBe(13500);
     expect(c.orcamentoDeSaida(c.PALAVRAS_MAX_POR_OBJETIVO)).toBeLessThan(c.TETO_SAIDA_PADRAO);

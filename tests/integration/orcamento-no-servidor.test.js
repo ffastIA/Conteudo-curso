@@ -16,37 +16,120 @@ jest.mock('openai');
 const fs = require('fs');
 const path = require('path');
 const conteudoSecoes = require('../../conteudo-secoes');
+// A cadeia de orçamento da Etapa 5 é importável sem levantar o Express — é por
+// isso que ela saiu do `server.js`.
+const orcamentoEtapa5 = require('../../orcamento-etapa5');
 
 const FONTE = fs.readFileSync(path.join(__dirname, '..', '..', 'server.js'), 'utf-8');
+const ORCAMENTO_FONTE = fs.readFileSync(path.join(__dirname, '..', '..', 'orcamento-etapa5.js'), 'utf-8');
 const SKILLS = fs.readFileSync(path.join(__dirname, '..', '..', 'skills.js'), 'utf-8');
 
 describe('o teto efetivo é limitado por construção', () => {
-  test('metaMaxPorObjetivo aplica Math.min com o que cabe, e avisa', () => {
-    const inicio = FONTE.indexOf('function metaMaxPorObjetivo(');
-    expect(inicio).toBeGreaterThan(-1);
-    const corpo = FONTE.slice(inicio, FONTE.indexOf('\n}', inicio));
-
-    expect(corpo).toContain('palavrasQueCabem');
-    expect(corpo).toContain('logger.warn');
-    // O aviso nomeia o valor pedido e o aplicado — limitar em silêncio faria
-    // o usuário configurar e não entender por que nada mudou.
-    expect(corpo).toMatch(/\$\{pedido\}/);
-    expect(corpo).toMatch(/\$\{cabe\}/);
+  const ENV = ['PALAVRAS_MAX_POR_OBJETIVO', 'PALAVRAS_POR_EXEMPLO', 'META_PALAVRAS_MIN'];
+  let salvo;
+  beforeEach(() => { salvo = Object.fromEntries(ENV.map(k => [k, process.env[k]])); });
+  afterEach(() => {
+    for (const k of ENV) {
+      if (salvo[k] === undefined) delete process.env[k]; else process.env[k] = salvo[k];
+    }
+    orcamentoEtapa5.definirAviso(() => {});
   });
 
-  test('nenhum valor de ambiente produz pedido acima do teto', () => {
-    // Propriedade: para qualquer PALAVRAS_MAX_POR_OBJETIVO, o efetivo cabe.
-    const efetivo = (pedido) => Math.min(pedido, conteudoSecoes.palavrasQueCabem());
-    for (const pedido of [800, 6000, 7111, 7112, 20000, 999999]) {
-      expect(conteudoSecoes.orcamentoDeSaida(efetivo(pedido)))
-        .toBeLessThanOrEqual(conteudoSecoes.TETO_SAIDA_PADRAO);
+  test('metaMaxPorObjetivo limita pelo que cabe, e avisa nomeando os dois valores', () => {
+    const avisos = [];
+    orcamentoEtapa5.definirAviso(m => avisos.push(m));
+
+    process.env.PALAVRAS_MAX_POR_OBJETIVO = '999999';
+    const cabe = orcamentoEtapa5.palavrasParaProsa(0);
+    expect(orcamentoEtapa5.metaMaxPorObjetivo(0)).toBe(cabe);
+
+    // Limitar em silêncio faria o usuário configurar e não entender por que
+    // nada mudou: o aviso nomeia o valor pedido e o aplicado.
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]).toContain('999999');
+    expect(avisos[0]).toContain(String(cabe));
+
+    // E não avisa quando não limita.
+    avisos.length = 0;
+    process.env.PALAVRAS_MAX_POR_OBJETIVO = '800';
+    expect(orcamentoEtapa5.metaMaxPorObjetivo(0)).toBe(800);
+    expect(avisos).toEqual([]);
+  });
+
+  // A INVARIANTE, executada na função real. A versão anterior deste teste
+  // reimplementava `metaMaxPorObjetivo` como uma lambda dentro deste arquivo,
+  // sem a reserva de exemplos e sem o piso — passaria intacta se a função
+  // fosse apagada do produto.
+  test('nenhuma combinação de ambiente produz pedido acima do teto', () => {
+    const niveis = ['basico', 'intermediario', 'avancado'];
+    for (const teto of [800, 6000, 20000, 999999]) {
+      for (const porExemplo of [400, 2000, 2500, 5000]) {
+        for (const n of [0, 1, 2, 3]) {
+          process.env.PALAVRAS_MAX_POR_OBJETIVO = String(teto);
+          process.env.PALAVRAS_POR_EXEMPLO = String(porExemplo);
+
+          for (const nivel of niveis) {
+            // A função REAL, não uma reimplementação: é ela que aplica o teto,
+            // o piso limitado pelo físico e o fator de nível.
+            const meta = orcamentoEtapa5.metaDeProsa({ nivel, exemplos: n });
+
+            // A asserção é sobre as PALAVRAS PEDIDAS, não sobre o `max_tokens`
+            // devolvido por `orcamentoDeSaida()`. Esta distinção é o teste: a
+            // função faz `Math.min(teto, ...)`, então "o max_tokens cabe no
+            // teto" é verdade por construção e não pode falhar — asserir isso
+            // seria vacuidade. O que pode falhar, e é o dano real, é pedir ao
+            // modelo mais texto do que cabe no orçamento: aí a resposta trunca.
+            const palavrasPedidas = meta + n * orcamentoEtapa5.palavrasPorExemploEfetivo(n);
+            const palavrasQueCabem = conteudoSecoes.palavrasQueCabem(
+              orcamentoEtapa5.ORCAMENTO.teto, orcamentoEtapa5.ORCAMENTO);
+
+            // Comparação de objeto para que a falha nomeie a combinação exata.
+            const combinacao = { teto, porExemplo, exemplos: n, nivel };
+            expect({ ...combinacao, cabe: palavrasPedidas <= palavrasQueCabem })
+              .toEqual({ ...combinacao, cabe: true });
+          }
+        }
+      }
+    }
+  });
+
+  // O caso nomeado que quebrava antes do piso ser limitado: a reserva dos
+  // artefatos consome quase todo o orçamento, e o piso editorial de 800
+  // palavras de prosa não cabe mais junto.
+  test('com PALAVRAS_POR_EXEMPLO alto e 3 exemplos, o piso cede ao limite físico', () => {
+    const avisos = [];
+    orcamentoEtapa5.definirAviso(m => avisos.push(m));
+    process.env.PALAVRAS_POR_EXEMPLO = '2500';
+
+    const piso = conteudoSecoes.META_PALAVRAS_MIN;
+    expect(orcamentoEtapa5.palavrasParaProsa(3)).toBeLessThan(piso);
+
+    // A fatia de cada artefato também cede: 3 × 2.500 = 7.500 não caberia nem
+    // com a prosa em zero, então ela é limitada ao que cabe dividido por 3.
+    const porArtefato = orcamentoEtapa5.palavrasPorExemploEfetivo(3);
+    expect(porArtefato).toBeLessThan(2500);
+
+    const meta = orcamentoEtapa5.metaDeProsa({ nivel: 'intermediario', exemplos: 3 });
+    expect(meta).toBeLessThan(piso);
+    expect(meta + 3 * porArtefato).toBeLessThanOrEqual(
+      conteudoSecoes.palavrasQueCabem(orcamentoEtapa5.ORCAMENTO.teto, orcamentoEtapa5.ORCAMENTO));
+    // E as duas reduções são avisadas, não silenciosas.
+    expect(avisos.some(m => m.includes('META_PALAVRAS_MIN'))).toBe(true);
+    expect(avisos.some(m => m.includes('PALAVRAS_POR_EXEMPLO'))).toBe(true);
+  });
+
+  test('metaMaxPorObjetivo nunca devolve valor negativo', () => {
+    process.env.PALAVRAS_POR_EXEMPLO = '99999';
+    for (const n of [0, 1, 2, 3]) {
+      expect(orcamentoEtapa5.metaMaxPorObjetivo(n)).toBeGreaterThanOrEqual(0);
+      expect(orcamentoEtapa5.palavrasParaProsa(n)).toBeGreaterThanOrEqual(0);
     }
   });
 
   test('os três tetos vêm do ambiente, com os valores atuais como padrão', () => {
-    expect(FONTE).toContain("Number(process.env.MAX_TOKENS_AULA) || conteudoSecoes.TETO_SAIDA_PADRAO");
-    expect(FONTE).toContain("Number(process.env.PALAVRAS_MAX_POR_OBJETIVO) || conteudoSecoes.PALAVRAS_MAX_POR_OBJETIVO");
-    expect(FONTE).toContain("Number(process.env.META_PALAVRAS_MIN) || conteudoSecoes.META_PALAVRAS_MIN");
+    expect(ORCAMENTO_FONTE).toContain("Number(process.env.MAX_TOKENS_AULA) || conteudoSecoes.TETO_SAIDA_PADRAO");
+    expect(ORCAMENTO_FONTE).toContain("Number(process.env.PALAVRAS_MAX_POR_OBJETIVO) || conteudoSecoes.PALAVRAS_MAX_POR_OBJETIVO");
+    expect(ORCAMENTO_FONTE).toContain("Number(process.env.META_PALAVRAS_MIN) || conteudoSecoes.META_PALAVRAS_MIN");
   });
 });
 
