@@ -35,10 +35,6 @@ O sistema SHALL criar um trace por operação do usuário com `sessionId` igual 
 - **WHEN** qualquer chamada à OpenAI é concluída
 - **THEN** uma `generation` com tokens, custo e `finish_reason` é enfileirada
 
-#### Scenario: Chamada Gamma ou HeyGen
-- **WHEN** uma chamada ao Gamma ou HeyGen é concluída
-- **THEN** um span com status e duração é enfileirado
-
 ### Requirement: Ponto único de instrumentação
 Todas as chamadas à OpenAI, incluindo pesquisa web e continuações, SHALL passar pelo wrapper de instrumentação, e um teste estático SHALL falhar quando houver chamada fora dele.
 

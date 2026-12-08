@@ -11,7 +11,7 @@ indefinidamente depois que o evento `done` é recebido.
 O painel de log de qualquer etapa consumida via SSE SHALL encerrar o indicador de carregamento (spinner) da última linha de progresso assim que o evento `done` for recebido, independentemente do texto da última mensagem de `progress` enviada pelo servidor. O sistema SHALL NOT depender de reconhecer um texto específico de mensagem de progresso (ex.: o literal `"Concluído"`) para encerrar o spinner.
 
 #### Scenario: Última mensagem de progresso é descritiva, não literal
-- **WHEN** uma rota SSE envia como última mensagem de `progress` um texto descritivo (ex.: `"Roteiro de avatar da aula 1 concluído"`, que não é o literal `"Concluído"`) seguido do evento `done`
+- **WHEN** uma rota SSE envia como última mensagem de `progress` um texto descritivo (ex.: `"PPC concluído"`, que não é o literal `"Concluído"`) seguido do evento `done`
 - **THEN** o spinner da linha correspondente é removido e a linha marcada como concluída assim que o evento `done` chega, mesmo sem o texto bater com nenhum padrão reconhecido
 
 #### Scenario: Última mensagem de progresso já é reconhecida como finalização

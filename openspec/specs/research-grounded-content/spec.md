@@ -77,11 +77,3 @@ Após cada aula o sistema SHALL verificar se todo `[F#]` existe no dossiê, quan
 #### Scenario: ID inexistente
 - **WHEN** a aula contém `[F99]` e o dossiê não tem `F99`
 - **THEN** um alerta é registrado no relatório e a aula é gravada normalmente
-
-### Requirement: Material falado ou projetado sem marcadores
-Slides, roteiros e vídeos SHALL receber o texto da aula sem os marcadores `[F#]`, e o `.docx` da aula SHALL trazer as referências com URL.
-
-#### Scenario: Slides
-- **WHEN** o prompt de slides é montado a partir de uma aula com `[F1]`
-- **THEN** o texto enviado ao Gamma não contém `[F1]`
-

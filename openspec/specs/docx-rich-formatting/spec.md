@@ -31,15 +31,3 @@ Os documentos de pesquisa e de aula SHALL listar as fontes com URL como hiperlin
 #### Scenario: Tabela na UI
 - **WHEN** o resultado contém uma tabela Markdown
 - **THEN** a UI exibe uma tabela HTML
-
-### Requirement: Prompt do template Gamma por configuração
-As instruções específicas de template do Gamma SHALL vir de configuração por template e SHALL NOT estar fixas no código.
-
-#### Scenario: Template sem instrução
-- **WHEN** o template escolhido não tem entrada em `GAMMA_TEMPLATE_PROMPTS`
-- **THEN** nenhuma instrução fixa é adicionada ao prompt dos slides
-
-#### Scenario: Template com instrução
-- **WHEN** o template tem entrada configurada
-- **THEN** a instrução é adicionada ao prompt dos slides
-

@@ -17,6 +17,6 @@ Ao importar um arquivo editado pelo usuário, o sistema SHALL gravar o `.docx` c
 - **THEN** a resposta `{ ok: true }` é retornada normalmente (o `.txt` já foi gravado)
 - **THEN** o erro é logado mas não propagado ao cliente
 
-#### Scenario: Stages sem .docx individual não são afetados
-- **WHEN** o usuário importa `aula{NN}_conteudo` ou `roteiroAvatar{NN}`
-- **THEN** o sistema NÃO grava um `.docx` genérico (esses stages têm tratamento próprio)
+#### Scenario: Stage sem .docx individual não é afetado
+- **WHEN** o usuário importa `aula{NN}_conteudo`
+- **THEN** o sistema NÃO grava um `.docx` genérico (esse stage tem tratamento próprio)

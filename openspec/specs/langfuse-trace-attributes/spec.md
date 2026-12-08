@@ -11,7 +11,7 @@ Com o Langfuse habilitado, o sistema SHALL incluir em **cada** span OTLP enviado
 - **THEN** a `generation` `ementa.gerar` enviada leva `langfuse.session.id = "Teste_Langfuse"` (o slug do nome do curso), `langfuse.trace.name = "metodologia_confirmar"` e `langfuse.trace.metadata.etapa = "metodologia_confirmar"`
 
 #### Scenario: Span não-LLM com os mesmos atributos
-- **WHEN** uma chamada ao HeyGen ou ao Gamma gera um span filho
+- **WHEN** uma chamada externa não-LLM gera um span filho
 - **THEN** esse span leva os mesmos `langfuse.session.id`, `langfuse.trace.name`, `langfuse.trace.tags`, `langfuse.environment` e `langfuse.release` do span raiz
 
 #### Scenario: Raiz e filhos coincidem
@@ -38,15 +38,15 @@ O sistema SHALL enviar `langfuse.trace.tags` como array OTLP de strings (`arrayV
 - **THEN** ele é enviado como `stringValue` com o JSON, sem alteração em relação ao comportamento atual
 
 ### Requirement: Valores só conhecidos ao final ficam só no span raiz
-O sistema SHALL NOT reenviar nem atualizar um span já exportado. `langfuse.trace.metadata.tokens_total`, `langfuse.trace.metadata.custo_usd` e os metadados definidos por `definirMetadadoTrace` (como `custo_heygen_usd`) SHALL ser enviados somente no span raiz, no fechamento da resposta.
+O sistema SHALL NOT reenviar nem atualizar um span já exportado. `langfuse.trace.metadata.tokens_total`, `langfuse.trace.metadata.custo_usd` e os metadados definidos por `definirMetadadoTrace` (como `perfil` e `orcamento_restante_usd`) SHALL ser enviados somente no span raiz, no fechamento da resposta.
 
 #### Scenario: Nenhum span é enviado duas vezes
 - **WHEN** uma geração com várias `generation` termina e o contexto é finalizado
 - **THEN** cada `spanId` aparece uma única vez no conjunto de lotes enviados ao Langfuse
 
 #### Scenario: Metadado final só no raiz
-- **WHEN** o consumo do HeyGen é apurado ao fim do vídeo
-- **THEN** `langfuse.trace.metadata.custo_heygen_usd` está no span raiz e não nos spans filhos
+- **WHEN** o saldo de orçamento é apurado ao fim da etapa
+- **THEN** `langfuse.trace.metadata.orcamento_restante_usd` está no span raiz e não nos spans filhos
 
 ### Requirement: Ambiente e release
 O sistema SHALL enviar `langfuse.environment` com o valor de `LANGFUSE_ENVIRONMENT` quando definido e válido (minúsculas, dígitos, `-` e `_`, até 40 caracteres, sem começar por `langfuse`), e `default` caso contrário. SHALL enviar `langfuse.release` com a versão do `package.json`. Valor inválido de ambiente SHALL gerar um único aviso no log e nunca impedir o envio.
@@ -86,7 +86,7 @@ O sistema SHALL NOT enviar `langfuse.user.id` nem `user.id`, `langfuse.trace.inp
 O sistema SHALL enviar cada score com `traceId` e com `observationId` igual ao id do span raiz do trace. Se o Langfuse rejeitar o score por causa de `observationId`, o sistema SHALL reenviá-lo uma vez somente com `traceId` e registrar o fato como aviso.
 
 #### Scenario: Score com observationId
-- **WHEN** a nota `heygen_consumo_usd` é registrada num trace com span raiz `a1b2c3d4e5f60718`
+- **WHEN** a nota `score_aula` é registrada num trace com span raiz `a1b2c3d4e5f60718`
 - **THEN** o corpo de `POST /api/public/scores` tem `traceId` do trace e `observationId = "a1b2c3d4e5f60718"`
 
 #### Scenario: Rejeição com observationId

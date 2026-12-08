@@ -47,24 +47,6 @@ correta após restart do servidor.
 - **THEN** `saveProject(sess)` é chamado imediatamente, gravando `estadoAulas` atualizado em `projeto.json`
 - **AND** um restart subsequente preserva o progresso das aulas 1–3
 
-### Requirement: Retomada de polling Gamma e HeyGen
-O sistema SHALL gravar `generationId` (Gamma) e `videoId` (HeyGen) em `projeto.json` ao criar a geração, e SHALL retomar o polling com esses ids após queda.
-
-#### Scenario: Retomada após queda
-- **WHEN** o servidor reinicia com `videoId` gravado e sem arquivo baixado
-- **THEN** o polling continua no mesmo `videoId`, sem criar nova geração
-
-### Requirement: Downloads robustos
-Os downloads de `exportUrl` (Gamma) e `videoUrl` (HeyGen) SHALL usar timeout, limite de tamanho e gravação em disco por stream, sem carregar o arquivo inteiro na memória, usando apenas APIs nativas do Node.
-
-#### Scenario: Download lento
-- **WHEN** o download excede o timeout
-- **THEN** a operação é abortada, o arquivo temporário é removido e um erro SSE é enviado
-
-#### Scenario: Arquivo acima do limite
-- **WHEN** o tamanho excede `MAX_DOWNLOAD_BYTES`
-- **THEN** o download é interrompido com erro claro
-
 ### Requirement: Abort signal propagado
 O abort signal do cliente SHALL ser passado às chamadas de score, realinhamento, PPC, metodologia, ementa e estilos visuais.
 

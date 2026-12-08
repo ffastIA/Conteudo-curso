@@ -118,3 +118,27 @@ describe('plans/README.md', () => {
     expect(fs.existsSync(path.join(raiz, 'mcp-server.js'))).toBe(false);
   });
 });
+
+describe('openspec/specs/', () => {
+  const diretorios = fs.readdirSync(path.join(raiz, 'openspec/specs'))
+    .filter(d => fs.existsSync(path.join(raiz, 'openspec/specs', d, 'spec.md')));
+
+  test('nenhum spec canônico descreve funcionalidade removida em 6a2470d', () => {
+    // Gamma, HeyGen, slides e vídeo-avatar saíram do produto. Os specs
+    // autônomos foram apagados; as requirements espalhadas DENTRO dos specs
+    // sobreviventes tinham ficado, e `openspec validate --specs` não as
+    // detecta — a validação é estrutural, não semântica. Um caso era uma
+    // contradição direta: o spec exigia que o README documentasse `/api/slides`
+    // e `gpt-4o-search-preview`, que este mesmo arquivo proíbe.
+    const proibidos = /gamma|heygen|\/api\/(slides|roteiro)|video-avatar|GAMMA_TEMPLATE|roteiroAvatar|roteiro de avatar|roteiro de vídeo|roteiro\{NN\}|roteiro\d\d/i;
+    const sujos = diretorios.filter(d => proibidos.test(ler(`openspec/specs/${d}/spec.md`)));
+    expect(sujos).toEqual([]);
+  });
+
+  test('todo spec canônico tem ao menos uma requirement', () => {
+    // Remover requirements mortas não pode esvaziar um spec: um arquivo só com
+    // Purpose passa no `openspec validate --specs` e não diz nada.
+    const vazios = diretorios.filter(d => !/^### Requirement:/m.test(ler(`openspec/specs/${d}/spec.md`)));
+    expect(vazios).toEqual([]);
+  });
+});
