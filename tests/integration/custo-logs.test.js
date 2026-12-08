@@ -44,7 +44,7 @@ beforeEach(() => {
   fs.rmSync(PASTA, { recursive: true, force: true });
 });
 afterEach(() => {
-  for (const k of ['ORCAMENTO_USD', 'LOG_LEVEL', 'CONTEUDO_MODO']) {
+  for (const k of ['ORCAMENTO_USD', 'LOG_LEVEL', 'CONTEUDO_MODO', 'PESQUISA_CACHE', 'PESQUISA_MODULOS_OBRIGATORIA']) {
     if (ENV_ORIGINAL[k] === undefined) delete process.env[k]; else process.env[k] = ENV_ORIGINAL[k];
   }
 });
@@ -188,5 +188,69 @@ describe('logs estruturados', () => {
   test('o código do servidor não usa console.* solto', () => {
     const src = fs.readFileSync(path.join(__dirname, '../../server.js'), 'utf-8');
     expect(src).not.toMatch(/\bconsole\.(log|warn|error)\(/);
+  });
+});
+
+describe('tarifa da busca web no custo gravado', () => {
+  const precos = () => JSON.parse(
+    fs.readFileSync(path.join(__dirname, '..', '..', 'config', 'precos-modelos.json'), 'utf-8'));
+
+  // Executa a pesquisa web com um número controlado de `web_search_call` por
+  // resposta e devolve as linhas do `geracao_log.json`. A sessão é nova e a
+  // pasta foi apagada no `beforeEach`, então o log só contém a pesquisa.
+  async function pesquisarCom(buscasPorResposta) {
+    // O log é cumulativo: sem apagar a pasta, uma segunda pesquisa no mesmo
+    // teste acrescentaria linhas em vez de substituir as da primeira.
+    fs.rmSync(PASTA, { recursive: true, force: true });
+    process.env.PESQUISA_CACHE = 'false';
+    process.env.PESQUISA_MODULOS_OBRIGATORIA = 'false';
+    const ag = await sessao();
+    OpenAI.__setUsage(10_000, 1_000);
+    OpenAI.__setBuscasWeb(buscasPorResposta);
+    await sse(ag, '/api/search');
+    return JSON.parse(fs.readFileSync(path.join(SCR, 'geracao_log.json'), 'utf-8'));
+  }
+
+  // Custo dos tokens pela tabela de preços, sem nenhuma tarifa: é a referência
+  // contra a qual a diferença observada tem de ser exatamente a tarifa.
+  function custoDosTokens(modelo) {
+    const p = precos().porMilhaoDeTokens[modelo];
+    return (10_000 * p.entrada + 1_000 * p.saida) / 1e6;
+  }
+
+  // A versão anterior deste teste vivia em `tests/unit/custo-governanca.test.js`
+  // e era `expect(src).toMatch(/tarifaUsd: buscas \* custo\.tarifaBuscaWeb\(\)/)`:
+  // casava o texto do `server.js`, de modo que renomear a variável passava a
+  // falhar sem nenhum defeito, e trocar o filtro por um que conta sempre zero
+  // continuava verde. Aqui o valor gravado é que responde.
+  test('cada web_search_call soma a tarifa ao custo da chamada', async () => {
+    const log = await pesquisarCom(2);
+    expect(log.length).toBeGreaterThan(0);
+    const tarifa = precos().buscaWebPorChamadaUsd;
+    expect(tarifa).toBeGreaterThan(0);
+    for (const linha of log) {
+      expect(linha.custoUsd).toBeCloseTo(custoDosTokens(linha.modelo) + 2 * tarifa, 8);
+    }
+  });
+
+  test('resposta sem busca alguma não cobra tarifa', async () => {
+    const log = await pesquisarCom(0);
+    expect(log.length).toBeGreaterThan(0);
+    for (const linha of log) {
+      expect(linha.custoUsd).toBeCloseTo(custoDosTokens(linha.modelo), 8);
+    }
+  });
+
+  // O caso de uma busca por resposta fecha a conta: com 0, 1 e 2 o custo anda
+  // em degraus de exatamente uma tarifa. Contar errado — sempre zero, sempre
+  // um, ou o número de itens do `output` inteiro — quebra algum dos três.
+  test('o degrau entre zero e uma busca é exatamente uma tarifa', async () => {
+    const semBusca = await pesquisarCom(0);
+    const umaBusca = await pesquisarCom(1);
+    expect(umaBusca).toHaveLength(semBusca.length);
+    const tarifa = precos().buscaWebPorChamadaUsd;
+    for (let i = 0; i < umaBusca.length; i++) {
+      expect(umaBusca[i].custoUsd - semBusca[i].custoUsd).toBeCloseTo(tarifa, 8);
+    }
   });
 });

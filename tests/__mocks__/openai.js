@@ -104,13 +104,18 @@ let _citations = [
   { url: 'https://developer.mozilla.org/js?utm_source=openai', title: 'MDN' },
   { url: 'https://www.w3schools.com/nodejs', title: 'W3Schools' }
 ];
+// Quantos itens `web_search_call` a resposta traz (OpenAI.__setBuscasWeb).
+// O padrão, 1, é o que a API devolve numa consulta com busca; 0 simula a
+// resposta sem busca alguma, e é o que permite provar que a tarifa por
+// chamada acompanha a contagem em vez de ser somada às cegas.
+let _buscasWeb = 1;
 
 function montarResposta(text) {
   return {
     status: 'completed',
     output_text: text,
     output: [
-      { type: 'web_search_call', status: 'completed' },
+      ...Array.from({ length: _buscasWeb }, () => ({ type: 'web_search_call', status: 'completed' })),
       {
         type: 'message',
         content: [{
@@ -196,12 +201,14 @@ OpenAI.__setFinishReasons = (reasons) => { _finishQueue = [...reasons]; };
 OpenAI.__setFinishReason = (reason) => { _finishQueue = [reason]; };
 OpenAI.__getResponsesMock = () => mockResponsesCreate;
 OpenAI.__setCitations = (citations) => { _citations = citations; };
+OpenAI.__setBuscasWeb = (n) => { _buscasWeb = Math.max(0, Number(n) || 0); };
 
 OpenAI.__setCachedTokens = (n) => { _cached = n; };
 OpenAI.__setUsage = (promptTokens, completionTokens) => { _usage = { prompt_tokens: promptTokens, completion_tokens: completionTokens }; };
 
 OpenAI.__reset = () => {
   _cached = 0;
+  _buscasWeb = 1;
   _usage = { prompt_tokens: 10, completion_tokens: 20 };
   _errorQueue = [];
   _responder = null;

@@ -75,13 +75,11 @@ describe('tarifa da busca web', () => {
     expect(r.custoUsd).toBeNull();
   });
 
-  test('o servidor soma a tarifa por chamada de busca (web_search_call) nas respostas da Responses API', () => {
-    const fs = require('fs');
-    const path = require('path');
-    const src = fs.readFileSync(path.join(__dirname, '..', '..', 'server.js'), 'utf-8');
-    expect(src).toMatch(/item\.type === 'web_search_call'/);
-    expect(src).toMatch(/tarifaUsd: buscas \* custo\.tarifaBuscaWeb\(\)/);
-  });
+  // A soma da tarifa no servidor é provada pelo valor gravado, em
+  // `tests/integration/custo-logs.test.js` ("tarifa da busca web no custo
+  // gravado"). Aqui havia duas buscas no texto do `server.js` que casavam o
+  // código em vez de executá-lo: quebravam ao renomear a variável e sobreviviam
+  // a um filtro que contasse zero busca sempre.
 });
 
 describe('estimativa × custo real da linha de base (critério de saída: erro até 25% por etapa)', () => {
