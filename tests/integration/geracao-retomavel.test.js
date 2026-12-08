@@ -305,8 +305,16 @@ describe('sem pausa fixa e com paralelismo opcional', () => {
     OpenAI.__setResponder(() => 'Texto da aula.');
     const t0 = Date.now();
     await sse(ag, '/api/conteudo');
-    expect(Date.now() - t0).toBeLessThan(3000); // CONTEUDO_PAUSA_MS=0 no setup-env.js
-    expect(fs.readFileSync(path.join(__dirname, '..', '..', 'server.js'), 'utf-8')).not.toMatch(/setTimeout\(r,\s*4000\)|PAUSA_ENTRE_AULAS_MS/);
+    // LIMITE DECLARADO: esta asserção de tempo só é verdadeira porque
+    // `tests/setup-env.js:16` fixa `CONTEUDO_PAUSA_MS=0`. O valor de produção
+    // — 2000 ms entre aulas, `server.js:4750` — não é exercido por nenhum
+    // teste. O que isto prova é que a pausa é configurável e que desligada ela
+    // some, não que a pausa de produção tenha a duração certa.
+    expect(Date.now() - t0).toBeLessThan(3000);
+    // Aqui havia um `not.toMatch(/setTimeout\(r,\s*4000\)|PAUSA_ENTRE_AULAS_MS/)`
+    // sobre o texto do `server.js`. Nenhuma das duas coisas jamais existiu no
+    // arquivo — a constante se chama `CONTEUDO_PAUSA_MS` e a pausa é de 2000 ms
+    // —, então a asserção não tinha como falhar nem com a pausa fixa de volta.
   });
 
   test('padrão sequencial: a aula 2 só começa depois de a aula 1 estar gravada', async () => {

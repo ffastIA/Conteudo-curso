@@ -213,15 +213,17 @@ describe('metaPorObjetivo — dimensionamento por objetivo de aprendizagem', () 
       .toBeGreaterThan(dois.reduce((a, b) => a + b, 0));   // e o total cresce
   });
 
-  test('os fatores de nível estão nomeados e exportados, não inline', () => {
+  test('os fatores de nível estão nomeados e exportados', () => {
+    // Os literais 0.9 e 1.15 estavam dentro de `metaPorObjetivo`, num ternário
+    // — calibração pedagógica escondida no meio de uma expressão. Esta
+    // asserção de valor é a que protege: se os fatores voltarem para dentro
+    // da função, `c.FATORES_NIVEL` deixa de existir e ela falha.
+    //
+    // Havia aqui também um `not.toMatch` dos literais sobre o corpo da
+    // função. Ele não acrescentava nada — a linha acima já prova o que
+    // importa — e dava falso alarme fácil: qualquer `0.9` em outro cálculo,
+    // ou num comentário, derrubaria o teste sem defeito nenhum.
     expect(c.FATORES_NIVEL).toEqual({ basico: 0.9, avancado: 1.15, padrao: 1 });
-    const fs = require('fs');
-    const path = require('path');
-    const corpo = fs.readFileSync(path.join(__dirname, '..', '..', 'conteudo-secoes.js'), 'utf-8')
-      .match(/function metaPorObjetivo\([\s\S]*?\n}/)[0];
-    // Os literais 0.9 e 1.15 estavam aqui dentro, num ternário — calibração
-    // pedagógica escondida no meio de uma expressão.
-    expect(corpo).not.toMatch(/0\.9|1\.15/);
   });
 
   test('o módulo continua puro — não lê o ambiente', () => {

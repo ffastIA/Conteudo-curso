@@ -187,7 +187,12 @@ describe('logs estruturados', () => {
 
   test('o código do servidor não usa console.* solto', () => {
     const src = fs.readFileSync(path.join(__dirname, '../../server.js'), 'utf-8');
-    expect(src).not.toMatch(/\bconsole\.(log|warn|error)\(/);
+    // Comentários fora antes de buscar: um `@example` de JSDoc com um
+    // `console.log` é documentação, não código, e derrubaria o teste à toa.
+    const semComentarios = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    // `info`, `debug`, `table` e `trace` entram na lista: são justamente os
+    // que escapariam do logger estruturado sem ninguém notar.
+    expect(semComentarios).not.toMatch(/\bconsole\.(log|warn|error|info|debug|table|trace)\(/);
   });
 });
 
