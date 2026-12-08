@@ -52,6 +52,10 @@ beforeEach(() => {
   OpenAI.__reset();
   fs.rmSync(PASTA, { recursive: true, force: true });
   fs.rmSync(DIARIO, { force: true });
+  // Passada única: a governança de custo é verificada contando chamadas e
+  // tokens por aula, e a geração por seções faz várias chamadas por aula — o
+  // que mudaria os números sem mudar o que está sob teste. Ver
+  // test-verification-baseline, "A suíte exercita o modo de geração de produção".
   process.env.CONTEUDO_MODO = 'unico';
   process.env.USO_DIARIO_FILE = DIARIO;
 });

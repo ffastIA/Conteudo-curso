@@ -26,7 +26,7 @@ dependências respeitadas. Não é obrigatório seguir a ordem — é a recomend
 
 | Plan | Título | Prio | Esforço | Risco | Depende de | Status |
 |------|--------|------|---------|-------|------------|--------|
-| 015 | Suíte roda no modo de geração que produção usa | P1 | L | MED | — | TODO |
+| 015 | Suíte roda no modo de geração que produção usa | P1 | ~~L~~ S | MED | — | DONE (2026-12-07, em `suite-no-modo-de-producao`; esforço real S, não L — ver a medição nas tasks da change) |
 | 007 | Desconexão na Etapa 6 trunca o curso em memória | P1 | S | LOW | — | TODO |
 | 008 | Reconhecer a síntese pelo `tipo`, não pelo título | P1 | S | LOW | (015 ajuda) | TODO |
 | 010 | Plano de aula truncado não vira oficial | P1 | S | LOW | — | TODO |

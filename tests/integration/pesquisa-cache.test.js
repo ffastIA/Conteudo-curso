@@ -54,7 +54,6 @@ beforeEach(() => {
   delete process.env.PESQUISA_CACHE_TTL_DIAS;
   delete process.env.ORCAMENTO_MAX_USD;
   process.env.PESQUISA_MODULOS_OBRIGATORIA = 'false';
-  process.env.CONTEUDO_MODO = 'unico';
 });
 
 function parseSSE(body) {

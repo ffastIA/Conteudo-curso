@@ -30,13 +30,20 @@ const VALID_CONFIG = {
   pastaProjeto: path.join(os.tmpdir(), 'gerador-conteudo-tests', 'curso-marcador-user')
 };
 
+// A FIXTURE deste arquivo (`setupCursoComDuasAulas`) prepara UMA resposta do
+// mock por aula, o que corresponde à passada única. O que está sob teste é a
+// Etapa 6 — o marcador [user] e o filtro de aulas listadas —, que não depende
+// do modo de geração. Por isso a passada única é declarada aqui, e vale só para
+// o setup do conteúdo inicial.
 beforeAll(() => {
   jest.spyOn(console, 'log').mockImplementation(() => {});
   jest.spyOn(console, 'error').mockImplementation(() => {});
   jest.spyOn(console, 'warn').mockImplementation(() => {});
+  process.env.CONTEUDO_MODO = 'unico';
 });
 
 afterAll(() => {
+  delete process.env.CONTEUDO_MODO;
   jest.restoreAllMocks();
 });
 

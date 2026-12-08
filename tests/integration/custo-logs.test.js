@@ -42,7 +42,6 @@ afterAll(() => jest.restoreAllMocks());
 beforeEach(() => {
   OpenAI.__reset();
   fs.rmSync(PASTA, { recursive: true, force: true });
-  process.env.CONTEUDO_MODO = 'unico';
 });
 afterEach(() => {
   for (const k of ['ORCAMENTO_USD', 'LOG_LEVEL', 'CONTEUDO_MODO']) {

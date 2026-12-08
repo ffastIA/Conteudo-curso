@@ -1,12 +1,12 @@
 'use strict';
 
-// Os testes herdados de /api/conteudo esperam UMA resposta do mock por aula
-// (passada única). A geração por seções (padrão em produção) faz várias
-// chamadas por aula e é coberta por tests/integration/conteudo-secoes.test.js,
-// que ativa CONTEUDO_MODO=secoes explicitamente.
-process.env.CONTEUDO_MODO = 'unico';
+// O modo de geração do conteúdo NÃO é imposto aqui: a suíte roda no padrão de
+// produção (`secoes`), que é o caminho que precisa ser provado. Um teste que
+// dependa da passada única declara CONTEUDO_MODO=unico no próprio arquivo, com
+// o motivo ao lado — ver a capability test-verification-baseline, requisito
+// "A suíte exercita o modo de geração de produção".
 
-// Idem para a pesquisa por módulo: os testes herdados chamam /api/conteudo direto,
+// Pesquisa por módulo: os testes herdados chamam /api/conteudo direto,
 // sem a etapa de pesquisa por módulo, e sem pausa entre módulos.
 // tests/integration/pesquisa-modulos.test.js liga a exigência explicitamente.
 process.env.PESQUISA_MODULOS_OBRIGATORIA = 'false';

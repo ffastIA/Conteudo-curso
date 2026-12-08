@@ -16,7 +16,8 @@
 - **D5**: metas de palavras: mínimo = 80% da meta da seção; abaixo disso, passada de expansão apenas naquela seção.
 - **D6**: `OPENAI_CONTENT_MODEL` centralizado em constante `MODEL_CONTENT` (config de modelos).
 
-- **D7**: `CONTEUDO_MODO=unico` mantém a passada única (legado/rollback) com a mesma continuação e verificação de completude; o padrão é `secoes`. Os testes herdados de `/api/conteudo` rodam em `unico` (`tests/setup-env.js`).
+- **D7**: `CONTEUDO_MODO=unico` mantém a passada única (legado/rollback) com a mesma continuação e verificação de completude; o padrão é `secoes`. ~~Os testes herdados de `/api/conteudo` rodam em `unico` (`tests/setup-env.js`).~~
+  > **Revisada em 2026-12-07** pela change `suite-no-modo-de-producao`. A primeira metade continua valendo: `unico` segue disponível como rollback. A segunda foi revogada — a imposição global em `tests/setup-env.js` fazia a suíte inteira provar o caminho legado. O padrão da suíte passou a ser `secoes`, e o teste que precisa da passada única a declara no próprio arquivo. Na prática a imposição já era quase toda redundante: sete arquivos já declaravam `unico` por conta própria, e removê-la quebrou **um** teste.
 - **D8**: lógica pura (roteiro, metas, completude) em `conteudo-secoes.js`; síntese sempre por último; referências só entram com a change `conteudo-fundamentado-em-pesquisa`.
 - **D9**: aula incompleta bloqueia por middleware as rotas que dependem do conteúdo (qualidade, ppc, revisão, melhorias, slides, vídeo); regeneração por `GET /api/conteudo?aulas=N`. Aula já incompleta não gasta chamadas de expansão.
 

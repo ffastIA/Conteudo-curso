@@ -61,6 +61,10 @@ beforeEach(() => {
   fs.rmSync(PASTA, { recursive: true, force: true });
   delete process.env.AVALIACAO_MAX_TOKENS_ENTRADA;
   process.env.PESQUISA_MODULOS_OBRIGATORIA = 'false';
+  // Passada única: as fixtures deste arquivo preparam UMA resposta do mock por
+  // aula. O que está sob teste é a avaliação sobre o conteúdo integral, que não
+  // depende do modo de geração. Ver a capability test-verification-baseline,
+  // requisito "A suíte exercita o modo de geração de produção".
   process.env.CONTEUDO_MODO = 'unico';
 });
 

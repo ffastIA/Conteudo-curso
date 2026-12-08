@@ -44,6 +44,10 @@ afterAll(() => {
 beforeEach(() => {
   OpenAI.__reset();
   fs.rmSync(PASTA, { recursive: true, force: true });
+  // Passada única: os testes de retomada contam UMA resposta do mock por aula
+  // para saber quais aulas foram regeradas. O que está sob teste é a retomada,
+  // não a geração. Ver test-verification-baseline, requisito "A suíte exercita
+  // o modo de geração de produção".
   process.env.CONTEUDO_MODO = 'unico';
 });
 

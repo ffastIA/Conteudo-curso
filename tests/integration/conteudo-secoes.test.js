@@ -45,7 +45,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  process.env.CONTEUDO_MODO = 'unico';
+  delete process.env.CONTEUDO_MODO;  // volta ao padrão da suíte, que agora é `secoes`
   jest.restoreAllMocks();
 });
 

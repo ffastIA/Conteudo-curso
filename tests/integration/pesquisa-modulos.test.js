@@ -36,7 +36,7 @@ beforeAll(() => {
 
 afterAll(() => {
   process.env.PESQUISA_MODULOS_OBRIGATORIA = 'false';
-  process.env.CONTEUDO_MODO = 'unico';
+  delete process.env.CONTEUDO_MODO;  // volta ao padrão da suíte (`secoes`)
   jest.restoreAllMocks();
 });
 
@@ -44,6 +44,10 @@ beforeEach(() => {
   OpenAI.__reset();
   fs.rmSync(PASTA, { recursive: true, force: true });
   process.env.PESQUISA_MODULOS_OBRIGATORIA = 'true';
+  // Passada única: as fixtures preparam UMA resposta do mock por aula, e estes
+  // testes contam chamadas para verificar a pesquisa por módulo. O que está sob
+  // teste é a pesquisa, não a geração do conteúdo. Ver
+  // test-verification-baseline, "A suíte exercita o modo de geração de produção".
   process.env.CONTEUDO_MODO = 'unico';
 });
 
