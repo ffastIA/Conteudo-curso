@@ -811,20 +811,32 @@ function contextoAulaConteudo({ nome, duracao, nivel, publico, aula, index, tota
 /**
  * Etapa 5, 1ª passada — roteiro da aula em JSON: uma seção por objetivo, mais a síntese,
  * com metas de palavras. Lido por `conteudo-secoes.parseRoteiroAula`.
- * @param {Object} dados - `metaPalavras` (meta total da aula) e o contexto de {@link contextoAulaConteudo}.
+ * @param {Object} dados - `metaPalavras` (meta de palavras de CADA seção de objetivo),
+ *   `maxObjetivos` (teto de seções de objetivo), `correcao` (quantos objetivos a tentativa
+ *   anterior declarou, para guiar a retentativa) e o contexto de {@link contextoAulaConteudo}.
  * @returns {Skill}
  */
-const roteiroAulaSkill = ({ metaPalavras, ...ctx }) => ({
+const roteiroAulaSkill = ({ metaPalavras, maxObjetivos = 12, correcao, ...ctx }) => ({
   model: modeloConteudo(),
   system:
     'Você é um designer instrucional e especialista técnico. Planeje a estrutura de ' +
     'uma aula como uma lista de seções. Responda APENAS com JSON válido, sem texto adicional.' + NIVEL_PESO_ALTO,
   user:
+    // Mesmo padrão de planLessonsSkill: na retentativa o modelo é informado do que
+    // errou e do limite. Sem isso, reenviar o prompt idêntico é a mesma jogada de
+    // dados com o mesmo dado — e a segunda recusa rebaixa a aula ao modo legado.
+    (correcao
+      ? `IMPORTANTE: sua resposta anterior declarou ${correcao} seções de objetivo, mas o ` +
+        `máximo é ${maxObjetivos}. Agrupe os objetivos correlatos em seções mais abrangentes ` +
+        `— não descarte nenhum objetivo da aula.\n\n`
+      : '') +
     `Planeje as seções do material de apoio técnico desta aula:\n\n${contextoAulaConteudo(ctx)}\n` +
     `Regras do planejamento:\n` +
     `- Uma seção para CADA objetivo de aprendizagem (na ordem dos objetivos), mais uma seção final "Síntese".\n` +
+    `- NO MÁXIMO ${maxObjetivos} seções de objetivo (a "Síntese" e o "Quadro Sinótico" não contam ` +
+    `nesse limite). Se a aula tiver mais objetivos que isso, agrupe os correlatos — não os descarte.\n` +
     `- Títulos curtos (até 80 caracteres), sem numeração nem pontuação final, específicos do tema.\n` +
-    `- Meta aproximada de ${metaPalavras} palavras no total, distribuídas pelas seções.\n` +
+    `- Meta aproximada de ${metaPalavras} palavras para CADA seção de objetivo.\n` +
     (ctx.proporcaoTeoricoPratico ? `- Indique em "tipo" se a seção é "teorica" ou "pratica", respeitando a proporção teórico/prático.\n` : '') +
     `\nResponda SOMENTE com este JSON:\n` +
     `{"secoes": [{"titulo": "string", "objetivo": "o que esta seção cobre", "tipo": "teorica|pratica|sintese|sinótico"}]}` +

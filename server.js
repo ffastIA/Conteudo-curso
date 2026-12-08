@@ -404,15 +404,6 @@ const ORCAMENTO = {
 };
 
 /**
- * Teto de palavras por aula efetivamente aplicado: o menor entre o que o
- * ambiente pede e o que cabe no orçamento de saída.
- *
- * É este `Math.min` que torna a garantia **estrutural** em vez de assertada —
- * nenhum valor de `.env` consegue produzir um pedido que não caiba. Avisa
- * quando limita, para que a diferença não seja silenciosa.
- * @returns {number}
- */
-/**
  * Multiplicadores da meta por nível, lidos do ambiente. Só sobrescreve o que
  * vier definido — os demais níveis mantêm o padrão.
  * @returns {{basico: number, avancado: number, padrao: number}}
@@ -425,6 +416,31 @@ function fatoresNivelDoAmbiente() {
   };
 }
 
+/**
+ * Teto de objetivos de aprendizagem por aula efetivamente aplicado: o menor
+ * entre o que o ambiente pede (`MAX_OBJETIVOS_POR_AULA`) e a guarda absoluta do
+ * parse. Serve a dois usos que precisam concordar: é o número dito ao modelo no
+ * roteiro e o número com que o roteiro é conferido.
+ *
+ * **Não é proteção contra truncamento.** A invariante do orçamento é por
+ * chamada, e cada seção é uma chamada — ela vale igual com 2 ou com 12
+ * objetivos. Este teto limita o custo, o tempo e o tamanho do documento final.
+ * @returns {number}
+ */
+function maxObjetivosPorAula() {
+  const pedido = Number(process.env.MAX_OBJETIVOS_POR_AULA) || conteudoSecoes.MAX_OBJETIVOS_PADRAO;
+  return Math.min(Math.max(1, Math.floor(pedido)), conteudoSecoes.MAX_SECOES_ABSOLUTO);
+}
+
+/**
+ * Teto de palavras por objetivo efetivamente aplicado: o menor entre o que o
+ * ambiente pede e o que cabe no orçamento de saída.
+ *
+ * É este `Math.min` que torna a garantia **estrutural** em vez de assertada —
+ * nenhum valor de `.env` consegue produzir um pedido que não caiba. Avisa
+ * quando limita, para que a diferença não seja silenciosa.
+ * @returns {number}
+ */
 function metaMaxPorObjetivo() {
   const pedido = Number(process.env.PALAVRAS_MAX_POR_OBJETIVO) || conteudoSecoes.PALAVRAS_MAX_POR_OBJETIVO;
   const cabe = conteudoSecoes.palavrasQueCabem(ORCAMENTO.teto, ORCAMENTO);
@@ -4368,8 +4384,17 @@ async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalav
   const i = ctxSkill.index;
   send(res, { type: 'progress', message: `Aula ${i + 1}: planejando as seções...` });
   let plano = null;
+  const maxObjetivos = maxObjetivosPorAula();
+  // A recusa da tentativa anterior alimenta a seguinte: só o excesso de objetivos
+  // é corrigível por instrução (o modelo sabe agrupar); JSON malformado não é.
+  let recusa = null;
   for (let tentativa = 1; tentativa <= 2 && !plano; tentativa++) {
-    const sk = skills.roteiroAulaSkill({ ...ctxSkill, metaPalavras: metaPalavrasObjetivo });
+    const sk = skills.roteiroAulaSkill({
+      ...ctxSkill,
+      metaPalavras: metaPalavrasObjetivo,
+      maxObjetivos,
+      correcao: recusa?.motivo === 'objetivos-demais' ? recusa.objetivos : undefined
+    });
     const comp = await chamarOpenAI('chat', {
       model: sk.model,
       max_tokens: 1500,
@@ -4377,9 +4402,26 @@ async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalav
       messages: [{ role: 'system', content: sk.system }, { role: 'user', content: sk.user }]
     }, { signal: combineSignals(client.signal, makeAbortSignal(60_000)) }, { nome: 'conteudo.roteiro-aula', tentativa });
     addUsage(comp.usage, sess);
-    plano = conteudoSecoes.parseRoteiroAula(comp.choices[0]?.message?.content, { primeiraAula: i === 0 });
+    recusa = null;
+    plano = conteudoSecoes.parseRoteiroAula(comp.choices[0]?.message?.content, {
+      primeiraAula: i === 0,
+      maxObjetivos,
+      aoRejeitar: (m) => { recusa = m; }
+    });
   }
-  if (!plano) return null;
+  if (!plano) {
+    // O aviso nomeia a causa e o parâmetro: sem isso o usuário vê a aula sair
+    // pior (modo legado) sem saber que foi por excesso de objetivos nem o que ajustar.
+    send(res, {
+      type: 'warning',
+      text: recusa?.motivo === 'objetivos-demais'
+        ? `Aula ${i + 1}: o roteiro insistiu em ${recusa.objetivos} objetivos, acima do limite de ${recusa.max} ` +
+          `(MAX_OBJETIVOS_POR_AULA) — gerando em passada única, com qualidade menor. ` +
+          `Reduza os objetivos desta aula no plano de aulas ou eleve o limite.`
+        : `Aula ${i + 1}: o roteiro das seções veio inválido — gerando em passada única.`
+    });
+    return null;
+  }
 
   const metas = conteudoSecoes.metasPorSecao(metaPalavrasObjetivo, plano);
   // `tipo` precisa chegar à skill: é ele que define o formato da seção e quais
@@ -4757,9 +4799,8 @@ app.get('/api/conteudo', async (req, res) => {
           let r = null;
           if (conteudoModo() === 'secoes') {
             r = await gerarAulaPorSecoes({ res: resAula, sess, client, ctxSkill, aula, metaPalavrasObjetivo, preview });
-            if (!r) {
-              send(res, { type: 'warning', text: `Aula ${i + 1}: o roteiro das seções veio inválido — gerando em passada única.` });
-            }
+            // O aviso de desistência é emitido dentro de gerarAulaPorSecoes, que é
+            // quem conhece a causa (JSON inválido x objetivos demais).
           }
           return r || gerarAulaPassadaUnica({ res: resAula, sess, client, ctxSkill, metaPalavrasObjetivo });
         });

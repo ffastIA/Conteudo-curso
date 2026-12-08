@@ -3,7 +3,8 @@
 const {
   contarPalavras, parseRoteiroAula, metaPorObjetivo, metasPorSecao,
   verificarCompletude, caudaAberta, blocoDeCodigoAberto,
-  tipoDaSecao, limparFechamentosForaDeEscopo
+  tipoDaSecao, limparFechamentosForaDeEscopo,
+  MAX_OBJETIVOS_PADRAO, MAX_SECOES_ABSOLUTO
 } = require('../../conteudo-secoes');
 
 const palavras = (n, p = 'palavra') => Array.from({ length: n }, () => p).join(' ');
@@ -56,6 +57,69 @@ describe('parseRoteiroAula', () => {
     ['vazio', '']
   ])('inválido (%s) devolve null', (_nome, entrada) => {
     expect(parseRoteiroAula(entrada)).toBeNull();
+  });
+
+  describe('teto de objetivos — conta objetivos, não seções', () => {
+    const objetivos = (n) => Array.from({ length: n }, (_, i) => ({ titulo: `Objetivo número ${i + 1}`, tipo: 'teorica' }));
+    const roteiro = (secoes) => JSON.stringify({ secoes });
+
+    // O teste que pune a contagem errada: síntese e quadro sinótico NÃO são
+    // objetivos de aprendizagem. Contando seções, esta aula somaria 14 e seria
+    // recusada por um limite de 12 — uma falha por dois que invalidaria aulas boas.
+    test('12 objetivos mais sinótico e síntese passam no limite de 12', () => {
+      const r = parseRoteiroAula(roteiro([
+        { titulo: 'Quadro Sinótico — Revisão da Aula Anterior', tipo: 'sinótico' },
+        ...objetivos(12),
+        { titulo: 'Síntese da aula', tipo: 'sintese' }
+      ]));
+      expect(r).not.toBeNull();
+      expect(r).toHaveLength(14);
+      expect(r.filter(s => s.tipo === 'conteudo')).toHaveLength(12);
+    });
+
+    test('13 objetivos estouram o padrão', () => {
+      expect(parseRoteiroAula(roteiro(objetivos(13)))).toBeNull();
+    });
+
+    test('o teto é parâmetro: com maxObjetivos=4, cinco objetivos são recusados', () => {
+      expect(parseRoteiroAula(roteiro(objetivos(5)), { maxObjetivos: 4 })).toBeNull();
+      expect(parseRoteiroAula(roteiro(objetivos(4)), { maxObjetivos: 4 })).not.toBeNull();
+    });
+
+    test('a guarda absoluta não é configurável: 50 seções caem mesmo com maxObjetivos alto', () => {
+      expect(parseRoteiroAula(roteiro(objetivos(50)), { maxObjetivos: 99 })).toBeNull();
+    });
+
+    test('maxObjetivos acima da guarda absoluta é limitado a ela', () => {
+      const acima = MAX_SECOES_ABSOLUTO + 1;
+      expect(parseRoteiroAula(roteiro(objetivos(acima)), { maxObjetivos: 99 })).toBeNull();
+    });
+
+    // Sem o motivo, a retentativa reenvia o mesmo prompt — a mesma jogada de
+    // dados com o mesmo dado. É este aviso que torna a segunda tentativa útil.
+    test('aoRejeitar informa a causa e a contagem, para guiar a retentativa', () => {
+      const recusas = [];
+      parseRoteiroAula(roteiro(objetivos(9)), { maxObjetivos: 6, aoRejeitar: (m) => recusas.push(m) });
+      expect(recusas).toEqual([{ motivo: 'objetivos-demais', objetivos: 9, max: 6 }]);
+    });
+
+    test('aoRejeitar distingue JSON inválido de objetivos demais', () => {
+      const recusas = [];
+      parseRoteiroAula('não é JSON', { aoRejeitar: (m) => recusas.push(m) });
+      expect(recusas).toEqual([{ motivo: 'formato' }]);
+    });
+
+    test('aoRejeitar não é chamado quando o roteiro é aceito', () => {
+      const recusas = [];
+      const r = parseRoteiroAula(roteiro(objetivos(3)), { aoRejeitar: (m) => recusas.push(m) });
+      expect(r).not.toBeNull();
+      expect(recusas).toEqual([]);
+    });
+
+    test('o padrão exportado é o que o parse aplica sem parâmetro', () => {
+      expect(parseRoteiroAula(roteiro(objetivos(MAX_OBJETIVOS_PADRAO)))).not.toBeNull();
+      expect(parseRoteiroAula(roteiro(objetivos(MAX_OBJETIVOS_PADRAO + 1)))).toBeNull();
+    });
   });
 
   test('normaliza o tipo de cada seção devolvida', () => {

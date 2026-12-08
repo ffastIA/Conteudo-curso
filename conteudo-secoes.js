@@ -11,7 +11,29 @@
 // verificação mecânica de completude e estado da aula. Sem I/O e sem chamadas
 // à OpenAI — tudo testável de forma isolada.
 
-const MAX_SECOES = 12;
+// ── Teto de objetivos por aula ───────────────────────────────────────────────
+// São DOIS limites, com naturezas diferentes:
+//
+// MAX_OBJETIVOS_PADRAO é decisão pedagógica e de custo, e por isso é
+// configurável (MAX_OBJETIVOS_POR_AULA no ambiente). Conta só as seções de
+// objetivo: a síntese e o quadro sinótico ficam de fora, porque não são
+// objetivos de aprendizagem — confundir os dois faria uma aula de 12 objetivos
+// somar 14 seções e ser rejeitada por um limite de 12.
+//
+// MAX_SECOES_ABSOLUTO é guarda de sanidade do parse e NÃO é configurável: um
+// roteiro com 50 seções é resposta degenerada do modelo, não decisão de quem
+// monta o curso. Fica acima do teto configurável para nunca ser ele a barrar
+// um roteiro legítimo.
+//
+// Por que o teto importa mais agora: até 2026-12-08 a aula tinha um total fixo
+// repartido entre as seções, então mais objetivos só deixavam cada seção mais
+// rasa. Com o dimensionamento POR OBJETIVO, cada objetivo pede
+// PALAVRAS_MAX_POR_OBJETIVO inteiro — e o total da aula passou a ser
+// (objetivos + PESO_SINTESE + PESO_SINOTICO) × essa meta. A constante não
+// mudou; a exposição que ela controla, sim.
+const MAX_OBJETIVOS_PADRAO = 12;
+const MAX_SECOES_ABSOLUTO = 20;
+
 const FATOR_MINIMO = 0.8; // abaixo de 80% da meta a seção é considerada curta
 
 // Seções que consolidam em vez de ensinar conteúdo novo pedem menos texto que
@@ -135,35 +157,60 @@ function ehMesmoTitulo(a, b) {
  * @param {Object} [opcoes]
  * @param {boolean} [opcoes.primeiraAula=false] - Esta é a aula 1 do curso: não há aula
  *   anterior a revisar, então qualquer seção sinótica é descartada.
+ * @param {number} [opcoes.maxObjetivos=12] - Teto de seções de objetivo (síntese e quadro
+ *   sinótico não contam). Limitado internamente a `MAX_SECOES_ABSOLUTO`.
+ * @param {function(Object): void} [opcoes.aoRejeitar] - Chamado de forma síncrona quando a
+ *   resposta é recusada, com `{motivo, objetivos, secoes, max}`. Existe para que quem chama
+ *   possa **guiar a retentativa** em vez de reenviar o mesmo prompt: sem o motivo, a segunda
+ *   tentativa é a mesma jogada de dados com o mesmo dado. O módulo continua puro — quem
+ *   recebe o aviso decide o que fazer com ele.
  * @returns {?Array<{titulo: string, objetivo: string, tipo: ('sinótico'|'sintese'|'conteudo')}>}
  *   Seções da aula, ou `null` se o formato for inválido (sem `secoes`, título com menos
- *   de 3 ou mais de 90 caracteres, ou mais de 12 seções).
+ *   de 3 ou mais de 90 caracteres, seções acima do limite absoluto ou objetivos acima do teto).
  * @example
  * parseRoteiroAula(json, { primeiraAula: true }); // sem Quadro Sinótico
+ * @example
+ * let recusa = null;
+ * parseRoteiroAula(json, { maxObjetivos: 6, aoRejeitar: (m) => { recusa = m; } });
+ * // recusa === { motivo: 'objetivos-demais', objetivos: 9, max: 6 }
  */
-function parseRoteiroAula(resposta, { primeiraAula = false } = {}) {
+function parseRoteiroAula(resposta, { primeiraAula = false, maxObjetivos = MAX_OBJETIVOS_PADRAO, aoRejeitar } = {}) {
+  const recusar = (motivo) => {
+    if (typeof aoRejeitar === 'function') aoRejeitar(motivo);
+    return null;
+  };
   let texto = String(resposta || '').trim();
   const cerca = texto.match(/```(?:json)?\s*([\s\S]*?)```/i);
   if (cerca) texto = cerca[1].trim();
   const ini = texto.indexOf('{');
   const fim = texto.lastIndexOf('}');
-  if (ini < 0 || fim <= ini) return null;
+  if (ini < 0 || fim <= ini) return recusar({ motivo: 'formato' });
   let obj;
-  try { obj = JSON.parse(texto.slice(ini, fim + 1)); } catch { return null; }
-  if (!Array.isArray(obj?.secoes) || !obj.secoes.length) return null;
+  try { obj = JSON.parse(texto.slice(ini, fim + 1)); } catch { return recusar({ motivo: 'formato' }); }
+  if (!Array.isArray(obj?.secoes) || !obj.secoes.length) return recusar({ motivo: 'formato' });
+  // Barra a resposta degenerada antes de processá-la seção por seção.
+  if (obj.secoes.length > MAX_SECOES_ABSOLUTO) {
+    return recusar({ motivo: 'secoes-demais', secoes: obj.secoes.length, max: MAX_SECOES_ABSOLUTO });
+  }
 
   const vistos = new Set();
   const secoes = [];
   for (const s of obj.secoes) {
     const titulo = String(s?.titulo || '').replace(/^#+\s*/, '').trim();
-    if (titulo.length < 3 || titulo.length > 90) return null;
+    if (titulo.length < 3 || titulo.length > 90) return recusar({ motivo: 'formato' });
     const chave = norm(titulo);
     if (vistos.has(chave)) continue;
     vistos.add(chave);
     const bruta = { titulo, objetivo: String(s?.objetivo || '').trim(), tipo: String(s?.tipo || '').trim() };
     secoes.push({ ...bruta, tipo: tipoDaSecao(bruta) });
   }
-  if (!secoes.length || secoes.length > MAX_SECOES) return null;
+  if (!secoes.length) return recusar({ motivo: 'formato' });
+
+  // O `Math.min` fica aqui, e não só em quem chama: é este módulo que recusa o
+  // roteiro, então é aqui que a garantia precisa valer, venha o número de onde vier.
+  const teto = Math.min(Number(maxObjetivos) > 0 ? Number(maxObjetivos) : MAX_OBJETIVOS_PADRAO, MAX_SECOES_ABSOLUTO);
+  const objetivos = secoes.filter(s => s.tipo === 'conteudo').length;
+  if (objetivos > teto) return recusar({ motivo: 'objetivos-demais', objetivos, max: teto });
 
   // Síntese sempre por último (move a existente ou acrescenta uma).
   const idxSintese = secoes.findIndex(s => s.tipo === 'sintese');
@@ -466,6 +513,7 @@ module.exports = {
   tipoDaSecao, limparFechamentosForaDeEscopo, FATOR_MINIMO,
   orcamentoDeSaida, palavrasQueCabem, cabeNoTeto,
   PALAVRAS_MAX_POR_OBJETIVO, META_PALAVRAS_MIN, FATORES_NIVEL,
+  MAX_OBJETIVOS_PADRAO, MAX_SECOES_ABSOLUTO,
   PESO_SINTESE, PESO_SINOTICO,
   TOKENS_POR_PALAVRA, MARGEM_ORCAMENTO, TETO_SAIDA_PADRAO
 };

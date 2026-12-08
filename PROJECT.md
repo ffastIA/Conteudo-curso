@@ -167,9 +167,26 @@ A invariante é **por chamada**, e cada seção é uma chamada. Por isso o total
 aula pode crescer sem limite com o número de objetivos — 12 objetivos geram 12
 pedidos de 6.000, nunca um de 72.000.
 
+Quem limita esse total é o outro fator: `MAX_OBJETIVOS_POR_AULA`. O tamanho da
+aula é `(objetivos + 1) × PALAVRAS_MAX_POR_OBJETIVO`, então 12 e 6.000
+autorizam ~78.000 palavras. O teto **não** protege contra truncamento — a
+invariante acima já faz isso, e vale igual com 2 ou com 12 objetivos; o que ele
+limita é custo, tempo e tamanho do documento final.
+
+O limite é dito ao modelo em `roteiroAulaSkill` e conferido por
+`parseRoteiroAula`, que conta só as seções de `tipo === 'conteudo'`: síntese e
+quadro sinótico não são objetivos de aprendizagem, e contá-los faria uma aula de
+12 objetivos somar 14 seções e ser recusada por um limite de 12. Na recusa por
+excesso, a retentativa informa ao modelo quantos ele declarou e manda agrupar —
+mesmo padrão de `planLessonsSkill`. Reenviar o prompt idêntico era a mesma
+jogada de dados com o mesmo dado, e a segunda recusa rebaixa a aula ao modo de
+passada única. Acima de `MAX_SECOES_ABSOLUTO` (20, não configurável) o roteiro é
+recusado como resposta degenerada, antes de qualquer juízo pedagógico.
+
 | Variável | Padrão | O que controla |
 |---|---|---|
 | `PALAVRAS_MAX_POR_OBJETIVO` | 6000 | tamanho do material; cada objetivo de aprendizagem mira este valor. A duração da aula **não** entra na conta |
+| `MAX_OBJETIVOS_POR_AULA` | 12 | seções de objetivo no roteiro (síntese e sinótico não contam); limita o total da aula, não o truncamento |
 | `MAX_TOKENS_AULA` | 16000 | teto de saída do modelo (gpt-4o-mini não entrega mais) |
 | `TOKENS_POR_PALAVRA` | 1.8 | conversão; medido em 1,547 na linha de base |
 | `MARGEM_ORCAMENTO` | 1.25 | folga sobre o pedido |

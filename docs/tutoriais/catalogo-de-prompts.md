@@ -480,6 +480,8 @@ Você é um designer instrucional e especialista técnico. Planeje a estrutura d
 **Prompt do usuário**
 
 ```text
+IMPORTANTE: sua resposta anterior declarou {{correcao}} seções de objetivo, mas o máximo é {{maxObjetivos}}. Agrupe os objetivos correlatos em seções mais abrangentes — não descarte nenhum objetivo da aula.
+
 Planeje as seções do material de apoio técnico desta aula:
 
 Curso: {{nome}}
@@ -506,8 +508,9 @@ Proporção teórico/prático: {{proporcaoTeoricoPratico}}.
 
 Regras do planejamento:
 - Uma seção para CADA objetivo de aprendizagem (na ordem dos objetivos), mais uma seção final "Síntese".
+- NO MÁXIMO {{maxObjetivos}} seções de objetivo (a "Síntese" e o "Quadro Sinótico" não contam nesse limite). Se a aula tiver mais objetivos que isso, agrupe os correlatos — não os descarte.
 - Títulos curtos (até 80 caracteres), sem numeração nem pontuação final, específicos do tema.
-- Meta aproximada de 2700 palavras no total, distribuídas pelas seções.
+- Meta aproximada de 2700 palavras para CADA seção de objetivo.
 - Indique em "tipo" se a seção é "teorica" ou "pratica", respeitando a proporção teórico/prático.
 
 Responda SOMENTE com este JSON:

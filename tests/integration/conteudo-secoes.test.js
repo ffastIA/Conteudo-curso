@@ -171,6 +171,58 @@ describe('geração por seções (duas passadas)', () => {
     expect(projeto().estadoAulas['01'].modo).toBe('unico');
   });
 
+  describe('teto de objetivos por aula', () => {
+    // 3 objetivos contra um teto de 2 — excesso pequeno e realista, não absurdo.
+    const ROTEIRO_EXCESSO = JSON.stringify({ secoes: [
+      { titulo: 'Variáveis em JavaScript', objetivo: 'Declarar variáveis', tipo: 'teorica' },
+      { titulo: 'Funções em JavaScript', objetivo: 'Criar funções', tipo: 'pratica' },
+      { titulo: 'Objetos em JavaScript', objetivo: 'Modelar dados', tipo: 'teorica' }
+    ] });
+
+    beforeEach(() => { process.env.MAX_OBJETIVOS_POR_AULA = '2'; });
+    afterEach(() => { delete process.env.MAX_OBJETIVOS_POR_AULA; });
+
+    test('o limite é dito ao modelo já na primeira tentativa', async () => {
+      const ag = await sessaoComPlano();
+      OpenAI.__setResponses([ROTEIRO, SEC1, SEC2, SEC3]);
+      await sse(ag, '/api/conteudo');
+      expect(chamadas()[0].messages[1].content).toContain('NO MÁXIMO 2 seções de objetivo');
+    });
+
+    // O ponto da mudança: antes, a 2ª tentativa reenviava o prompt idêntico e a
+    // aula caía no modo legado. A âncora é o MODO registrado, não a contagem de
+    // chamadas — contar chamadas passaria mesmo com o rebaixamento acontecendo.
+    test('excesso na 1ª tentativa é corrigido na 2ª, sem cair na passada única', async () => {
+      const ag = await sessaoComPlano();
+      OpenAI.__setResponses([ROTEIRO_EXCESSO, ROTEIRO, SEC1, SEC2, SEC3]);
+
+      const eventos = await sse(ag, '/api/conteudo');
+
+      expect(projeto().estadoAulas['01'].modo).toBe('secoes');
+      expect(eventos.some(e => e.type === 'warning' && /passada única/.test(e.text))).toBe(false);
+      // A correção vai ao modelo com o número que ele mesmo declarou.
+      const segundoRoteiro = chamadas()[1].messages[1].content;
+      expect(segundoRoteiro).toContain('sua resposta anterior declarou 3 seções de objetivo');
+      expect(segundoRoteiro).toContain('máximo é 2');
+      expect(segundoRoteiro).toContain('Agrupe os objetivos correlatos');
+      // E a primeira não traz correção nenhuma — senão o teste passaria por acaso.
+      expect(chamadas()[0].messages[1].content).not.toContain('sua resposta anterior');
+    });
+
+    test('insistindo nas duas tentativas, o aviso nomeia a causa e o parâmetro', async () => {
+      const ag = await sessaoComPlano();
+      OpenAI.__setResponses([ROTEIRO_EXCESSO, ROTEIRO_EXCESSO, 'Conteúdo único e completo da aula.']);
+
+      const eventos = await sse(ag, '/api/conteudo');
+
+      const aviso = eventos.find(e => e.type === 'warning' && /MAX_OBJETIVOS_POR_AULA/.test(e.text));
+      expect(aviso).toBeDefined();
+      expect(aviso.text).toContain('3 objetivos');
+      expect(aviso.text).toContain('limite de 2');
+      expect(projeto().estadoAulas['01'].modo).toBe('unico');
+    });
+  });
+
   test('OPENAI_CONTENT_MODEL define o modelo do roteiro e das seções', async () => {
     process.env.OPENAI_CONTENT_MODEL = 'modelo-de-conteudo-x';
     const ag = await sessaoComPlano();

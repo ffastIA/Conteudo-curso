@@ -5,7 +5,8 @@ const {
   planoEnsinoSkill,
   metodologiaSkill,
   qualidadeSkill,
-  MODEL_ECONOMY
+  MODEL_ECONOMY,
+  roteiroAulaSkill
 } = require('../../skills');
 
 const BASE_CONFIG = {
@@ -137,5 +138,45 @@ describe('qualidadeSkill', () => {
       }
     });
     expect(skill.user).toContain('EF09CI14');
+  });
+});
+
+// ── roteiroAulaSkill: o teto de objetivos e o significado da meta ─────────────
+describe('roteiroAulaSkill', () => {
+  const CTX = {
+    nome: 'Curso de Node.js',
+    duracao: '60',
+    nivel: 'intermediario',
+    publico: 'Desenvolvedores júnior',
+    aula: { titulo: 'Módulos', objetivos: 'Importar; Exportar' },
+    index: 0,
+    total: 3
+  };
+
+  test('declara o teto de objetivos, dizendo que síntese e sinótico não contam', () => {
+    const skill = roteiroAulaSkill({ ...CTX, metaPalavras: 6000, maxObjetivos: 5 });
+    expect(skill.user).toContain('NO MÁXIMO 5 seções de objetivo');
+    expect(skill.user).toContain('não contam');
+  });
+
+  // A meta passada pelo servidor é POR OBJETIVO desde que o dimensionamento
+  // deixou de derivar da duração. Enquanto o prompt dizia "no total, distribuídas
+  // pelas seções", o modelo planejava uma aula inteira do tamanho de uma seção.
+  test('a meta é apresentada como de CADA seção, não da aula inteira', () => {
+    const skill = roteiroAulaSkill({ ...CTX, metaPalavras: 6000 });
+    expect(skill.user).toContain('6000 palavras para CADA seção de objetivo');
+    expect(skill.user).not.toContain('no total, distribuídas pelas seções');
+  });
+
+  test('sem correção, o prompt não fala de tentativa anterior', () => {
+    const skill = roteiroAulaSkill({ ...CTX, metaPalavras: 6000 });
+    expect(skill.user).not.toContain('sua resposta anterior');
+  });
+
+  test('com correção, informa o que veio e manda agrupar — não descartar', () => {
+    const skill = roteiroAulaSkill({ ...CTX, metaPalavras: 6000, maxObjetivos: 4, correcao: 7 });
+    expect(skill.user).toContain('sua resposta anterior declarou 7 seções de objetivo');
+    expect(skill.user).toContain('máximo é 4');
+    expect(skill.user).toContain('não descarte nenhum objetivo');
   });
 });
