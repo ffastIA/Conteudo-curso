@@ -129,7 +129,8 @@ Acesse: [http://localhost:3000](http://localhost:3000)
   e `Referrer-Policy`. Como nenhum script inline executa, as ações dos botões
   vêm de `data-acao`/`data-arg` no HTML e de um ouvinte delegado em
   `public/app.js` — nunca de `onclick=`. Botão novo precisa estar no mapa
-  `ACOES`, e um teste falha se não estiver.
+  `ACOES`, e um teste falha se não estiver. A interface não faz nenhuma
+  requisição a terceiro, e por isso `img-src` é `'self' data:`.
 - Cada etapa que gera conteúdo persiste em disco tanto o texto (`.txt`,
   memória para as próximas etapas) quanto o entregável (`.docx`),
   na pasta do projeto (`scr/` para os `.txt`/`.json`).

@@ -798,12 +798,14 @@ app.use('/api', (req, res, next) => {
  * herda a sessão e todas as rotas `/api/*`. O ganho real é `script-src 'self'`,
  * que impede qualquer script inline — inclusive os criados por `innerHTML`.
  *
- * Duas concessões conscientes:
- * - `style-src 'unsafe-inline'`: `public/index.html` tem 125 atributos `style=`.
- *   Convertê-los não se paga, e exfiltração por CSS é risco muito mais estreito
- *   que execução de script. Não há elemento `<style>` no HTML.
- * - `img-src` abre `https://www.google.com` por causa do favicon das fontes de
- *   pesquisa (`public/app.js`, `onSite`). Quando esse favicon sair, a exceção cai.
+ * Uma concessão consciente: `style-src 'unsafe-inline'`, porque
+ * `public/index.html` tem 125 atributos `style=`. Convertê-los não se paga, e
+ * exfiltração por CSS é risco muito mais estreito que execução de script. Não há
+ * elemento `<style>` no HTML.
+ *
+ * `img-src` é `'self' data:`, sem exceção de terceiro: a versão inicial abria
+ * `https://www.google.com` por causa do favicon das fontes de pesquisa, e com
+ * esse favicon removido a exceção caiu, como estava previsto.
  *
  * Vai como header, e não em `<meta>`, porque `frame-ancestors` só funciona assim.
  * @param {express.Request} _req
@@ -816,7 +818,7 @@ function headersDeSeguranca(_req, res, next) {
     "default-src 'self'",
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: https://www.google.com",
+    "img-src 'self' data:",
     "connect-src 'self'",
     "object-src 'none'",
     "base-uri 'self'",
