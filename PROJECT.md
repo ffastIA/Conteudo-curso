@@ -165,7 +165,7 @@ consegue produzir um pedido que não caiba. Com os padrões: 6.000 × 1,8 × 1,2
 
 | Variável | Padrão | O que controla |
 |---|---|---|
-| `PALAVRAS_POR_MINUTO` | 30 | tamanho das aulas em geral |
+| `PALAVRAS_POR_MINUTO` | 100 | tamanho das aulas em geral; com 100 uma aula de 60 min mira o teto de 6.000, e acima disso a duração deixa de diferenciar |
 | `META_PALAVRAS_MAX` | 6000 | teto por aula; só age acima de ~200 min |
 | `MAX_TOKENS_AULA` | 16000 | teto de saída do modelo (gpt-4o-mini não entrega mais) |
 | `TOKENS_POR_PALAVRA` | 1.8 | conversão; medido em 1,547 na linha de base |
@@ -173,6 +173,18 @@ consegue produzir um pedido que não caiba. Com os padrões: 6.000 × 1,8 × 1,2
 | `META_PALAVRAS_MIN` | 800 | piso por aula |
 | `FATOR_NIVEL_BASICO` / `_AVANCADO` / `_PADRAO` | 0.9 / 1.15 / 1 | calibração pedagógica por nível; definir um não altera os outros |
 | `FATOR_EXPANSAO_REESCRITA` | 1.3 | quanto se espera que a aula cresça ao ser reescrita; decide se a Etapa 6 autoriza reescrita integral |
+
+**Efeito conhecido do padrão atual.** Medido na linha de base, o modelo entrega
+entre 264 e 681 palavras por seção. Com `PALAVRAS_POR_MINUTO=100`, uma aula de
+60 min com 3 seções mira 2.400/2.400/1.200 — acima do que o modelo escreve numa
+chamada. Consequência: as seções são marcadas `curta`, disparam a passada de
+expansão (+1 chamada cada) e crescem, mas tendem a não alcançar a meta. O estado
+`curta` deixa de distinguir aulas boas de ruins enquanto a meta estiver muito
+acima da capacidade por chamada.
+
+Isso é escolha de produto, feita com o dado à vista: o objetivo é material mais
+denso, e `curta` passa a significar "não chegou à ambição declarada", não
+"ficou defeituosa". Para voltar ao comportamento anterior, `PALAVRAS_POR_MINUTO=30`.
 
 O critério para o que é parametrizável: **se o número responde "quão grande", é
 parâmetro; se responde "de que forma", é desenho.** Por isso `PESO_SINTESE`

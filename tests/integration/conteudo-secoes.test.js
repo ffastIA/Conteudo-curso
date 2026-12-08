@@ -42,10 +42,17 @@ beforeAll(() => {
   jest.spyOn(console, 'error').mockImplementation(() => {});
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   process.env.CONTEUDO_MODO = 'secoes';
+  // As fixtures deste arquivo (SEC1/SEC2/SEC3) são textos curtos, escritos para
+  // uma meta de ~720 palavras por seção. O que está sob teste é o MECANISMO da
+  // geração por seções — roteiro, ordem, continuação, estado —, não o tamanho
+  // escolhido para o produto. Fixar a densidade aqui mantém estes testes
+  // estáveis quando PALAVRAS_POR_MINUTO for ajustado.
+  process.env.PALAVRAS_POR_MINUTO = '30';
 });
 
 afterAll(() => {
   delete process.env.CONTEUDO_MODO;  // volta ao padrão da suíte, que agora é `secoes`
+  delete process.env.PALAVRAS_POR_MINUTO;
   jest.restoreAllMocks();
 });
 
@@ -109,7 +116,9 @@ describe('geração por seções (duas passadas)', () => {
     // síntese pesa metade. Os orçamentos acompanham: 1620/1620/810.
     const conteudoSecoes = require('../../conteudo-secoes');
     const metasEsperadas = conteudoSecoes.distribuirMetaPalavras(
-      conteudoSecoes.estimarMetaPalavrasAula({ duracao: 60, nivel: 'intermediario' }),
+      // Mesma densidade que o beforeAll fixou — sem ela, este cálculo usaria o
+      // padrão do módulo e divergiria do que o servidor aplicou.
+      conteudoSecoes.estimarMetaPalavrasAula({ duracao: 60, nivel: 'intermediario', palavrasPorMinuto: 30 }),
       [{ titulo: 'Variáveis em JavaScript' }, { titulo: 'Funções em JavaScript' }, { titulo: 'Síntese' }]
     );
     c.slice(1).forEach((secao, k) => {

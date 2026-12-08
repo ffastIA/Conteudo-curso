@@ -21,7 +21,13 @@ const PESO_SINTESE = 0.5; // a síntese é mais curta que as seções de objetiv
 // modelo, e um número invisível não pode sustentar garantia nenhuma.
 const META_PALAVRAS_MAX = 6000;   // teto pedagógico da aula
 const META_PALAVRAS_MIN = 800;
-const PALAVRAS_POR_MINUTO = 30;   // densidade de texto por minuto de aula
+
+// 100 palavras por minuto faz uma aula de 60 min mirar exatamente o teto de
+// 6.000 — escolha do dono do produto em 2026-12-08, para material de apoio mais
+// denso. Consequência a conhecer: acima de 60 min toda aula bate no teto, então
+// a duração deixa de diferenciar o tamanho. Abaixo disso ainda diferencia
+// (30 min = 3.000). Era 30, que dava 1.800 numa aula de 60 min.
+const PALAVRAS_POR_MINUTO = 100;
 
 /**
  * Multiplicadores da meta por nível do curso: material básico é mais enxuto,
@@ -167,7 +173,7 @@ function parseRoteiroAula(resposta, { primeiraAula = false } = {}) {
 }
 
 /**
- * Calcula a meta total de palavras de uma aula: ~30 palavras por minuto de aula,
+ * Calcula a meta total de palavras de uma aula: `palavrasPorMinuto` × minutos,
  * ajustada pelo nível (básico ×0,9; avançado ×1,15) e limitada a
  * [`META_PALAVRAS_MIN`, `META_PALAVRAS_MAX`].
  *
@@ -184,7 +190,8 @@ function parseRoteiroAula(resposta, { primeiraAula = false } = {}) {
  *   Multiplicadores por nível; o que vier é mesclado sobre os padrões.
  * @returns {number}
  * @example
- * estimarMetaPalavrasAula({ duracao: 90, nivel: 'avançado' });              // => 3105
+ * estimarMetaPalavrasAula({ duracao: 60, nivel: 'intermediario' });         // => 6000 (no teto)
+ * estimarMetaPalavrasAula({ duracao: 30, nivel: 'intermediario' });         // => 3000
  * estimarMetaPalavrasAula({ duracao: 300, nivel: 'medio', metaMax: 4000 }); // => 4000
  */
 function estimarMetaPalavrasAula({

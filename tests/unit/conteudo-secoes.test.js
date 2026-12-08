@@ -168,13 +168,17 @@ describe('limparFechamentosForaDeEscopo', () => {
 });
 
 describe('metas de palavras', () => {
+  // A FÓRMULA, com densidade explícita: estes casos continuam válidos quando
+  // PALAVRAS_POR_MINUTO for ajustado como decisão de produto. O padrão em si é
+  // fixado por um teste só, em tests/unit/orcamento-de-saida.test.js.
   test('cresce com a duração e o nível, respeitando limites', () => {
-    expect(estimarMetaPalavrasAula({ duracao: 60, nivel: 'intermediario' })).toBe(1800);
-    expect(estimarMetaPalavrasAula({ duracao: 60, nivel: 'basico' })).toBe(1620);
-    expect(estimarMetaPalavrasAula({ duracao: 60, nivel: 'avançado' })).toBe(2070);
-    expect(estimarMetaPalavrasAula({ duracao: 5 })).toBe(800);
-    expect(estimarMetaPalavrasAula({ duracao: 600 })).toBe(6000);
-    expect(estimarMetaPalavrasAula({})).toBe(1800); // padrão 60 min
+    const ppm = 30;
+    expect(estimarMetaPalavrasAula({ duracao: 60, nivel: 'intermediario', palavrasPorMinuto: ppm })).toBe(1800);
+    expect(estimarMetaPalavrasAula({ duracao: 60, nivel: 'basico', palavrasPorMinuto: ppm })).toBe(1620);
+    expect(estimarMetaPalavrasAula({ duracao: 60, nivel: 'avançado', palavrasPorMinuto: ppm })).toBe(2070);
+    expect(estimarMetaPalavrasAula({ duracao: 5, palavrasPorMinuto: ppm })).toBe(800);     // piso
+    expect(estimarMetaPalavrasAula({ duracao: 600, palavrasPorMinuto: ppm })).toBe(6000);  // teto
+    expect(estimarMetaPalavrasAula({ palavrasPorMinuto: ppm })).toBe(1800);                // padrão 60 min
   });
 
   test('distribui pelas seções com a síntese pesando metade', () => {

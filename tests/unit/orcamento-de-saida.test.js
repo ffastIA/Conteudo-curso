@@ -99,15 +99,22 @@ describe('A INVARIANTE: nenhum pedido da Etapa 5 excede o teto do modelo', () =>
 });
 
 describe('estimarMetaPalavrasAula com limites configuráveis', () => {
-  test('os padrões não mudaram', () => {
-    expect(c.estimarMetaPalavrasAula({ duracao: 90, nivel: 'avançado' })).toBe(3105);
-    expect(c.estimarMetaPalavrasAula({ duracao: 60, nivel: 'intermediario' })).toBe(1800);
-    expect(c.estimarMetaPalavrasAula({ duracao: 300, nivel: 'medio' })).toBe(6000);
-    expect(c.estimarMetaPalavrasAula({ duracao: 5, nivel: 'basico' })).toBe(800);
+  // ESTE é o único teste que fixa o padrão de produto. Mudá-lo é uma decisão
+  // deliberada; os demais usam densidade explícita e não se movem com ela.
+  test('o padrão de produto: uma aula de 60 min mira o teto de 6.000 palavras', () => {
+    expect(c.PALAVRAS_POR_MINUTO).toBe(100);
+    expect(c.estimarMetaPalavrasAula({ duracao: 60, nivel: 'intermediario' })).toBe(6000);
+    expect(c.estimarMetaPalavrasAula({ duracao: 30, nivel: 'intermediario' })).toBe(3000);
+    // Acima de 60 min a duração deixa de diferenciar: tudo bate no teto.
+    expect(c.estimarMetaPalavrasAula({ duracao: 120, nivel: 'intermediario' })).toBe(6000);
+    expect(c.estimarMetaPalavrasAula({ duracao: 5, nivel: 'basico' })).toBe(800); // piso
   });
 
+  // Os demais fixam a FÓRMULA, com densidade explícita.
+  const ppm = 30;
+
   test('um teto menor limita a meta', () => {
-    expect(c.estimarMetaPalavrasAula({ duracao: 300, nivel: 'medio', metaMax: 4000 })).toBe(4000);
+    expect(c.estimarMetaPalavrasAula({ duracao: 300, nivel: 'medio', metaMax: 4000, palavrasPorMinuto: ppm })).toBe(4000);
   });
 
   test('a densidade por minuto é configurável', () => {
@@ -115,19 +122,19 @@ describe('estimarMetaPalavrasAula com limites configuráveis', () => {
   });
 
   test('o piso é configurável', () => {
-    expect(c.estimarMetaPalavrasAula({ duracao: 5, nivel: 'basico', metaMin: 400 })).toBe(400);
+    expect(c.estimarMetaPalavrasAula({ duracao: 5, nivel: 'basico', metaMin: 400, palavrasPorMinuto: ppm })).toBe(400);
   });
 
   test('os multiplicadores de nível são configuráveis', () => {
-    expect(c.estimarMetaPalavrasAula({ duracao: 60, nivel: 'avancado', fatoresNivel: { avancado: 1.5 } })).toBe(2700);
-    expect(c.estimarMetaPalavrasAula({ duracao: 60, nivel: 'basico', fatoresNivel: { basico: 0.5 } })).toBe(900);
+    expect(c.estimarMetaPalavrasAula({ duracao: 60, nivel: 'avancado', fatoresNivel: { avancado: 1.5 }, palavrasPorMinuto: ppm })).toBe(2700);
+    expect(c.estimarMetaPalavrasAula({ duracao: 60, nivel: 'basico', fatoresNivel: { basico: 0.5 }, palavrasPorMinuto: ppm })).toBe(900);
   });
 
   test('definir um nível não zera os demais — o objeto é mesclado', () => {
     // Substituir em vez de mesclar faria `basico` virar undefined e a meta NaN.
     const soAvancado = { avancado: 1.5 };
-    expect(c.estimarMetaPalavrasAula({ duracao: 60, nivel: 'basico', fatoresNivel: soAvancado })).toBe(1620);
-    expect(c.estimarMetaPalavrasAula({ duracao: 60, nivel: 'intermediario', fatoresNivel: soAvancado })).toBe(1800);
+    expect(c.estimarMetaPalavrasAula({ duracao: 60, nivel: 'basico', fatoresNivel: soAvancado, palavrasPorMinuto: ppm })).toBe(1620);
+    expect(c.estimarMetaPalavrasAula({ duracao: 60, nivel: 'intermediario', fatoresNivel: soAvancado, palavrasPorMinuto: ppm })).toBe(1800);
   });
 
   test('os fatores de nível estão nomeados e exportados, não inline', () => {
