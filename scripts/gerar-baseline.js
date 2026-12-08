@@ -75,6 +75,16 @@ async function sse(caminho, rotulo) {
   return { eventos, erro };
 }
 
+/**
+ * Valor que substitui `config.pastaProjeto` ao copiar o `projeto.json` para a
+ * pasta versionada da linha de base.
+ *
+ * O caminho real é absoluto e da máquina de quem rodou o script; `docs/baseline/`
+ * vai para um repositório público.
+ * @type {string}
+ */
+const PASTA_REDIGIDA = '<redigido pelo gerar-baseline.js>';
+
 const lerJson = (arquivo, padrao = null) => { try { return JSON.parse(fs.readFileSync(arquivo, 'utf-8')); } catch { return padrao; } };
 const dominio = (url) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } };
 
@@ -188,7 +198,19 @@ async function main() {
   const scr = path.join(pasta, 'scr');
   for (const f of fs.existsSync(scr) ? fs.readdirSync(scr) : []) {
     if (/^(aula\d+_conteudo\.txt|pesquisa(_modulos)?\.json|notas_aulas\.json|revisao_log\.json|geracao_log\.json|projeto\.json)$/.test(f)) {
-      fs.copyFileSync(path.join(scr, f), path.join(destino, f));
+      // `projeto.json` carrega `config.pastaProjeto`, que é um caminho absoluto
+      // da máquina de quem rodou o script. Como `docs/baseline/` é versionado e
+      // o repositório é público, o campo é redigido aqui, na origem — apagá-lo à
+      // mão depois só funcionaria até a próxima linha de base.
+      // Regra: CLAUDE.md, "Nada de segredo, caminho pessoal, nome de cliente ou
+      // dado de curso em arquivo versionado".
+      if (f === 'projeto.json') {
+        const p = lerJson(path.join(scr, f), {});
+        if (p.config) p.config.pastaProjeto = PASTA_REDIGIDA;
+        fs.writeFileSync(path.join(destino, f), JSON.stringify(p, null, 2), 'utf-8');
+      } else {
+        fs.copyFileSync(path.join(scr, f), path.join(destino, f));
+      }
     }
   }
   console.log(`\nMétricas gravadas em ${path.relative(ROOT, path.join(destino, 'metricas.json'))}`);
