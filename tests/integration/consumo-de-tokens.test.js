@@ -90,8 +90,10 @@ describe('GET /api/consumo', () => {
     await sse(ag, '/api/search');
 
     const c = (await ag.get('/api/consumo')).body;
-    expect(c.modelos).toHaveLength(1);
-    const m = c.modelos[0];
+    // Dois modelos na etapa: o de pesquisa (buscas) e o de economia, que lê os
+    // temas dos objetivos antes das buscas.
+    expect(c.modelos.map(x => x.modelo).sort()).toEqual(['gpt-4o', 'gpt-4o-mini']);
+    const m = c.modelos.find(x => x.modelo === 'gpt-4o');
     expect(m.modelo).toBe('gpt-4o'); // padrão do perfil Padrão para a pesquisa
     expect(m.chamadas).toBeGreaterThan(0);
     expect(m.tokens.entrada).toBe(10_000 * m.chamadas);
@@ -104,7 +106,8 @@ describe('GET /api/consumo', () => {
     expect(m.valorUsd).toBeCloseTo(porChamada * m.chamadas, 5);
     expect(c.buscaWeb.chamadas).toBeGreaterThan(0);
     expect(c.buscaWeb.valorUsd).toBeCloseTo(c.buscaWeb.chamadas * precos().buscaWebPorChamadaUsd, 5);
-    expect(c.totalUsd).toBeCloseTo(m.valorUsd + c.buscaWeb.valorUsd, 5);
+    const auxiliar = c.modelos.find(x => x.modelo === 'gpt-4o-mini');
+    expect(c.totalUsd).toBeCloseTo(m.valorUsd + auxiliar.valorUsd + c.buscaWeb.valorUsd, 5);
   });
 
   test('a soma das etapas, a dos dias e o total do projeto coincidem; o gasto registrado concilia', async () => {

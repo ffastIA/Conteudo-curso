@@ -42,6 +42,35 @@ humano decide o escopo antes que qualquer plano seja gerado. Ver as capabilities
 `curadoria-temas`, `curadoria-extracao`, `curadoria-ui` e
 `curadoria-pesquisa-objetivos`.
 
+**O que se ensina vem dos objetivos; a metodologia governa a forma.** Essa
+hierarquia atravessa as Etapas 2 e 2.5:
+
+- **Âncora das consultas.** Antes de buscar, a Etapa 2 chama
+  `temasDosObjetivosSkill` (modelo de economia) e usa os temas dos objetivos
+  como assunto das consultas. O nome do curso só identifica o projeto — antes
+  ele era o assunto de quatro das cinco consultas, e um nome-rótulo
+  ("Rascunho v2") levava a pesquisa inteira para outro campo. O teto de
+  consultas derivadas dos objetivos é `CURADORIA_MAX_CONSULTAS_OBJETIVOS`
+  (padrão 4); acima dele os temas restantes entram na última consulta, nenhum
+  fica sem ser pesquisado.
+- **Parada por divergência.** Se nome ou público-alvo descrevem outro assunto,
+  a Etapa 2 emite o evento SSE `divergencia` e **para antes de gastar
+  qualquer busca**; a tela mostra o conflito campo a campo e o usuário corrige
+  ou confirma (`?confirmarDivergencia=1`, lembrada na sessão para os mesmos
+  valores). Falha da leitura dos temas não bloqueia a etapa: a pesquisa segue
+  sem âncora.
+- **Eixo.** Cada consulta e cada tópico extraído carrega `eixo`: `conteudo` (o
+  que o aluno aprende) ou `didatica` (como se ensina). A `frequencia` do
+  catálogo é calculada só sobre as consultas de conteúdo — contar as de
+  didática no denominador premiava justamente o ruído.
+- **`sugerido`, nesta ordem:** tema citado nos objetivos → sempre `true`
+  (`origem: "objetivo"`, marcado na tela com selo próprio); tema de
+  `eixo: "conteudo"` com `frequencia >= 0.4` → `true`; tema de
+  `eixo: "didatica"` → `false` (continua no catálogo, apenas não sugerido).
+- **Enquadramento nos prompts.** `pedagCtxBlock(...)` emite, junto da
+  metodologia, a frase que diz que ela governa a FORMA do ensino e não o
+  assunto — em todas as skills que recebem contexto pedagógico.
+
 A numeração acima é a usada na navegação do frontend (`data-step` em
 `public/index.html`, onde a curadoria é `data-step="25"`). As etapas 8 (slides via Gamma), 9 (roteiros de vídeo) e
 10 (vídeo com avatar via HeyGen) foram removidas do produto no commit
@@ -116,7 +145,7 @@ estimativa de custo e no painel de observabilidade.
 
 ```
 server.js          — Express + 37 handlers REST/SSE + DOCX builder + persistência
-skills.js          — 28 skills de prompt ({model, system, user})
+skills.js          — 29 skills de prompt ({model, system, user})
 bncc-data.js       — 400+ competências/habilidades BNCC (EF1, EF2, EM)
 conteudo-secoes.js — geração do conteúdo por seções (roteiro da aula, seções, estado completa/curta/incompleta)
 fundamentacao.js   — dossiê de fontes por aula, citações [F#] e referências montadas pelo sistema
@@ -370,11 +399,12 @@ Cada skill retorna `{ model, system, user }` (a pesquisa web acrescenta `searchC
 
 | Skill | Modelo | Propósito |
 |-------|--------|-----------|
+| `temasDosObjetivosSkill` | mini | Lê os objetivos do curso e devolve os temas de CONTEÚDO a pesquisar, o assunto em uma linha e as divergências entre objetivos e nome/público-alvo (Etapa 2) |
 | `pesquisaWebSkill` | pesquisa (`gpt-4o` + `web_search`) | Uma consulta de pesquisa geral (tendências, ferramentas, certificações, referências) |
 | `pesquisaModuloSkill` | pesquisa (`gpt-4o` + `web_search`) | Pesquisa por módulo do plano de ensino, alimentando o dossiê de fontes das aulas |
 | `pesquisaFallbackSkill` | mini | Pesquisa sem busca web, só por decisão do usuário após falha da busca (resultado rotulado) |
-| `extrairTopicosSkill` | mini | Extrai tópicos educacionais de uma consulta de pesquisa (Etapa 2.5) |
-| `consolidarCatalogoSkill` | pesquisa | Funde os tópicos num catálogo único, classificado por nível e com frequência e fontes por tema (Etapa 2.5) |
+| `extrairTopicosSkill` | mini | Extrai tópicos educacionais de uma consulta de pesquisa, ciente dos objetivos, marcando cada tópico como `conteudo` ou `didatica` (Etapa 2.5) |
+| `consolidarCatalogoSkill` | pesquisa | Funde os tópicos num catálogo único, classificado por nível, com eixo, frequência (sobre as consultas de conteúdo) e fontes por tema (Etapa 2.5) |
 | `ementaSkill` | mini | Ementa do curso em 2 parágrafos objetivos |
 | `planoEnsinoSkill` | mini | Plano com módulos, metodologia, avaliação, bibliografia |
 | `planLessonsSkill` | mini | Divide curso em aulas — resposta JSON (`LessonMeta[]`) |

@@ -132,7 +132,13 @@ describe('toda chamada à OpenAI vira generation com tokens, custo e finish_reas
     await sse(ag, '/api/search');
     await app.obs.flush();
 
-    const geracoes = spansOtlp().filter(s => attr(s, 'langfuse.observation.type') === 'generation');
+    const todas = spansOtlp().filter(s => attr(s, 'langfuse.observation.type') === 'generation');
+    // Antes das buscas, a etapa lê os temas dos objetivos (modelo de economia):
+    // é uma generation própria, com nome próprio, fora da conta por consulta.
+    const temas = todas.filter(s => s.name === 'pesquisa.temas-objetivos');
+    expect(temas).toHaveLength(1);
+    expect(attr(temas[0], 'langfuse.observation.model.name')).toBe('gpt-4o-mini');
+    const geracoes = todas.filter(s => s.name === 'pesquisa.web');
     expect(geracoes).toHaveLength(4);
     for (const g of geracoes) {
       expect(attr(g, 'langfuse.observation.model.name')).toBe('gpt-4o');

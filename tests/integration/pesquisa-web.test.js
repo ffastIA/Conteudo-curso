@@ -67,6 +67,15 @@ async function sessaoConfigurada() {
   return ag;
 }
 
+// A Etapa 2 pesquisa pela Responses API. A ÚNICA chamada a chat.completions que
+// ela pode fazer é a leitura dos temas dos objetivos (modelo de economia), que
+// define o assunto das consultas. Qualquer outra seria o fallback sem busca web
+// entrando sozinho — o que estes testes existem para impedir.
+function apenasOsTemasUsaramChat() {
+  const chamadas = OpenAI.__getMock().mock.calls.map(c => c[0] || {});
+  return chamadas.every(p => p.response_format?.json_schema?.name === 'temas_objetivos');
+}
+
 describe('GET /api/search — pesquisa web em múltiplas consultas (Responses API)', () => {
   test('usa responses.create com web_search em 4 consultas (sem BNCC), nunca chat.completions + web_search_options', async () => {
     OpenAI.__setResponse('Relatório de pesquisa sobre Node.js');
@@ -130,7 +139,13 @@ describe('GET /api/search — pesquisa web em múltiplas consultas (Responses AP
       id: 'f1', url: 'https://nodejs.org/docs', titulo: 'Node.js Docs', dominio: 'nodejs.org', consultaId: 'c1'
     });
     expect(json.achados).toHaveLength(4);
-    expect(json.achados[0]).toEqual({ tema: 'Mercado e tendências', resumo: 'Texto da consulta', fonteIds: ['f1', 'f2', 'f3'] });
+    // consultaId e eixo acompanham o achado: a curadoria calcula a frequência só
+    // sobre as consultas de eixo `conteudo` (change objetivos-governam-o-conteudo).
+    expect(json.achados[0]).toEqual({
+      tema: 'Mercado e tendências', consultaId: 'c1', eixo: 'conteudo',
+      resumo: 'Texto da consulta', fonteIds: ['f1', 'f2', 'f3']
+    });
+    expect(json.achados.map(a => a.eixo)).toEqual(['conteudo', 'conteudo', 'didatica', 'conteudo']);
     // persistência dupla preservada (.txt + .docx), com a lista de fontes e URLs
     expect(fs.existsSync(path.join(VALID_CONFIG.pastaProjeto, 'pesquisa.docx'))).toBe(true);
     expect(fs.readFileSync(PESQUISA_TXT, 'utf-8')).toContain('https://nodejs.org/docs');
@@ -175,7 +190,7 @@ describe('GET /api/search — pesquisa web em múltiplas consultas (Responses AP
     expect(erro.message).toMatch(/OPENAI_RESEARCH_MODEL/);
     expect(erro.status).toBe('falhou');
     expect(OpenAI.__getResponsesMock()).toHaveBeenCalledTimes(1); // sem retentativa nem demais consultas
-    expect(OpenAI.__getMock()).not.toHaveBeenCalled(); // fallback gpt-4o-mini não acionado
+    expect(apenasOsTemasUsaramChat()).toBe(true); // fallback gpt-4o-mini não acionado
     expect(fs.existsSync(PESQUISA_TXT)).toBe(false);
   });
 
@@ -194,7 +209,7 @@ describe('GET /api/search — pesquisa web em múltiplas consultas (Responses AP
     expect(events.map(e => e.type)).not.toContain('done');
     expect(fs.existsSync(PESQUISA_TXT)).toBe(false);
     expect(fs.existsSync(PESQUISA_JSON)).toBe(false);
-    expect(OpenAI.__getMock()).not.toHaveBeenCalled(); // sem fallback automático
+    expect(apenasOsTemasUsaramChat()).toBe(true); // sem fallback automático
   });
 
   test('fontes insuficientes (2 fontes) é tratado como falha e nada é gravado', async () => {

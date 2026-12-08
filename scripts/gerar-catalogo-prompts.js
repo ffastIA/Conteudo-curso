@@ -26,7 +26,7 @@ const destino = path.join(raiz, 'docs', 'tutoriais', 'catalogo-de-prompts.md');
 // Grupos na ordem do pipeline. Skill nova sem grupo aparece em "Outros prompts".
 const GRUPOS = [
   ['Etapa 1 — Configuração, metodologia e ementa', ['metodologiaSkill', 'ementaSkill']],
-  ['Etapa 2 — Pesquisa web', ['pesquisaWebSkill', 'pesquisaFallbackSkill', 'pesquisaModuloSkill']],
+  ['Etapa 2 — Pesquisa web', ['temasDosObjetivosSkill', 'pesquisaWebSkill', 'pesquisaFallbackSkill', 'pesquisaModuloSkill']],
   ['Etapa 2.5 — Curadoria de temas', ['extrairTopicosSkill', 'consolidarCatalogoSkill']],
   ['Etapa 3 — Plano de ensino', ['planoEnsinoSkill']],
   ['Etapa 4 — Plano de aulas', ['planLessonsSkill', 'planoAulaSkill']],

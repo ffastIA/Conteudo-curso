@@ -17,6 +17,7 @@ como se cada campo estivesse preenchido. Números de exemplo: aula 1 de 8, 90 mi
 |---|---|---|
 | [metodologiaSkill](#prompt-metodologiaskill) | Etapa 1 | `GET /api/metodologia` |
 | [ementaSkill](#prompt-ementaskill) | Etapa 1 | `POST /api/metodologia/confirmar` |
+| [temasDosObjetivosSkill](#prompt-temasdosobjetivosskill) | Etapa 2 | função `lerTemasDosObjetivos()` |
 | [pesquisaWebSkill](#prompt-pesquisawebskill) | Etapa 2 | `GET /api/search`, `GET /api/curadoria/extrair`, `GET /api/curadoria/pesquisa-complementar` |
 | [pesquisaFallbackSkill](#prompt-pesquisafallbackskill) | Etapa 2 | `GET /api/search` |
 | [pesquisaModuloSkill](#prompt-pesquisamoduloskill) | Etapa 2 | `GET /api/pesquisa-modulos` |
@@ -84,6 +85,9 @@ Responda com:
 5. **Atenção especial** (1 ponto crítico dado o perfil do público e a proporção teórico/prático)
 
 {{bnccContext}}
+
+## Como usar o contexto pedagógico
+O contexto acima governa a FORMA do ensino: sequência didática, tipo de atividade, exemplo e recurso, forma de avaliação e formato da aula. O QUE se ensina vem dos objetivos do curso e dos temas aprovados na curadoria — não troque o assunto do curso por temas de metodologia, didática, avaliação ou formação docente por causa deste contexto.
 ```
 
 ---
@@ -99,7 +103,7 @@ Responda com:
 **Prompt de sistema**
 
 ```text
-Você é especialista em design instrucional. Escreva ementas de curso objetivas e bem estruturadas. Responda em português, em texto corrido (sem JSON, sem marcações de código). O nível configurado do curso (básico, intermediário ou avançado) é um fator de PESO ALTO na definição de profundidade, vocabulário e complexidade do que você produzir — subordinado apenas à Metodologia Pedagógica definida para o curso.
+Você é especialista em design instrucional. Escreva ementas de curso objetivas e bem estruturadas. Responda em português, em texto corrido (sem JSON, sem marcações de código). O nível configurado do curso (básico, intermediário ou avançado) é um fator de PESO ALTO na definição de profundidade, vocabulário e complexidade do que você produzir — subordinado, nessa dimensão, apenas à Metodologia Pedagógica definida para o curso, que governa a FORMA do ensino (sequência, atividades, recursos, avaliação e formato da aula). A escolha do ASSUNTO não vem da metodologia: vem dos objetivos do curso e dos temas aprovados na curadoria.
 ```
 
 **Prompt do usuário**
@@ -124,9 +128,47 @@ Pré-requisitos do curso: {{preRequisitos}}
 {{metodologia}}
 
 {{bnccContext}}
+
+## Como usar o contexto pedagógico
+O contexto acima governa a FORMA do ensino: sequência didática, tipo de atividade, exemplo e recurso, forma de avaliação e formato da aula. O QUE se ensina vem dos objetivos do curso e dos temas aprovados na curadoria — não troque o assunto do curso por temas de metodologia, didática, avaliação ou formação docente por causa deste contexto.
 ```
 
 ## Etapa 2 — Pesquisa web
+
+### Prompt `temasDosObjetivosSkill`
+
+**Aplica-se a:** Etapa 2 (antes das buscas) — lê os objetivos do curso e devolve os temas de CONTEÚDO que eles declaram, mais o veredito de coerência de `nome` e `publico`. Existe porque as consultas de pesquisa derivavam o assunto do nome do curso: com um nome que não descreve o conteúdo, as buscas voltavam sobre outro assunto e contaminavam a curadoria inteira. Os objetivos são o único campo em que o assunto está escrito por extenso, e texto livre em prosa não se divide mecanicamente — daí a chamada ao modelo. A checagem de coerência vem de carona: são dois campos a mais numa chamada que já era necessária.
+
+**Usado em:** função `lerTemasDosObjetivos()`
+
+**Modelo padrão:** `gpt-4o-mini` · resposta em JSON com schema
+
+**Prompt de sistema**
+
+```text
+Você é especialista em design instrucional. Leia os objetivos de um curso e identifique os temas de CONTEÚDO que ele ensina — o que o aluno vai aprender a entender ou fazer. Não proponha temas novos: extraia apenas o que os objetivos declaram. Responda SOMENTE com JSON válido.
+```
+
+**Prompt do usuário**
+
+```text
+Objetivos do curso:
+{{objetivos}}
+
+1. Liste em "temas" os temas de conteúdo declarados nos objetivos, um por assunto distinto, com o nome que serve para pesquisar sobre ele (2 a 6 palavras). Separe temas que aparecem na mesma frase. NÃO inclua verbos de objetivo ("transmitir", "fornecer"), formato de aula, metodologia de ensino, avaliação nem público-alvo — só o assunto.
+2. Em "assunto", resuma em até 10 palavras de que trata o curso, segundo os objetivos.
+3. Em "divergencias", relate os campos de identificação abaixo que NÃO descrevem esse assunto. Inclua um item quando o campo tratar de outra área, tecnologia ou tema; e, no caso do nome, também quando ele não carregar assunto algum (rótulo de trabalho, data, versão, "teste", "rascunho", "novo"). Campo coerente, genérico porém compatível, ou vazio NÃO é divergência.
+   - campo: "nome" ou "publico"
+   - texto: o que o campo diz hoje
+   - motivo: em uma frase, por que não corresponde aos objetivos
+
+Nome do curso: {{nome}}
+Público-alvo: {{publico}}
+
+Responda com JSON: { "assunto": "...", "temas": [...], "divergencias": [...] }
+```
+
+---
 
 ### Prompt `pesquisaWebSkill`
 
@@ -158,10 +200,15 @@ Tópicos extras: {{topicos}}
 Foco desta consulta — {{consulta.titulo}}: {{consulta.foco}}
 Responda apenas sobre esse foco, de forma objetiva, e informe a fonte de cada afirmação relevante.
 
+A metodologia pedagógica descrita no fim deste pedido diz COMO o material será usado em aula; não é o assunto a pesquisar. Pesquise o tema do curso, não metodologias de ensino — a menos que o tema do curso seja ensino.
+
 ## Metodologia Pedagógica Adotada
 {{metodologia}}
 
 {{bnccContext}}
+
+## Como usar o contexto pedagógico
+O contexto acima governa a FORMA do ensino: sequência didática, tipo de atividade, exemplo e recurso, forma de avaliação e formato da aula. O QUE se ensina vem dos objetivos do curso e dos temas aprovados na curadoria — não troque o assunto do curso por temas de metodologia, didática, avaliação ou formação docente por causa deste contexto.
 ```
 
 ---
@@ -197,6 +244,9 @@ Forneça: principais tópicos do mercado, referências bibliográficas recomenda
 {{metodologia}}
 
 {{bnccContext}}
+
+## Como usar o contexto pedagógico
+O contexto acima governa a FORMA do ensino: sequência didática, tipo de atividade, exemplo e recurso, forma de avaliação e formato da aula. O QUE se ensina vem dos objetivos do curso e dos temas aprovados na curadoria — não troque o assunto do curso por temas de metodologia, didática, avaliação ou formação docente por causa deste contexto.
 ```
 
 ---
@@ -232,13 +282,16 @@ Forneça: conceitos-chave e terminologia correta, versões e ferramentas atuais,
 {{metodologia}}
 
 {{bnccContext}}
+
+## Como usar o contexto pedagógico
+O contexto acima governa a FORMA do ensino: sequência didática, tipo de atividade, exemplo e recurso, forma de avaliação e formato da aula. O QUE se ensina vem dos objetivos do curso e dos temas aprovados na curadoria — não troque o assunto do curso por temas de metodologia, didática, avaliação ou formação docente por causa deste contexto.
 ```
 
 ## Etapa 2.5 — Curadoria de temas
 
 ### Prompt `extrairTopicosSkill`
 
-**Aplica-se a:** Curadoria de temas (Etapa 2.5) — extrai de uma consulta de pesquisa os tópicos relevantes para o curso, com descrição, evidência e URL da fonte.
+**Aplica-se a:** Curadoria de temas (Etapa 2.5) — extrai de uma consulta de pesquisa os tópicos relevantes para o curso, com descrição, evidência, URL da fonte e `eixo` (`conteudo` = o que o aluno aprende; `didatica` = como ensinar). Tópico de didática é marcado, nunca descartado: a consolidação precisa dele para fundir sinônimos, e esconder a decisão do usuário seria pior do que exibi-la desmarcada.
 
 **Usado em:** `GET /api/curadoria/extrair`, `GET /api/curadoria/pesquisa-complementar`
 
@@ -255,11 +308,22 @@ Você é especialista em design instrucional e curadoria de conteúdo educaciona
 ```text
 Analise o resultado da consulta "{{pesquisa_id}}" e extraia os tópicos relevantes para o curso "{{nome}}" (nível: {{nivel}}).
 
+Objetivos declarados do curso — é deles que vem o CONTEÚDO a ensinar:
+{{objetivos}}
+
+Esta consulta é de eixo "{{eixo}}" (conteudo = o assunto que o curso ensina; didatica = como ensiná-lo).
+
 Para cada tópico encontrado, informe:
 - nome: nome conciso do tópico
 - descricao: o que é e por que é relevante para o curso (1-2 frases)
 - evidencia: trecho ou dado da pesquisa que evidencia sua relevância
 - url_fonte: URL de onde veio a evidência (ou "" se não disponível)
+- eixo: "conteudo" quando o tópico é algo que o ALUNO aprende a entender ou fazer; "didatica" quando trata de COMO ENSINAR (metodologia, didática, avaliação, design instrucional, engajamento, formação docente)
+
+Regras do eixo:
+- Marque, não descarte: tópico de didática continua na lista, com eixo "didatica".
+- Se os objetivos do curso tratarem de ensino (didática, metodologia, formação de professores), então tópicos sobre ensino SÃO o conteúdo do curso e recebem eixo "conteudo".
+- Extraia apenas o que está no resultado abaixo. Não complete com conhecimento próprio e não invente fonte: sem URL na pesquisa, url_fonte é "".
 
 Resultado da consulta:
 {{conteudo_pesquisa}}
@@ -271,7 +335,7 @@ Responda com JSON: { "pesquisa_id": "{{pesquisa_id}}", "topicos": [...] }
 
 ### Prompt `consolidarCatalogoSkill`
 
-**Aplica-se a:** Curadoria de temas (Etapa 2.5) — consolida os tópicos de todas as consultas num catálogo único. Temas citados nos objetivos do curso entram obrigatoriamente.
+**Aplica-se a:** Curadoria de temas (Etapa 2.5) — consolida os tópicos de todas as consultas num catálogo único. Temas citados nos objetivos do curso entram obrigatoriamente, e sempre sugeridos: são a declaração do que o curso ensina. A `frequencia` conta apenas as consultas de eixo `conteudo`, e tema de didática entra desmarcado — antes, duas consultas que pedem didática por construção bastavam para um tema de "como ensinar" ultrapassar o corte e chegar pré-marcado na tela.
 
 **Usado em:** `GET /api/curadoria/consolidar`
 
@@ -290,23 +354,28 @@ Consolide os tópicos extraídos de 1 consultas de pesquisa em um catálogo de t
 
 IMPORTANTE: O usuário quer incluir tópicos dos seguintes níveis de dificuldade: {{niveis_selecionados}}. Inclua no catálogo todos os tópicos relevantes para esses níveis, mesmo que o nível do curso seja diferente. Se o objetivo do curso mencionar um tema de nível superior (ex: APIs REST em um curso básico), inclua-o e classifique-o corretamente com o nível que melhor o descreve.
 
+Cada consulta tem um EIXO: "conteudo" (o assunto que o curso ensina) ou "didatica" (como ensiná-lo). Consultas de conteúdo nesta pesquisa: 1.
+
 Para cada tema no catálogo:
 - id: identificador único (ex: "T01", "T02")
 - tema: nome canônico do tema
 - sinonimos: outros nomes encontrados para o mesmo conceito
 - fontes: lista de pesquisa_ids onde apareceu
-- frequencia: fração de consultas em que apareceu (0.0 a 1.0)
+- frequencia: fração das 1 consultas de EIXO CONTEUDO em que o tema apareceu (0.0 a 1.0). As consultas de didática NÃO entram no denominador; tema citado apenas em consultas de didática recebe frequencia 0
 - nivel: "basico", "intermediario" ou "avancado" — classifique pelo nível intrínseco do tema
-- sugerido: true se frequencia >= 0.4 ou for conceito fundamental para os objetivos do curso
-- justificativa: por que este tema é relevante para o curso (1-2 frases)
-- origem: "pesquisa"
+- eixo: "conteudo" se o tema é algo que o aluno aprende; "didatica" se trata de como ensinar (metodologia, didática, avaliação, design instrucional, formação docente)
+- sugerido: aplique estas três regras, NESTA ORDEM:
+    1. tema citado nos objetivos do curso → sempre true;
+    2. senão, tema de eixo "conteudo" com frequencia >= 0.4 → true;
+    3. senão, tema de eixo "didatica" → false (ele continua no catálogo, apenas não vem sugerido, porque não é o assunto do curso)
+- justificativa: por que este tema é relevante para o curso (1-2 frases); para tema de didática não sugerido, diga que ele trata de como ensinar, não do conteúdo
+- origem: "objetivo" se o tema é citado nos objetivos do curso, senão "pesquisa"
 - selecionado: copiar de sugerido (será ajustado pelo usuário)
-
 
 Objetivos declarados do curso:
 {{objetivos}}
 
-REGRA OBRIGATÓRIA: Todo tema, ferramenta ou tecnologia explicitamente mencionado nos objetivos acima DEVE aparecer no catálogo final. Se não foi encontrado nas pesquisas, adicione-o como tema independente com sugerido: true, selecionado: true e origem: "objetivo".
+REGRA OBRIGATÓRIA: Todo tema, ferramenta ou tecnologia explicitamente mencionado nos objetivos acima DEVE aparecer no catálogo final, com sugerido: true, selecionado: true e origem: "objetivo" — tenha ele sido encontrado nas pesquisas ou não, e qualquer que seja sua frequencia. Os objetivos são a declaração do que o curso ensina; a pesquisa só os fundamenta.
 
 Total de consultas: 1
 Tópicos por consulta:
@@ -326,13 +395,13 @@ Tópicos por consulta:
 **Prompt de sistema**
 
 ```text
-Você é especialista em design instrucional para cursos de formação tecnológica. Crie planos de ensino detalhados e coerentes com a ementa do curso. Responda em português. O nível configurado do curso (básico, intermediário ou avançado) é um fator de PESO ALTO na definição de profundidade, vocabulário e complexidade do que você produzir — subordinado apenas à Metodologia Pedagógica definida para o curso.
+Você é especialista em design instrucional para cursos de formação tecnológica. Crie planos de ensino detalhados e coerentes com a ementa do curso. Responda em português. O nível configurado do curso (básico, intermediário ou avançado) é um fator de PESO ALTO na definição de profundidade, vocabulário e complexidade do que você produzir — subordinado, nessa dimensão, apenas à Metodologia Pedagógica definida para o curso, que governa a FORMA do ensino (sequência, atividades, recursos, avaliação e formato da aula). A escolha do ASSUNTO não vem da metodologia: vem dos objetivos do curso e dos temas aprovados na curadoria.
 ```
 
 **Prompt do usuário**
 
 ```text
-Crie um plano de ensino completo para o curso a seguir, MANTENDO COERÊNCIA TOTAL com a ementa abaixo (não contradiga nem amplie o escopo definido nela):
+Crie um plano de ensino completo para o curso a seguir, MANTENDO COERÊNCIA TOTAL com a ementa abaixo, que é a expressão formal dos objetivos do curso (não contradiga nem amplie o escopo definido nela):
 
 Curso: {{nome}}
 Público: {{publico}}
@@ -349,13 +418,13 @@ Referências pesquisadas: veja "Fontes e achados da pesquisa" ao final deste ped
 Ajustes: {{ajustes}}
 
 Inicie o documento com um cabeçalho de identificação em linhas curtas (Curso, Carga horária, Modalidade, Nível), antes das seções do plano.
-Inclua: ementa, objetivos, conteúdo programático dividido em MÓDULOS bem delimitados (nomeie cada módulo), metodologia, recursos, avaliação e bibliografia. Os módulos listados aqui serão a referência oficial usada nas próximas etapas — não introduza, nesta etapa, temas que fujam da ementa.
+Inclua: ementa, objetivos, conteúdo programático dividido em MÓDULOS bem delimitados (nomeie cada módulo), metodologia, recursos, avaliação e bibliografia. Os módulos listados aqui serão a referência oficial usada nas próximas etapas — não introduza, nesta etapa, tema que não venha dos objetivos, dos temas aprovados na curadoria ou da ementa.
 
 ## Temas aprovados para o plano
 Os seguintes temas foram validados pela curadoria e DEVEM aparecer em ao menos um módulo:
 - {{temas_selecionados[0].tema}} (tb.: {{temas_selecionados[0].sinonimos}}) [{{temas_selecionados[0].nivel}}]
 
-Cada tema aprovado deve aparecer em ao menos um módulo do plano de ensino.
+Cada tema aprovado deve aparecer em ao menos um módulo do plano de ensino. Tema aprovado que a ementa não nomeie entra no plano do mesmo modo: o conteúdo do curso vem dos objetivos e dos temas aprovados, e a coerência com a ementa nunca é motivo para excluir um deles.
 
 {{pesquisaBloco}}
 
@@ -363,6 +432,9 @@ Cada tema aprovado deve aparecer em ao menos um módulo do plano de ensino.
 {{metodologia}}
 
 {{bnccContext}}
+
+## Como usar o contexto pedagógico
+O contexto acima governa a FORMA do ensino: sequência didática, tipo de atividade, exemplo e recurso, forma de avaliação e formato da aula. O QUE se ensina vem dos objetivos do curso e dos temas aprovados na curadoria — não troque o assunto do curso por temas de metodologia, didática, avaliação ou formação docente por causa deste contexto.
 ```
 
 ## Etapa 4 — Plano de aulas
@@ -417,7 +489,7 @@ O array "aulas" deve conter exatamente 8 itens, em ordem lógica de progressão 
 **Prompt de sistema**
 
 ```text
-Você é especialista em design instrucional. Crie planos de aula detalhados, engajantes e que respeitem rigorosamente o escopo de cada aula dentro da sequência do curso. Responda em português. O nível configurado do curso (básico, intermediário ou avançado) é um fator de PESO ALTO na definição de profundidade, vocabulário e complexidade do que você produzir — subordinado apenas à Metodologia Pedagógica definida para o curso.
+Você é especialista em design instrucional. Crie planos de aula detalhados, engajantes e que respeitem rigorosamente o escopo de cada aula dentro da sequência do curso. Responda em português. O nível configurado do curso (básico, intermediário ou avançado) é um fator de PESO ALTO na definição de profundidade, vocabulário e complexidade do que você produzir — subordinado, nessa dimensão, apenas à Metodologia Pedagógica definida para o curso, que governa a FORMA do ensino (sequência, atividades, recursos, avaliação e formato da aula). A escolha do ASSUNTO não vem da metodologia: vem dos objetivos do curso e dos temas aprovados na curadoria.
 ```
 
 **Prompt do usuário**
@@ -459,6 +531,9 @@ Extensão: NO MÁXIMO 2700 palavras — este é um limite, não uma sugestão, e
 {{metodologia}}
 
 {{bnccContext}}
+
+## Como usar o contexto pedagógico
+O contexto acima governa a FORMA do ensino: sequência didática, tipo de atividade, exemplo e recurso, forma de avaliação e formato da aula. O QUE se ensina vem dos objetivos do curso e dos temas aprovados na curadoria — não troque o assunto do curso por temas de metodologia, didática, avaliação ou formação docente por causa deste contexto.
 ```
 
 ## Etapa 5 — Conteúdo das aulas
@@ -474,7 +549,7 @@ Extensão: NO MÁXIMO 2700 palavras — este é um limite, não uma sugestão, e
 **Prompt de sistema**
 
 ```text
-Você é um designer instrucional e especialista técnico. Planeje a estrutura de uma aula como uma lista de seções. Responda APENAS com JSON válido, sem texto adicional. O nível configurado do curso (básico, intermediário ou avançado) é um fator de PESO ALTO na definição de profundidade, vocabulário e complexidade do que você produzir — subordinado apenas à Metodologia Pedagógica definida para o curso.
+Você é um designer instrucional e especialista técnico. Planeje a estrutura de uma aula como uma lista de seções. Responda APENAS com JSON válido, sem texto adicional. O nível configurado do curso (básico, intermediário ou avançado) é um fator de PESO ALTO na definição de profundidade, vocabulário e complexidade do que você produzir — subordinado, nessa dimensão, apenas à Metodologia Pedagógica definida para o curso, que governa a FORMA do ensino (sequência, atividades, recursos, avaliação e formato da aula). A escolha do ASSUNTO não vem da metodologia: vem dos objetivos do curso e dos temas aprovados na curadoria.
 ```
 
 **Prompt do usuário**
@@ -520,6 +595,9 @@ Responda SOMENTE com este JSON:
 
 {{bnccContext}}
 
+## Como usar o contexto pedagógico
+O contexto acima governa a FORMA do ensino: sequência didática, tipo de atividade, exemplo e recurso, forma de avaliação e formato da aula. O QUE se ensina vem dos objetivos do curso e dos temas aprovados na curadoria — não troque o assunto do curso por temas de metodologia, didática, avaliação ou formação docente por causa deste contexto.
+
 ## Orientações do Instrutor
 {{orientacoes}}
 
@@ -539,7 +617,7 @@ Nota: Esta é a PRIMEIRA aula do curso — NÃO inclua seção de Quadro Sinóti
 **Prompt de sistema**
 
 ```text
-Você é um especialista técnico e educador, com profundo domínio do conteúdo da área. Produza material técnico robusto, preciso e aprofundado — referência de estudo para o instrutor, não um resumo superficial. Respeite rigorosamente o escopo da aula. Responda em português. O nível configurado do curso (básico, intermediário ou avançado) é um fator de PESO ALTO na definição de profundidade, vocabulário e complexidade do que você produzir — subordinado apenas à Metodologia Pedagógica definida para o curso.
+Você é um especialista técnico e educador, com profundo domínio do conteúdo da área. Produza material técnico robusto, preciso e aprofundado — referência de estudo para o instrutor, não um resumo superficial. Respeite rigorosamente o escopo da aula. Responda em português. O nível configurado do curso (básico, intermediário ou avançado) é um fator de PESO ALTO na definição de profundidade, vocabulário e complexidade do que você produzir — subordinado, nessa dimensão, apenas à Metodologia Pedagógica definida para o curso, que governa a FORMA do ensino (sequência, atividades, recursos, avaliação e formato da aula). A escolha do ASSUNTO não vem da metodologia: vem dos objetivos do curso e dos temas aprovados na curadoria.
 ```
 
 **Prompt do usuário**
@@ -585,6 +663,9 @@ ESCOPO DESTA CHAMADA: você está redigindo UMA seção de uma aula contínua. A
 
 {{bnccContext}}
 
+## Como usar o contexto pedagógico
+O contexto acima governa a FORMA do ensino: sequência didática, tipo de atividade, exemplo e recurso, forma de avaliação e formato da aula. O QUE se ensina vem dos objetivos do curso e dos temas aprovados na curadoria — não troque o assunto do curso por temas de metodologia, didática, avaliação ou formação docente por causa deste contexto.
+
 ## Orientações do Instrutor
 {{orientacoes}}
 
@@ -621,7 +702,7 @@ EXEMPLOS DESTA SEÇÃO — 1 exemplo:
 **Prompt de sistema**
 
 ```text
-Você é um especialista técnico e educador. Aprofunde uma seção de material didático sem mudar seu escopo. Responda em português. O nível configurado do curso (básico, intermediário ou avançado) é um fator de PESO ALTO na definição de profundidade, vocabulário e complexidade do que você produzir — subordinado apenas à Metodologia Pedagógica definida para o curso.
+Você é um especialista técnico e educador. Aprofunde uma seção de material didático sem mudar seu escopo. Responda em português. O nível configurado do curso (básico, intermediário ou avançado) é um fator de PESO ALTO na definição de profundidade, vocabulário e complexidade do que você produzir — subordinado, nessa dimensão, apenas à Metodologia Pedagógica definida para o curso, que governa a FORMA do ensino (sequência, atividades, recursos, avaliação e formato da aula). A escolha do ASSUNTO não vem da metodologia: vem dos objetivos do curso e dos temas aprovados na curadoria.
 ```
 
 **Prompt do usuário**
@@ -642,6 +723,9 @@ ESCOPO DESTA CHAMADA: você está redigindo UMA seção de uma aula contínua. A
 {{metodologia}}
 
 {{bnccContext}}
+
+## Como usar o contexto pedagógico
+O contexto acima governa a FORMA do ensino: sequência didática, tipo de atividade, exemplo e recurso, forma de avaliação e formato da aula. O QUE se ensina vem dos objetivos do curso e dos temas aprovados na curadoria — não troque o assunto do curso por temas de metodologia, didática, avaliação ou formação docente por causa deste contexto.
 
 ## Orientações do Instrutor
 {{orientacoes}}
@@ -666,7 +750,7 @@ ESCOPO DESTA CHAMADA: você está redigindo UMA seção de uma aula contínua. A
 **Prompt de sistema**
 
 ```text
-Você é um especialista técnico e educador, com profundo domínio do conteúdo da área. Produza material técnico robusto, preciso e aprofundado — referência de estudo para o instrutor, não um resumo superficial. Respeite rigorosamente o escopo da aula. Responda em português. O nível configurado do curso (básico, intermediário ou avançado) é um fator de PESO ALTO na definição de profundidade, vocabulário e complexidade do que você produzir — subordinado apenas à Metodologia Pedagógica definida para o curso.
+Você é um especialista técnico e educador, com profundo domínio do conteúdo da área. Produza material técnico robusto, preciso e aprofundado — referência de estudo para o instrutor, não um resumo superficial. Respeite rigorosamente o escopo da aula. Responda em português. O nível configurado do curso (básico, intermediário ou avançado) é um fator de PESO ALTO na definição de profundidade, vocabulário e complexidade do que você produzir — subordinado, nessa dimensão, apenas à Metodologia Pedagógica definida para o curso, que governa a FORMA do ensino (sequência, atividades, recursos, avaliação e formato da aula). A escolha do ASSUNTO não vem da metodologia: vem dos objetivos do curso e dos temas aprovados na curadoria.
 ```
 
 **Prompt do usuário**
@@ -705,6 +789,9 @@ Para CADA objetivo listado, produza individualmente: fundamentação técnica ap
 {{metodologia}}
 
 {{bnccContext}}
+
+## Como usar o contexto pedagógico
+O contexto acima governa a FORMA do ensino: sequência didática, tipo de atividade, exemplo e recurso, forma de avaliação e formato da aula. O QUE se ensina vem dos objetivos do curso e dos temas aprovados na curadoria — não troque o assunto do curso por temas de metodologia, didática, avaliação ou formação docente por causa deste contexto.
 
 ## Orientações do Instrutor
 {{orientacoes}}
@@ -758,6 +845,9 @@ Nível declarado do curso: {{config.nivel}}
 
 
 {{bnccContext}}
+
+## Como usar o contexto pedagógico
+O contexto acima governa a FORMA do ensino: sequência didática, tipo de atividade, exemplo e recurso, forma de avaliação e formato da aula. O QUE se ensina vem dos objetivos do curso e dos temas aprovados na curadoria — não troque o assunto do curso por temas de metodologia, didática, avaliação ou formação docente por causa deste contexto.
 
 
 {{pesquisaBloco}}
@@ -848,6 +938,9 @@ Público: {{config.publico}}
 {{ementa}}
 
 {{bnccContext}}
+
+## Como usar o contexto pedagógico
+O contexto acima governa a FORMA do ensino: sequência didática, tipo de atividade, exemplo e recurso, forma de avaliação e formato da aula. O QUE se ensina vem dos objetivos do curso e dos temas aprovados na curadoria — não troque o assunto do curso por temas de metodologia, didática, avaliação ou formação docente por causa deste contexto.
 
 
 
@@ -949,6 +1042,9 @@ Regras do patch:
 
 {{bnccContext}}
 
+## Como usar o contexto pedagógico
+O contexto acima governa a FORMA do ensino: sequência didática, tipo de atividade, exemplo e recurso, forma de avaliação e formato da aula. O QUE se ensina vem dos objetivos do curso e dos temas aprovados na curadoria — não troque o assunto do curso por temas de metodologia, didática, avaliação ou formação docente por causa deste contexto.
+
 Ao final da resposta (depois do(s) bloco(s) <<<SECAO:>>>, fora deles), adicione obrigatoriamente a seguinte seção:
 
 ### Melhorias Aplicadas
@@ -1017,7 +1113,7 @@ Seções alteradas nesta versão (foco da comparação; o restante é idêntico)
 **Prompt de sistema**
 
 ```text
-Você é especialista em design instrucional. Atualize planos de aula para refletir o conteúdo efetivamente ministrado, sem jamais alterar objetivos, título ou escopo da aula. Responda em português. O nível configurado do curso (básico, intermediário ou avançado) é um fator de PESO ALTO na definição de profundidade, vocabulário e complexidade do que você produzir — subordinado apenas à Metodologia Pedagógica definida para o curso.
+Você é especialista em design instrucional. Atualize planos de aula para refletir o conteúdo efetivamente ministrado, sem jamais alterar objetivos, título ou escopo da aula. Responda em português. O nível configurado do curso (básico, intermediário ou avançado) é um fator de PESO ALTO na definição de profundidade, vocabulário e complexidade do que você produzir — subordinado, nessa dimensão, apenas à Metodologia Pedagógica definida para o curso, que governa a FORMA do ensino (sequência, atividades, recursos, avaliação e formato da aula). A escolha do ASSUNTO não vem da metodologia: vem dos objetivos do curso e dos temas aprovados na curadoria.
 ```
 
 **Prompt do usuário**
@@ -1051,6 +1147,9 @@ REGRAS DE SAÍDA:
 {{metodologia}}
 
 {{bnccContext}}
+
+## Como usar o contexto pedagógico
+O contexto acima governa a FORMA do ensino: sequência didática, tipo de atividade, exemplo e recurso, forma de avaliação e formato da aula. O QUE se ensina vem dos objetivos do curso e dos temas aprovados na curadoria — não troque o assunto do curso por temas de metodologia, didática, avaliação ou formação docente por causa deste contexto.
 ```
 
 ## Etapa 7 — Qualidade pedagógica e PPC
@@ -1084,6 +1183,9 @@ Proporção teórico/prático: {{config.proporcaoTeoricoPratico}}
 
 ## Alinhamento BNCC — {{BNCC.NIVEL}}
 - [{{bncc.itens[0].codigo}}] {{bncc.itens[0].descricao}}
+
+## Como usar o contexto pedagógico
+O contexto acima governa a FORMA do ensino: sequência didática, tipo de atividade, exemplo e recurso, forma de avaliação e formato da aula. O QUE se ensina vem dos objetivos do curso e dos temas aprovados na curadoria — não troque o assunto do curso por temas de metodologia, didática, avaliação ou formação docente por causa deste contexto.
 
 ## Ementa
 {{ementa}}
@@ -1243,6 +1345,9 @@ Plano de ensino: {{planoEnsino}}
 ## Alinhamento BNCC — {{BNCC.NIVEL}}
 - [{{bncc.itens[0].codigo}}] {{bncc.itens[0].descricao}}
 
+## Como usar o contexto pedagógico
+O contexto acima governa a FORMA do ensino: sequência didática, tipo de atividade, exemplo e recurso, forma de avaliação e formato da aula. O QUE se ensina vem dos objetivos do curso e dos temas aprovados na curadoria — não troque o assunto do curso por temas de metodologia, didática, avaliação ou formação docente por causa deste contexto.
+
 Organize em:
 1. **Competências Gerais** (atitudes e valores)
 2. **Competências Técnicas** (saber fazer)
@@ -1347,6 +1452,9 @@ Pré-requisitos: {{config.preRequisitos}}
 Proporção teórico/prático: {{config.proporcaoTeoricoPratico}}
 ## Alinhamento BNCC — {{BNCC.NIVEL}}
 - [{{bncc.itens[0].codigo}}] {{bncc.itens[0].descricao}}
+
+## Como usar o contexto pedagógico
+O contexto acima governa a FORMA do ensino: sequência didática, tipo de atividade, exemplo e recurso, forma de avaliação e formato da aula. O QUE se ensina vem dos objetivos do curso e dos temas aprovados na curadoria — não troque o assunto do curso por temas de metodologia, didática, avaliação ou formação docente por causa deste contexto.
 
 ## Conteúdo Gerado (use para as seções do PPC)
 EMENTA: {{ementa}}

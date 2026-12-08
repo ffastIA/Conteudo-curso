@@ -179,6 +179,11 @@ describe('cache da pesquisa geral (GET /api/search)', () => {
   });
 });
 
+// Este describe também guarda o `semCalibracao` da leitura dos temas dos objetivos:
+// a Etapa 2 faz essa chamada ao modelo de economia mesmo quando TODAS as buscas vêm
+// do cache. Se ela calibrasse, uma rodada inteiramente servida pelo cache deixaria só
+// ela na amostra e ensinaria ao estimador que a etapa custa quase nada (o fator caía
+// de 3 para 2,1 numa única rodada).
 describe('acerto de cache não consome orçamento nem calibra', () => {
   test('o gasto do projeto não aumenta e o fator de calibração não muda no acerto', async () => {
     process.env.ORCAMENTO_MAX_USD = '50';
@@ -281,8 +286,12 @@ describe('tokens em cache da OpenAI nas chamadas', () => {
     await sse(ag, '/api/search?semCache=1');
     const log = json('geracao_log.json').filter(r => r.tokens);
     expect(log.length).toBeGreaterThan(0);
-    for (const r of log) {
-      expect(r.tokens.entradaEmCache).toBe(8_000);
+    for (const r of log) expect(r.tokens.entradaEmCache).toBe(8_000);
+    // O preço é por modelo: a Etapa 2 busca com gpt-4o e, antes das buscas, lê os
+    // temas dos objetivos com o modelo de economia (bem mais barato).
+    const buscas = log.filter(r => r.modelo === 'gpt-4o');
+    expect(buscas.length).toBeGreaterThan(0);
+    for (const r of buscas) {
       // gpt-4o: 2.000 × 2,50 + 8.000 × 1,25 + 1.000 × 10 (por milhão) + tarifa da busca por chamada
       const tokens = (2_000 * 2.5 + 8_000 * 1.25 + 1_000 * 10) / 1_000_000;
       expect(r.custoUsd).toBeGreaterThanOrEqual(tokens - 1e-9);

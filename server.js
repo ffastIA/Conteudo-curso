@@ -239,7 +239,8 @@ const governanca = orcamento.criarGovernanca({
  * @param {('chat'|'responses')} tipo - `chat.completions` ou Responses API (pesquisa web).
  * @param {Object} params - Parâmetros da chamada (modelo, mensagens, `stream`…).
  * @param {Object} [options] - Opções do SDK (ex.: `signal`).
- * @param {Object} [meta={}] - `nome` da generation (`etapa.acao`), `aula`, `tarifaUsd` etc.
+ * @param {Object} [meta={}] - `nome` da generation (`etapa.acao`), `aula`, `tarifaUsd`,
+ *   `semCalibracao` (a chamada entra no gasto mas não calibra a etapa) etc.
  * @returns {Promise<Object|AsyncIterable<Object>>} A resposta ou o stream (envolvido para medir o uso).
  * @throws {Error} Erros da API ou da governança (pausa por orçamento, disjuntor).
  */
@@ -281,7 +282,8 @@ async function chamarOpenAI(tipo, params, options, meta = {}) {
     if (resumo) registrarGeracaoLog(ctx, resumo);
     if (sess) {
       governanca.depois(sess, ctx.etapa, reserva, {
-        modelo: params?.model, custoUsd: resumo?.custoUsd, usage: r.usage, tarifaUsd: resumo?.tarifaUsd, buscasWeb: r.buscasWeb, erro: !!r.erro
+        modelo: params?.model, custoUsd: resumo?.custoUsd, usage: r.usage, tarifaUsd: resumo?.tarifaUsd, buscasWeb: r.buscasWeb, erro: !!r.erro,
+        semCalibracao: !!meta.semCalibracao
       });
       try {
         observabilidade.definirMetadadoTrace('perfil', governanca.perfil(sess).id);
@@ -2682,6 +2684,60 @@ app.get('/api/aulas', (req, res) => {
 // NÃO grava nada; o fallback para o conhecimento do modelo só roda por decisão
 // explícita do usuário (`?semBusca=1`) e grava o texto com selo, status
 // 'sem_web' e fonte 'modelo_sem_busca'.
+/**
+ * Temas de CONTEÚDO declarados nos objetivos do curso, com a checagem de coerência
+ * de `nome` e `publico` — uma única chamada ao modelo de economia
+ * ({@link skills.temasDosObjetivosSkill}).
+ *
+ * É daqui que sai o assunto das consultas da Etapa 2: antes ele vinha do nome do
+ * curso, e um nome que não descreve o conteúdo fazia o corpus inteiro sair de
+ * outro assunto. O resultado fica na sessão, com chave nos três campos de
+ * entrada, para que a etapa seguinte não pague a chamada de novo. Falha nunca
+ * bloqueia: devolve lista vazia e a pesquisa segue como antes desta mudança.
+ * @param {Object} sess - Sessão (usa `config.objetivos`, `config.nome`, `config.publico`).
+ * @param {?Object} [client] - Contexto de aborto do cliente SSE.
+ * @returns {Promise<Object>} `{ chave, assunto, temas: string[],
+ *   divergencias: Array<{campo, texto, motivo}>, falhou? }` — `chave` identifica os
+ *   três campos de entrada, para a sessão lembrar a confirmação do usuário.
+ * @example
+ * const { temas } = await lerTemasDosObjetivos(sess);
+ * skills.planejarConsultasPesquisa({ ...curso, temasObjetivos: temas });
+ */
+async function lerTemasDosObjetivos(sess, client = null) {
+  const objetivos = String(sess.config?.objetivos || '').trim();
+  const nome = String(sess.config?.nome || '');
+  const publico = String(sess.config?.publico || '');
+  const chave = `${objetivos}||${nome}||${publico}`;
+  const vazio = { chave, assunto: '', temas: [], divergencias: [] };
+  if (!objetivos) return vazio;
+  if (sess.temasObjetivos?.chave === chave) return sess.temasObjetivos;
+
+  const sk = skills.temasDosObjetivosSkill({ objetivos, nome, publico });
+  try {
+    const completion = await chamarOpenAI('chat', {
+      model: sk.model,
+      response_format: sk.response_format,
+      messages: [{ role: 'system', content: sk.system }, { role: 'user', content: sk.user }]
+    }, { signal: client?.signal }, { nome: 'pesquisa.temas-objetivos', semCalibracao: true });
+    addUsage(completion.usage, sess);
+    const parsed = JSON.parse(completion.choices[0]?.message?.content || '{}');
+    const info = {
+      chave,
+      assunto: String(parsed.assunto || '').trim(),
+      temas: skills.limitarTemasObjetivos(parsed.temas),
+      divergencias: (Array.isArray(parsed.divergencias) ? parsed.divergencias : [])
+        .filter(d => d && (d.campo === 'nome' || d.campo === 'publico'))
+        .map(d => ({ campo: d.campo, texto: String(d.texto || ''), motivo: String(d.motivo || '') }))
+    };
+    sess.temasObjetivos = info;
+    return info;
+  } catch (err) {
+    // Falha própria não para a etapa: sem temas, o planejamento volta ao de antes.
+    logger.warn('[pesquisa] Falha ao ler os temas dos objetivos:', err.message);
+    return { ...vazio, falhou: true };
+  }
+}
+
 app.get('/api/search', async (req, res) => {
   const sess = getSession(req, res);
   sseHeaders(res);
@@ -2732,9 +2788,27 @@ app.get('/api/search', async (req, res) => {
       };
     } else {
       const ano = new Date().getFullYear();
+      // Antes de gastar busca alguma: os temas de conteúdo dos objetivos (de onde
+      // sai o assunto das consultas) e a checagem de coerência de nome e público.
+      send(res, { type: 'progress', message: 'Lendo os temas dos objetivos...' });
+      const temasInfo = await lerTemasDosObjetivos(sess, client);
+      if (client.disconnected) return;
+      if (req.query.confirmarDivergencia === '1') sess.divergenciaConfirmada = temasInfo.chave;
+      // Campo de identificação que descreve outro assunto gera um corpus inteiro
+      // fora do curso, e o erro é silencioso: a tela mostra temas plausíveis, com
+      // fontes reais. Por isso o aviso vem ANTES das buscas, não depois.
+      if (temasInfo.divergencias.length && sess.divergenciaConfirmada !== temasInfo.chave) {
+        send(res, {
+          type: 'divergencia',
+          assunto: temasInfo.assunto,
+          campos: temasInfo.divergencias,
+          message: 'Os campos de identificação do curso não descrevem o assunto dos objetivos.'
+        });
+        return;
+      }
       // O perfil de custo define quantas consultas planejadas entram (Econômico 2, Padrão 4, Premium 5);
       // a consulta extra de referências educacionais (BNCC ativa) não conta no limite.
-      const consultasPlanejadas = skills.planejarConsultasPesquisa({ nome, nivel, publico, topicos, objetivos: sess.config.objetivos, bnccAtivo: !!sess.bncc?.ativo, ano });
+      const consultasPlanejadas = skills.planejarConsultasPesquisa({ nome, nivel, publico, topicos, objetivos: sess.config.objetivos, temasObjetivos: temasInfo.temas, bnccAtivo: !!sess.bncc?.ativo, ano });
       const limiteConsultas = (governanca.perfil(sess).consultasPesquisa || consultasPlanejadas.length) + (sess.bncc?.ativo ? 1 : 0);
       const consultas = consultasPlanejadas.slice(0, Math.max(1, limiteConsultas));
       const fontes = [];
@@ -2795,7 +2869,7 @@ app.get('/api/search', async (req, res) => {
           continue;
         }
         secoes.push(`## ${consulta.titulo}\n\n${texto}`);
-        achados.push({ tema: consulta.titulo, resumo: texto, fonteIds: [...fonteIds] });
+        achados.push({ tema: consulta.titulo, consultaId: consulta.id, eixo: consulta.eixo || 'conteudo', resumo: texto, fonteIds: [...fonteIds] });
       }
       if (client.disconnected) return;
 
@@ -2887,10 +2961,22 @@ app.get('/api/curadoria/extrair', async (req, res) => {
         const idx = achados.indexOf(achado);
         // task 2.4 — progress por consulta
         send(res, { type: 'progress', message: `Extraindo tópicos da consulta ${idx + 1} de ${achados.length}...` });
+        const pesquisa_id = achado.consultaId || `c${idx + 1}`;
+        // O achado grava o texto da pesquisa em `resumo`. Lendo `achado.texto`,
+        // que não existe, o prompt ia VAZIO e o modelo inventava os tópicos a
+        // partir do nome do curso e da própria persona — era daí que vinham
+        // tópicos de outro assunto e URLs de exemplo no catálogo.
+        const conteudo = String(achado.resumo || achado.texto || '').trim();
+        if (!conteudo) {
+          send(res, { type: 'progress', message: `⚠️ Consulta ${pesquisa_id} sem texto de pesquisa — nada a extrair.` });
+          return { pesquisa_id, eixo: achado.eixo || 'conteudo', topicos: [] };
+        }
         const sk = skills.extrairTopicosSkill({
-          pesquisa_id: achado.consultaId || `c${idx + 1}`,
-          conteudo_pesquisa: achado.texto || '',
-          nome, nivel
+          pesquisa_id,
+          conteudo_pesquisa: conteudo,
+          nome, nivel,
+          objetivos: sess.config.objetivos,
+          eixo: achado.eixo || 'conteudo'
         });
         const completion = await chamarOpenAI('chat', {
           model: sk.model,
@@ -2902,7 +2988,10 @@ app.get('/api/curadoria/extrair', async (req, res) => {
         }, { signal: client.signal }, { nome: 'curadoria.extrair' });
         addUsage(completion.usage, sess);
         const parsed = JSON.parse(completion.choices[0].message.content);
-        return parsed;
+        // O id e o eixo são da CONSULTA, não do que o modelo devolveu: são dados
+        // que a rota já sabe, e é por eles que o catálogo rastreia a fonte de cada
+        // tema e calcula a frequência sobre as consultas de conteúdo.
+        return { ...parsed, pesquisa_id, eixo: achado.eixo || 'conteudo' };
       }));
       topicosPorPesquisa.push(...resultados);
       totalTopicos += resultados.reduce((s, r) => s + (r.topicos?.length || 0), 0);
@@ -2910,31 +2999,53 @@ app.get('/api/curadoria/extrair', async (req, res) => {
 
     if (client.disconnected) return;
 
-    // Consulta web extra para tópicos mencionados nos objetivos do curso
+    // Consultas web dos temas declarados nos objetivos: uma por tema, eixo
+    // `conteudo`. Sem temas extraídos (falha da leitura), mantém a consulta única
+    // com o texto integral — o comportamento anterior a esta mudança.
     if (sess.config.objetivos && String(sess.config.objetivos).trim() && !client.disconnected) {
-      send(res, { type: 'progress', message: 'Pesquisando temas dos objetivos na web...' });
       const { publico, modalidade } = sess.config;
       const ano = new Date().getFullYear();
-      const consultaObj = {
-        id: 'c_obj',
-        titulo: 'Tópicos dos objetivos do curso',
-        foco: `Pesquise especificamente os seguintes tópicos citados nos objetivos do curso: ` +
-              `${String(sess.config.objetivos).trim()}. Forneça fundamentos, ferramentas, ` +
-              `exemplos práticos e referências para cada tema mencionado.`
-      };
-      const skObj = skills.pesquisaWebSkill({ nome, nivel, publico, modalidade, consulta: consultaObj, ano });
-      let textoObj = '';
-      try {
-        const compObj = await executarPesquisaWeb(skObj, { clientCtx: client });
-        addUsage(compObj.usage, sess);
-        textoObj = (compObj.choices[0]?.message?.content || '').trim();
-      } catch (err) {
+      const { temas } = await lerTemasDosObjetivos(sess, client);
+      if (client.disconnected) return;
+      const consultasObj = temas.length
+        ? temas.map((tema, n) => ({
+          id: `c_obj${n + 1}`,
+          titulo: `Tópicos dos objetivos: ${tema}`,
+          eixo: 'conteudo',
+          foco: `Pesquise o tema "${tema}", citado nos objetivos do curso: fundamentos, ` +
+            `ferramentas, exemplos práticos de aplicação e referências.`
+        }))
+        : [{
+          id: 'c_obj',
+          titulo: 'Tópicos dos objetivos do curso',
+          eixo: 'conteudo',
+          foco: `Pesquise especificamente os seguintes tópicos citados nos objetivos do curso: ` +
+            `${String(sess.config.objetivos).trim()}. Forneça fundamentos, ferramentas, ` +
+            `exemplos práticos e referências para cada tema mencionado.`
+        }];
+
+      for (const consultaObj of consultasObj) {
         if (client.disconnected) return;
-        logger.warn('[curadoria] Falha ao pesquisar objetivos:', err.message);
-      }
-      if (textoObj && !client.disconnected) {
-        send(res, { type: 'progress', message: 'Extraindo tópicos dos objetivos...' });
-        const skExtr = skills.extrairTopicosSkill({ pesquisa_id: 'c_obj', conteudo_pesquisa: textoObj, nome, nivel });
+        send(res, { type: 'progress', message: `Pesquisando na web: ${consultaObj.titulo}...` });
+        const skObj = skills.pesquisaWebSkill({ nome, nivel, publico, modalidade, consulta: consultaObj, ano });
+        let textoObj = '';
+        try {
+          const compObj = await executarPesquisaWeb(skObj, { clientCtx: client });
+          addUsage(compObj.usage, sess);
+          textoObj = (compObj.choices[0]?.message?.content || '').trim();
+        } catch (err) {
+          if (client.disconnected) return;
+          logger.warn('[curadoria] Falha ao pesquisar objetivos:', err.message);
+        }
+        if (!textoObj || client.disconnected) continue;
+        send(res, { type: 'progress', message: `Extraindo tópicos de ${consultaObj.id}...` });
+        const skExtr = skills.extrairTopicosSkill({
+          pesquisa_id: consultaObj.id,
+          conteudo_pesquisa: textoObj,
+          nome, nivel,
+          objetivos: sess.config.objetivos,
+          eixo: 'conteudo'
+        });
         try {
           const compExtr = await chamarOpenAI('chat', {
             model: skExtr.model,
@@ -2943,7 +3054,7 @@ app.get('/api/curadoria/extrair', async (req, res) => {
           }, { signal: client.signal }, { nome: 'curadoria.extrair.objetivo' });
           addUsage(compExtr.usage, sess);
           const parsedObj = JSON.parse(compExtr.choices[0].message.content);
-          topicosPorPesquisa.push(parsedObj);
+          topicosPorPesquisa.push({ ...parsedObj, pesquisa_id: consultaObj.id, eixo: 'conteudo' });
           totalTopicos += parsedObj.topicos?.length || 0;
         } catch (err) {
           if (client.disconnected) return;
@@ -2994,8 +3105,11 @@ app.get('/api/curadoria/consolidar', async (req, res) => {
 
     const topicosPorPesquisa = JSON.parse(fs.readFileSync(topicosPath, 'utf-8'));
 
-    // task 3.2 — consolidar
-    const sk = skills.consolidarCatalogoSkill({ topicos_por_pesquisa: topicosPorPesquisa, nome, nivel, niveis_selecionados, objetivos: sess.config.objetivos });
+    // task 3.2 — consolidar. O denominador da frequência é o número de consultas
+    // de eixo `conteudo`: as de didática não perguntaram sobre o assunto do curso.
+    const totalConsultasConteudo = topicosPorPesquisa
+      .filter(e => (e?.eixo || 'conteudo') === 'conteudo').length;
+    const sk = skills.consolidarCatalogoSkill({ topicos_por_pesquisa: topicosPorPesquisa, nome, nivel, niveis_selecionados, objetivos: sess.config.objetivos, totalConsultasConteudo });
     const completion = await chamarOpenAI('chat', {
       model: sk.model,
       response_format: sk.response_format,
@@ -3010,9 +3124,18 @@ app.get('/api/curadoria/consolidar', async (req, res) => {
 
     const catalogo = JSON.parse(completion.choices[0].message.content);
 
-    // task 3.3 — selecionado: sugerido E nível dentro dos marcados pelo usuário
+    // task 3.3 — selecionado: sugerido E nível dentro dos marcados pelo usuário.
+    // Exceção: tema declarado nos objetivos entra marcado mesmo fora desses níveis
+    // — foi o usuário que declarou o escopo do curso, e o filtro de nível não pode
+    // descartar o que ele próprio pediu.
     for (const tema of (catalogo.temas || [])) {
-      tema.selecionado = !!tema.sugerido && niveis_selecionados.includes(tema.nivel);
+      if (!tema.eixo) tema.eixo = 'conteudo';
+      if (tema.origem === 'objetivo') {
+        tema.sugerido = true;
+        tema.selecionado = true;
+      } else {
+        tema.selecionado = !!tema.sugerido && niveis_selecionados.includes(tema.nivel);
+      }
     }
 
     // persiste quais níveis foram usados nesta geração

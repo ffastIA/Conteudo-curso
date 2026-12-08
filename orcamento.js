@@ -749,8 +749,12 @@ function criarGovernanca({
    * @param {number} [resultado.tarifaUsd=0] - Cobrança fixa por chamada.
    * @param {number} [resultado.buscasWeb=0]
    * @param {boolean} [resultado.erro=false] - A chamada falhou (não zera a contagem de erros seguidos).
+   * @param {boolean} [resultado.semCalibracao=false] - A chamada entra no gasto, mas NÃO
+   *   calibra a estimativa da etapa. Para chamada auxiliar, de custo desprezível diante do
+   *   da etapa: calibrar por ela ensinaria ao estimador que a etapa é barata (uma Etapa 2
+   *   toda servida pelo cache deixaria só a auxiliar na amostra).
    */
-  function depois(sess, etapa, reserva, { modelo, custoUsd, usage, tarifaUsd = 0, buscasWeb = 0, erro = false } = {}) {
+  function depois(sess, etapa, reserva, { modelo, custoUsd, usage, tarifaUsd = 0, buscasWeb = 0, erro = false, semCalibracao = false } = {}) {
     if (reserva?.token) liberar(reserva.token);
     const ok = typeof custoUsd === 'number' && custoUsd >= 0 && !Number.isNaN(custoUsd);
     const temConsumo = !!modelo && !!usage && typeof usage === 'object';
@@ -759,7 +763,7 @@ function criarGovernanca({
     if (ok) {
       const tetos = tetosDe(sess);
       if (tetos.dia !== null) somarDiario(custoUsd);
-      contabilizar(sess, etapa, { modelo, custoUsd, usage, base: reserva?.base || 0, tarifaUsd });
+      contabilizar(sess, etapa, { modelo, custoUsd, usage, base: semCalibracao ? 0 : (reserva?.base || 0), tarifaUsd });
       verificarAlertas(sess, etapa);
       gravarUso(sess);
     }

@@ -356,7 +356,7 @@ function mostrarCustoEtapa(panel, msg) {
  *   com quedas espaçadas não esgote o teto.
  * @returns {EventSource}
  */
-function streamSSE(url, { logPanel, resultEl, onSite, onDone, onError, onRetomar, aoReconectar, tentativaAtual = 0 }) {
+function streamSSE(url, { logPanel, resultEl, onSite, onDone, onError, onDivergencia, onRetomar, aoReconectar, tentativaAtual = 0 }) {
   const resultArea = document.getElementById(resultEl);
   resultArea.innerHTML = '';
   resultArea.classList.add('active');
@@ -415,6 +415,17 @@ function streamSSE(url, { logPanel, resultEl, onSite, onDone, onError, onRetomar
       es.close();
       refreshTokenCounter();
       if (onDone) onDone(fullText, msg);
+    } else if (msg.type === 'divergencia') {
+      // A etapa parou ANTES de gastar as buscas: nome ou público-alvo descrevem
+      // assunto diverso dos objetivos. Não é erro nem conclusão — é decisão do
+      // usuário, e o stream fecha aqui (sem reconexão automática).
+      encerrado = true;
+      cancelScheduledRender();
+      clearSpinner(logPanel);
+      warnLog(logPanel, msg.message || 'Os campos de identificação não descrevem o assunto dos objetivos.');
+      es.close();
+      refreshTokenCounter();
+      if (onDivergencia) onDivergencia(msg);
     } else if (msg.type === 'warning') {
       warnLog(logPanel, msg.text);
     } else if (['alerta_orcamento', 'perfil_alterado', 'pausado_orcamento', 'disjuntor'].includes(msg.type)) {
@@ -696,8 +707,10 @@ document.getElementById('btnSalvarMetodologia').addEventListener('click', async 
  * @param {Object} [opcoes]
  * @param {boolean} [opcoes.semBusca=false] - Usa a pesquisa sem web (só por decisão do usuário,
  *   após falha da busca; o resultado fica rotulado).
+ * @param {boolean} [opcoes.confirmarDivergencia=false] - O usuário viu o aviso de que nome ou
+ *   público-alvo descrevem outro assunto e mandou pesquisar assim mesmo.
  */
-function executarPesquisa({ semBusca = false } = {}) {
+function executarPesquisa({ semBusca = false, confirmarDivergencia = false } = {}) {
   const topicos = encodeURIComponent(document.getElementById('topicos').value.trim());
   const limite = document.getElementById('limite').value || 3;
 
@@ -707,11 +720,13 @@ function executarPesquisa({ semBusca = false } = {}) {
   document.getElementById('sitesList').innerHTML = '';
   document.getElementById('searchActions').style.display = 'none';
   document.getElementById('searchFalhaAcoes')?.remove();
+  document.getElementById('searchDivergencia')?.remove();
 
   const logPanel = initLog('logSearch');
   document.getElementById('btnSearch').disabled = true;
 
-  const url = `/api/search?topicos=${topicos}&limite=${limite}${semBusca ? '&semBusca=1' : ''}`;
+  const url = `/api/search?topicos=${topicos}&limite=${limite}${semBusca ? '&semBusca=1' : ''}` +
+    `${confirmarDivergencia ? '&confirmarDivergencia=1' : ''}`;
 
   streamSSE(url, {
     logPanel,
@@ -738,6 +753,35 @@ function executarPesquisa({ semBusca = false } = {}) {
       document.getElementById('searchActions').style.display = 'flex';
       document.getElementById('btnSearch').disabled = false;
       markDone(2);
+    },
+    onDivergencia(msg) {
+      document.getElementById('btnSearch').disabled = false;
+      const itens = (msg.campos || []).map(c => {
+        const rotulo = c.campo === 'nome' ? 'Nome do curso' : 'Público-alvo';
+        return `<li><strong>${escHtml(rotulo)}:</strong> "${escHtml(c.texto)}" — ${escHtml(c.motivo)}</li>`;
+      }).join('');
+      const painel = document.createElement('div');
+      painel.id = 'searchDivergencia';
+      painel.style.cssText = 'padding:10px;background:#fff3cd;border:1px solid #ffc107;' +
+        'border-radius:4px;margin-top:8px;font-size:0.9rem';
+      painel.innerHTML =
+        '<p style="margin:0 0 6px"><strong>⚠️ Nenhuma busca foi feita ainda.</strong> ' +
+        'Os campos de identificação do curso não descrevem o assunto dos objetivos.</p>' +
+        (msg.assunto ? `<p style="margin:0 0 6px">Pelos objetivos, o curso trata de: <em>${escHtml(msg.assunto)}</em>.</p>` : '') +
+        `<ul style="margin:0 0 8px;padding-left:18px">${itens}</ul>` +
+        '<p style="margin:0 0 8px">A pesquisa usa os objetivos como assunto. Corrija os campos na ' +
+        'Etapa 1 se estiverem errados — eles aparecem nos documentos gerados.</p>' +
+        '<div class="btn-row" style="justify-content:flex-start">' +
+          '<button class="btn btn-secondary" id="btnDivergenciaConfirmar">✅ Pesquisar assim mesmo</button>' +
+          '<button class="btn btn-secondary" id="btnDivergenciaCorrigir">✏️ Corrigir na Etapa 1</button>' +
+        '</div>';
+      document.getElementById('logSearch').after(painel);
+      document.getElementById('btnDivergenciaConfirmar')
+        .addEventListener('click', () => executarPesquisa({ confirmarDivergencia: true }));
+      document.getElementById('btnDivergenciaCorrigir').addEventListener('click', () => {
+        document.getElementById('step1')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        document.getElementById('nome')?.focus();
+      });
     },
     onError(_mensagem, msg) {
       document.getElementById('btnSearch').disabled = false;
@@ -843,6 +887,19 @@ function executarConsolidacao(niveis, logPanel, btnAtivo) {
  * task 10.3 — renderiza tabela de temas com checkboxes e dropdowns de nível
  * @param {{temas: Object[]}} catalogo - Catálogo consolidado.
  */
+/**
+ * Selo de procedência por valor de `origem` do catálogo. A origem mais forte que um
+ * tema pode ter — ter sido declarado nos objetivos do curso — não tinha selo: o
+ * rótulo só distinguia `complementar`, e um tema dos objetivos aparecia como
+ * "pesquisa", escondendo do usuário a informação mais útil para decidir.
+ * @type {Object<string, string>}
+ */
+const SELO_ORIGEM = {
+  objetivo: '🎯 objetivo',
+  complementar: '🔍 complementar',
+  pesquisa: '📄 pesquisa'
+};
+
 function renderizarCatalogo(catalogo) {
   catalogoLocal = {};
   (catalogo.temas || []).forEach(t => {
@@ -856,8 +913,9 @@ function renderizarCatalogo(catalogo) {
     const tr = document.createElement('tr');
     tr.dataset.id = t.id;
     tr.dataset.selecionado = t.selecionado ? '1' : '0';
+    tr.dataset.origem = t.origem || 'pesquisa';
     const freqPct = Math.round((t.frequencia || 0) * 100);
-    const origemLabel = t.origem === 'complementar' ? '🔍 complementar' : '📄 pesquisa';
+    const origemLabel = SELO_ORIGEM[t.origem] || SELO_ORIGEM.pesquisa;
     tr.innerHTML =
       `<td style="padding:6px 8px;text-align:center">` +
         `<input type="checkbox" data-id="${escHtml(t.id)}" ${t.selecionado ? 'checked' : ''} class="curadoria-check" />` +
@@ -889,7 +947,14 @@ document.getElementById('tbodyCatalogo').addEventListener('change', e => {
   catalogoLocal[id].selecionado = cb.checked;
   cb.closest('tr').dataset.selecionado = cb.checked ? '1' : '0';
 
-  if (!cb.checked) {
+  if (!cb.checked && cb.closest('tr').dataset.origem === 'objetivo') {
+    // A procedência mais forte que um tema pode ter: foi o usuário que declarou
+    // esse assunto nos objetivos do curso.
+    const alerta = document.getElementById('alertaCobertura');
+    alerta.style.display = 'block';
+    alerta.textContent = '⚠️ Este tema foi declarado nos objetivos do curso. ' +
+      'Descartá-lo tira do curso um assunto que você mesmo pediu.';
+  } else if (!cb.checked) {
     // busca frequência da linha na tabela (4ª célula, text = "N%")
     const cells = cb.closest('tr').querySelectorAll('td');
     const freqText = cells[3]?.textContent || '0%';

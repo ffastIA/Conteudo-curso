@@ -48,17 +48,40 @@ function summarizeLessons(aulas, { excludeIndex = -1 } = {}) {
 }
 
 /**
+ * Frase que acompanha o bloco de contexto pedagógico declarando a divisão de
+ * autoridade do prompt: metodologia, nível e modalidade governam a FORMA do
+ * ensino; o assunto vem dos objetivos do curso e dos temas aprovados na
+ * curadoria. Existe porque o bloco era entregue sem legenda e o modelo passava a
+ * tratar a metodologia como pauta de conteúdo — era por isso que a curadoria
+ * devolvia temas de didática no lugar dos temas do curso.
+ * @type {string}
+ * @example
+ * pedagCtxBlock('Sala de aula invertida', null).includes(ENQUADRAMENTO_PEDAGOGICO); // true
+ */
+const ENQUADRAMENTO_PEDAGOGICO =
+  '## Como usar o contexto pedagógico\n' +
+  'O contexto acima governa a FORMA do ensino: sequência didática, tipo de ' +
+  'atividade, exemplo e recurso, forma de avaliação e formato da aula. O QUE se ' +
+  'ensina vem dos objetivos do curso e dos temas aprovados na curadoria — não ' +
+  'troque o assunto do curso por temas de metodologia, didática, avaliação ou ' +
+  'formação docente por causa deste contexto.';
+
+/**
  * Bloco de contexto pedagógico (metodologia adotada + alinhamento BNCC) anexado ao
  * prompt `user`. Toda skill geradora deve usá-lo (regra do PROJECT.md §8).
  * @param {?string} metodologia - Metodologia pedagógica do curso (Etapa 1).
  * @param {?string} bnccContext - Bloco montado por {@link bnccBlock}.
- * @returns {string} Bloco iniciado por linha em branco, ou `''` se ambos estiverem vazios.
+ * @returns {string} Bloco iniciado por linha em branco e terminado pelo
+ *   {@link ENQUADRAMENTO_PEDAGOGICO}; `''` quando ambos estão vazios — sem
+ *   contexto não há o que enquadrar.
  */
 function pedagCtxBlock(metodologia, bnccContext) {
   const parts = [];
   if (metodologia) parts.push(`## Metodologia Pedagógica Adotada\n${metodologia}`);
   if (bnccContext) parts.push(bnccContext);
-  return parts.length ? '\n\n' + parts.join('\n\n') : '';
+  if (!parts.length) return '';
+  parts.push(ENQUADRAMENTO_PEDAGOGICO);
+  return '\n\n' + parts.join('\n\n');
 }
 
 /**
@@ -351,72 +374,104 @@ function nivelBlock(nivel, tipo = 'geral') {
 
 /**
  * Frase anexada ao `system` das skills geradoras principais declarando o nível do
- * curso como fator de PESO ALTO (instruções em `system` têm mais aderência).
+ * curso como fator de PESO ALTO (instruções em `system` têm mais aderência). A
+ * precedência da metodologia é limitada à FORMA do ensino: antes a frase dizia
+ * "subordinado apenas à Metodologia Pedagógica" sem nomear a dimensão, e o modelo
+ * lia a metodologia como autoridade também sobre a escolha do assunto.
  * @type {string}
  */
 const NIVEL_PESO_ALTO =
   ' O nível configurado do curso (básico, intermediário ou avançado) é um fator de PESO ALTO ' +
-  'na definição de profundidade, vocabulário e complexidade do que você produzir — subordinado ' +
-  'apenas à Metodologia Pedagógica definida para o curso.';
+  'na definição de profundidade, vocabulário e complexidade do que você produzir — subordinado, ' +
+  'nessa dimensão, apenas à Metodologia Pedagógica definida para o curso, que governa a FORMA ' +
+  'do ensino (sequência, atividades, recursos, avaliação e formato da aula). A escolha do ' +
+  'ASSUNTO não vem da metodologia: vem dos objetivos do curso e dos temas aprovados na curadoria.';
 
 // Modelo de pesquisa web: ver config/modelos.js e docs/decisoes/pesquisa-api.md —
 // a Responses API com web_search funciona com gpt-4o.
 
 /**
- * Planeja de 4 a 5 consultas focadas para a pesquisa web geral: mercado e tendências,
+ * Planeja de 4 a 6 consultas focadas para a pesquisa web geral: mercado e tendências,
  * ferramentas e documentação oficial, referências didáticas, certificações e, com
  * BNCC ativa, referências educacionais. O ano vem do relógio, nunca fixo no texto.
+ *
+ * O **assunto** das consultas vem dos temas dos objetivos do curso
+ * (`temasObjetivos`, de {@link temasDosObjetivosSkill}); o nome do curso só entra
+ * como assunto quando não há tema nenhum, porque é campo de identificação e não
+ * descreve necessariamente o conteúdo. Cada consulta declara `eixo`: `conteudo`
+ * (o assunto que o curso ensina) ou `didatica` (como ensiná-lo), usado pela
+ * curadoria para calcular frequência e sugerir temas.
  * @param {Object} curso
  * @param {string} curso.nome
  * @param {string} curso.nivel
  * @param {string} curso.publico
  * @param {string} [curso.topicos] - Tópicos extras pedidos pelo usuário.
- * @param {string} [curso.objetivos]
+ * @param {string} [curso.objetivos] - Usado apenas sem `temasObjetivos`, como antes.
+ * @param {string[]} [curso.temasObjetivos=[]] - Temas de conteúdo dos objetivos.
  * @param {boolean} [curso.bnccAtivo=false]
  * @param {number} [curso.ano] - Ano corrente.
- * @returns {Array<{id: string, titulo: string, foco: string}>} Consultas para {@link pesquisaWebSkill}.
+ * @returns {Array<{id: string, titulo: string, eixo: string, foco: string}>} Consultas
+ *   para {@link pesquisaWebSkill}.
+ * @example
+ * planejarConsultasPesquisa({ nome: 'Rascunho 2', temasObjetivos: ['segurança da informação'] })[0].foco;
+ * // '...relacionados a segurança da informação: demanda por profissionais...'
  */
-function planejarConsultasPesquisa({ nome, nivel, publico, topicos, objetivos, bnccAtivo = false, ano = new Date().getFullYear() }) {
+function planejarConsultasPesquisa({ nome, nivel, publico, topicos, objetivos, temasObjetivos = [], bnccAtivo = false, ano = new Date().getFullYear() }) {
   const extra = topicos && String(topicos).trim() ? ` Tópicos extras a cobrir: ${String(topicos).trim()}.` : '';
   const nivelLabel = String(nivel || '').includes(',')
     ? String(nivel).split(',').map(n => n.trim()).join(' e ')
     : (nivel || 'não especificado');
+  // O assunto das consultas vem dos objetivos. O nome do curso é campo de
+  // identificação: nada obriga que descreva o conteúdo, e um rótulo de trabalho
+  // ("Teste 2", "Rascunho") fazia o modelo pesquisar a associação mais próxima do
+  // rótulo — o corpus inteiro saía de outro assunto. Sem temas (projeto sem
+  // objetivos), o nome volta a ser a única pista disponível.
+  const temas = limitarTemasObjetivos(temasObjetivos);
+  const assunto = temas.length ? temas.join('; ') : `"${nome}"`;
   const consultas = [
     {
       id: 'c1',
       titulo: 'Mercado e tendências',
-      foco: `Panorama do mercado e tendências atuais (${ano}) relacionados a "${nome}": demanda por profissionais, ` +
+      eixo: 'conteudo',
+      foco: `Panorama do mercado e tendências atuais (${ano}) relacionados a ${assunto}: demanda por profissionais, ` +
         `áreas de aplicação e direções da tecnologia.${extra}`
     },
     {
       id: 'c2',
       titulo: 'Ferramentas, versões e documentação oficial',
-      foco: `Ferramentas, linguagens e versões atuais (${ano}) usadas em "${nome}", com links para a documentação ` +
+      eixo: 'conteudo',
+      foco: `Ferramentas, linguagens e versões atuais (${ano}) usadas em ${assunto}, com links para a documentação ` +
         `oficial e guias de início adequados ao nível ${nivelLabel}.`
     },
     {
       id: 'c3',
       titulo: 'Referências didáticas',
-      foco: `Livros, cursos de instituições reconhecidas e materiais didáticos de referência para ensinar "${nome}" ` +
+      eixo: 'didatica',
+      foco: `Livros, cursos de instituições reconhecidas e materiais didáticos de referência para ensinar ${assunto} ` +
         `a ${publico} (nível ${nivelLabel}).`
     },
     {
       id: 'c4',
       titulo: 'Certificações',
-      foco: `Certificações profissionais e normas reconhecidas relacionadas a "${nome}", com entidade emissora e requisitos.`
+      eixo: 'conteudo',
+      foco: `Certificações profissionais e normas reconhecidas relacionadas a ${assunto}, com entidade emissora e requisitos.`
     }
   ];
   if (bnccAtivo) {
     consultas.push({
       id: 'c5',
       titulo: 'Referências educacionais',
-      foco: `Referências educacionais oficiais e boas práticas pedagógicas para ${publico} em cursos como "${nome}".`
+      eixo: 'didatica',
+      foco: `Referências educacionais oficiais e boas práticas pedagógicas para ${publico} em cursos sobre ${assunto}.`
     });
   }
-  if (objetivos && String(objetivos).trim()) {
+  // Sem temas extraídos, a consulta única com o texto dos objetivos é o
+  // comportamento anterior a esta mudança e continua valendo como degradação.
+  if (!temas.length && objetivos && String(objetivos).trim()) {
     consultas.push({
       id: 'c_obj',
       titulo: 'Tópicos dos objetivos do curso',
+      eixo: 'conteudo',
       foco: `Pesquise especificamente os seguintes tópicos citados nos objetivos do curso: ` +
         `${String(objetivos).trim()}. Forneça fundamentos, ferramentas, exemplos práticos ` +
         `e referências para cada tema mencionado.`
@@ -424,6 +479,117 @@ function planejarConsultasPesquisa({ nome, nivel, publico, topicos, objetivos, b
   }
   return consultas;
 }
+
+/**
+ * Teto de consultas web geradas a partir dos temas dos objetivos
+ * (`CURADORIA_MAX_CONSULTAS_OBJETIVOS`, padrão 4).
+ * @returns {number} Teto efetivo, no mínimo 1.
+ */
+function tetoConsultasObjetivos() {
+  const bruto = Math.round(Number(process.env.CURADORIA_MAX_CONSULTAS_OBJETIVOS));
+  return Number.isFinite(bruto) && bruto > 0 ? bruto : 4;
+}
+
+/**
+ * Ajusta a lista de temas dos objetivos ao teto de consultas, agrupando os
+ * excedentes no último item em vez de descartá-los — o campo é texto livre e
+ * quinze objetivos virariam quinze buscas web pagas numa etapa que não se
+ * anuncia como caro, mas nenhum tema declarado pode deixar de ser pesquisado.
+ * @param {string[]} temas - Temas de conteúdo extraídos dos objetivos.
+ * @param {number} [max] - Teto; o padrão vem de {@link tetoConsultasObjetivos}.
+ * @returns {string[]} Até `max` temas; o último reúne os excedentes, separados por `; `.
+ * @example
+ * limitarTemasObjetivos(['a', 'b', 'c', 'd', 'e'], 3); // ['a', 'b', 'c; d; e']
+ */
+function limitarTemasObjetivos(temas, max) {
+  const lista = (Array.isArray(temas) ? temas : [])
+    .map(x => String(x == null ? '' : x).trim())
+    .filter(Boolean);
+  const teto = Number.isFinite(Math.round(Number(max))) && Number(max) > 0
+    ? Math.round(Number(max))
+    : tetoConsultasObjetivos();
+  if (lista.length <= teto) return lista;
+  return [...lista.slice(0, teto - 1), lista.slice(teto - 1).join('; ')];
+}
+
+/**
+ * JSON Schema da resposta de {@link temasDosObjetivosSkill}.
+ * @type {Object}
+ */
+const SCHEMA_TEMAS_OBJETIVOS = {
+  type: 'object',
+  properties: {
+    assunto: { type: 'string' },
+    temas:   { type: 'array', items: { type: 'string' } },
+    divergencias: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          campo:  { type: 'string' },
+          texto:  { type: 'string' },
+          motivo: { type: 'string' }
+        },
+        required: ['campo', 'texto', 'motivo'],
+        additionalProperties: false
+      }
+    }
+  },
+  required: ['assunto', 'temas', 'divergencias'],
+  additionalProperties: false
+};
+
+/**
+ * Etapa 2 (antes das buscas) — lê os objetivos do curso e devolve os temas de
+ * CONTEÚDO que eles declaram, mais o veredito de coerência de `nome` e `publico`.
+ *
+ * Existe porque as consultas de pesquisa derivavam o assunto do nome do curso:
+ * com um nome que não descreve o conteúdo, as buscas voltavam sobre outro
+ * assunto e contaminavam a curadoria inteira. Os objetivos são o único campo em
+ * que o assunto está escrito por extenso, e texto livre em prosa não se divide
+ * mecanicamente — daí a chamada ao modelo. A checagem de coerência vem de
+ * carona: são dois campos a mais numa chamada que já era necessária.
+ * @param {Object} dados
+ * @param {string} dados.objetivos - Texto livre dos objetivos (prosa ou lista).
+ * @param {string} [dados.nome] - Nome do curso, só para a checagem de coerência.
+ * @param {string} [dados.publico] - Público-alvo, só para a checagem de coerência.
+ * @returns {Skill} Com `response_format` em `json_schema` ({@link SCHEMA_TEMAS_OBJETIVOS}).
+ * @example
+ * const s = temasDosObjetivosSkill({ objetivos: 'Conceitos de X e de Y.', nome: 'Rascunho 3' });
+ * // resposta: { assunto: 'X e Y', temas: ['X', 'Y'],
+ * //             divergencias: [{ campo: 'nome', texto: 'Rascunho 3', motivo: '...' }] }
+ */
+const temasDosObjetivosSkill = ({ objetivos, nome, publico }) => ({
+  model: modeloEconomia(),
+  response_format: {
+    type: 'json_schema',
+    json_schema: { name: 'temas_objetivos', strict: false, schema: SCHEMA_TEMAS_OBJETIVOS }
+  },
+  system:
+    'Você é especialista em design instrucional. Leia os objetivos de um curso e ' +
+    'identifique os temas de CONTEÚDO que ele ensina — o que o aluno vai aprender a ' +
+    'entender ou fazer. Não proponha temas novos: extraia apenas o que os objetivos ' +
+    'declaram. Responda SOMENTE com JSON válido.',
+  user:
+    `Objetivos do curso:\n${String(objetivos || '').trim()}\n\n` +
+    `1. Liste em "temas" os temas de conteúdo declarados nos objetivos, um por ` +
+    `assunto distinto, com o nome que serve para pesquisar sobre ele (2 a 6 ` +
+    `palavras). Separe temas que aparecem na mesma frase. NÃO inclua verbos de ` +
+    `objetivo ("transmitir", "fornecer"), formato de aula, metodologia de ensino, ` +
+    `avaliação nem público-alvo — só o assunto.\n` +
+    `2. Em "assunto", resuma em até 10 palavras de que trata o curso, segundo os objetivos.\n` +
+    `3. Em "divergencias", relate os campos de identificação abaixo que NÃO ` +
+    `descrevem esse assunto. Inclua um item quando o campo tratar de outra área, ` +
+    `tecnologia ou tema; e, no caso do nome, também quando ele não carregar assunto ` +
+    `algum (rótulo de trabalho, data, versão, "teste", "rascunho", "novo"). ` +
+    `Campo coerente, genérico porém compatível, ou vazio NÃO é divergência.\n` +
+    `   - campo: "nome" ou "publico"\n` +
+    `   - texto: o que o campo diz hoje\n` +
+    `   - motivo: em uma frase, por que não corresponde aos objetivos\n\n` +
+    `Nome do curso: ${nome || '(vazio)'}\n` +
+    `Público-alvo: ${publico || '(vazio)'}\n\n` +
+    `Responda com JSON: { "assunto": "...", "temas": [...], "divergencias": [...] }`
+});
 
 /**
  * Etapa 2 — uma consulta de pesquisa web (Responses API + `web_search`). O campo
@@ -456,6 +622,13 @@ const pesquisaWebSkill = ({ nome, nivel, publico, topicos, ementa, objetivos, pr
         `Responda apenas sobre esse foco, de forma objetiva, e informe a fonte de cada afirmação relevante.`
       : `Forneça: principais tópicos do mercado, referências, ferramentas, ` +
         `tendências atuais (${ano}) e certificações relevantes.`) +
+    (metodologia
+      ? `
+
+A metodologia pedagógica descrita no fim deste pedido diz COMO o material ` +
+        `será usado em aula; não é o assunto a pesquisar. Pesquise o tema do curso, ` +
+        `não metodologias de ensino — a menos que o tema do curso seja ensino.`
+      : '') +
     pedagCtxBlock(metodologia, bnccContext)
 });
 
@@ -530,7 +703,7 @@ const planoEnsinoSkill = ({ nome, publico, carga, duracao, nivel, objetivos, eme
         (t.sinonimos?.length ? ` (tb.: ${t.sinonimos.join(', ')})` : '') +
         ` [${t.nivel || nivel}]`
       ).join('\n') +
-      `\n\nCada tema aprovado deve aparecer em ao menos um módulo do plano de ensino.`
+      `\n\nCada tema aprovado deve aparecer em ao menos um módulo do plano de ensino. Tema aprovado que a ementa não nomeie entra no plano do mesmo modo: o conteúdo do curso vem dos objetivos e dos temas aprovados, e a coerência com a ementa nunca é motivo para excluir um deles.`
     : '';
 
   return {
@@ -541,7 +714,7 @@ const planoEnsinoSkill = ({ nome, publico, carga, duracao, nivel, objetivos, eme
       'do curso. Responda em português.' + NIVEL_PESO_ALTO,
     user:
       `Crie um plano de ensino completo para o curso a seguir, MANTENDO COERÊNCIA ` +
-      `TOTAL com a ementa abaixo (não contradiga nem amplie o escopo definido nela):\n\n` +
+      `TOTAL com a ementa abaixo, que é a expressão formal dos objetivos do curso (não contradiga nem amplie o escopo definido nela):\n\n` +
       `Curso: ${nome}\nPúblico: ${publico}\nCarga horária: ${carga}h\n` +
       `Duração por aula: ${duracao} min\nNível: ${nivel}\n` +
       (numAulas ? `Total de aulas: ${numAulas} aulas de ${duracao} min — estruture os módulos de modo que o conteúdo se distribua coerentemente nesse total.\n` : '') +
@@ -557,7 +730,7 @@ const planoEnsinoSkill = ({ nome, publico, carga, duracao, nivel, objetivos, eme
       `Inclua: ementa, objetivos, conteúdo programático dividido em MÓDULOS bem ` +
       `delimitados (nomeie cada módulo), metodologia, recursos, avaliação e ` +
       `bibliografia. Os módulos listados aqui serão a referência oficial usada nas ` +
-      `próximas etapas — não introduza, nesta etapa, temas que fujam da ementa.` +
+      `próximas etapas — não introduza, nesta etapa, tema que não venha dos objetivos, dos temas aprovados na curadoria ou da ementa.` +
       nivelBlock(nivel) +
       temasBloco +
       pesquisaBloco +
@@ -1727,9 +1900,10 @@ const SCHEMA_TOPICOS = {
           nome:      { type: 'string' },
           descricao: { type: 'string' },
           evidencia: { type: 'string' },
-          url_fonte: { type: 'string' }
+          url_fonte: { type: 'string' },
+          eixo:      { type: 'string' }
         },
-        required: ['nome', 'descricao', 'evidencia', 'url_fonte'],
+        required: ['nome', 'descricao', 'evidencia', 'url_fonte', 'eixo'],
         additionalProperties: false
       }
     }
@@ -1759,9 +1933,10 @@ const SCHEMA_CATALOGO = {
           sugerido:      { type: 'boolean' },
           justificativa: { type: 'string' },
           origem:        { type: 'string' },
+          eixo:          { type: 'string' },
           selecionado:   { type: 'boolean' }
         },
-        required: ['id','tema','sinonimos','fontes','frequencia','nivel','sugerido','justificativa','origem','selecionado'],
+        required: ['id','tema','sinonimos','fontes','frequencia','nivel','sugerido','justificativa','origem','eixo','selecionado'],
         additionalProperties: false
       }
     }
@@ -1772,15 +1947,21 @@ const SCHEMA_CATALOGO = {
 
 /**
  * Curadoria de temas (Etapa 2.5) — extrai de uma consulta de pesquisa os tópicos
- * relevantes para o curso, com descrição, evidência e URL da fonte.
+ * relevantes para o curso, com descrição, evidência, URL da fonte e `eixo`
+ * (`conteudo` = o que o aluno aprende; `didatica` = como ensinar). Tópico de
+ * didática é marcado, nunca descartado: a consolidação precisa dele para fundir
+ * sinônimos, e esconder a decisão do usuário seria pior do que exibi-la
+ * desmarcada.
  * @param {Object} dados
  * @param {string} dados.pesquisa_id - ID da consulta (ex.: `c1`).
  * @param {string} dados.conteudo_pesquisa - Texto da resposta da pesquisa.
  * @param {string} dados.nome - Nome do curso.
  * @param {string} [dados.nivel]
+ * @param {string} [dados.objetivos] - Objetivos do curso: é deles que vem o conteúdo.
+ * @param {string} [dados.eixo='conteudo'] - Eixo da consulta (`conteudo` ou `didatica`).
  * @returns {Skill} Com `response_format` em `json_schema` ({@link SCHEMA_TOPICOS}).
  */
-const extrairTopicosSkill = ({ pesquisa_id, conteudo_pesquisa, nome, nivel }) => ({
+const extrairTopicosSkill = ({ pesquisa_id, conteudo_pesquisa, nome, nivel, objetivos, eixo = 'conteudo' }) => ({
   model: modeloEconomia(),
   response_format: {
     type: 'json_schema',
@@ -1793,31 +1974,60 @@ const extrairTopicosSkill = ({ pesquisa_id, conteudo_pesquisa, nome, nivel }) =>
   user:
     `Analise o resultado da consulta "${pesquisa_id}" e extraia os tópicos relevantes ` +
     `para o curso "${nome}" (nível: ${nivel || 'não especificado'}).\n\n` +
+    (objetivos && String(objetivos).trim()
+      ? `Objetivos declarados do curso — é deles que vem o CONTEÚDO a ensinar:\n` +
+        `${String(objetivos).trim()}\n\n`
+      : '') +
+    `Esta consulta é de eixo "${eixo}" (conteudo = o assunto que o curso ensina; ` +
+    `didatica = como ensiná-lo).\n\n` +
     `Para cada tópico encontrado, informe:\n` +
     `- nome: nome conciso do tópico\n` +
     `- descricao: o que é e por que é relevante para o curso (1-2 frases)\n` +
     `- evidencia: trecho ou dado da pesquisa que evidencia sua relevância\n` +
-    `- url_fonte: URL de onde veio a evidência (ou "" se não disponível)\n\n` +
+    `- url_fonte: URL de onde veio a evidência (ou "" se não disponível)\n` +
+    `- eixo: "conteudo" quando o tópico é algo que o ALUNO aprende a entender ou ` +
+    `fazer; "didatica" quando trata de COMO ENSINAR (metodologia, didática, ` +
+    `avaliação, design instrucional, engajamento, formação docente)\n\n` +
+    `Regras do eixo:\n` +
+    `- Marque, não descarte: tópico de didática continua na lista, com eixo "didatica".\n` +
+    `- Se os objetivos do curso tratarem de ensino (didática, metodologia, formação ` +
+    `de professores), então tópicos sobre ensino SÃO o conteúdo do curso e recebem ` +
+    `eixo "conteudo".\n` +
+    `- Extraia apenas o que está no resultado abaixo. Não complete com conhecimento ` +
+    `próprio e não invente fonte: sem URL na pesquisa, url_fonte é "".\n\n` +
     `Resultado da consulta:\n${conteudo_pesquisa}\n\n` +
     `Responda com JSON: { "pesquisa_id": "${pesquisa_id}", "topicos": [...] }`
 });
 
 /**
  * Curadoria de temas (Etapa 2.5) — consolida os tópicos de todas as consultas num
- * catálogo único. Temas citados nos objetivos do curso entram obrigatoriamente.
+ * catálogo único. Temas citados nos objetivos do curso entram obrigatoriamente, e
+ * sempre sugeridos: são a declaração do que o curso ensina. A `frequencia` conta
+ * apenas as consultas de eixo `conteudo`, e tema de didática entra desmarcado —
+ * antes, duas consultas que pedem didática por construção bastavam para um tema de
+ * "como ensinar" ultrapassar o corte e chegar pré-marcado na tela.
  * @param {Object} dados
  * @param {Object[]} dados.topicos_por_pesquisa - Saídas de {@link extrairTopicosSkill}.
  * @param {string} dados.nome
  * @param {string} [dados.nivel]
  * @param {string[]} [dados.niveis_selecionados]
  * @param {string} [dados.objetivos]
+ * @param {number} [dados.totalConsultasConteudo] - Denominador da `frequencia`: quantas
+ *   consultas foram de eixo `conteudo`. Omitido, é contado nas entradas recebidas.
  * @returns {Skill}
  */
-const consolidarCatalogoSkill = ({ topicos_por_pesquisa, nome, nivel, niveis_selecionados, objetivos }) => {
+const consolidarCatalogoSkill = ({ topicos_por_pesquisa, nome, nivel, niveis_selecionados, objetivos, totalConsultasConteudo }) => {
   const niveis = (niveis_selecionados && niveis_selecionados.length > 0)
     ? niveis_selecionados
     : ['basico'];
   const niveisStr = niveis.join(', ');
+  // Denominador da frequência: só as consultas que perguntaram sobre o ASSUNTO.
+  // Com as de didática no total, um tema de conteúdo era punido duas vezes — não
+  // podia aparecer nelas e ainda assim elas engordavam o denominador.
+  const informado = Math.round(Number(totalConsultasConteudo));
+  const totalConteudo = Number.isFinite(informado) && informado > 0
+    ? informado
+    : Math.max(1, topicos_por_pesquisa.filter(e => (e?.eixo || 'conteudo') === 'conteudo').length);
   return {
     model: modeloPesquisa(),
     response_format: {
@@ -1835,23 +2045,35 @@ const consolidarCatalogoSkill = ({ topicos_por_pesquisa, nome, nivel, niveis_sel
       `Inclua no catálogo todos os tópicos relevantes para esses níveis, mesmo que o nível do curso seja diferente. ` +
       `Se o objetivo do curso mencionar um tema de nível superior (ex: APIs REST em um curso básico), ` +
       `inclua-o e classifique-o corretamente com o nível que melhor o descreve.\n\n` +
+      `Cada consulta tem um EIXO: "conteudo" (o assunto que o curso ensina) ou ` +
+      `"didatica" (como ensiná-lo). Consultas de conteúdo nesta pesquisa: ${totalConteudo}.\n\n` +
       `Para cada tema no catálogo:\n` +
       `- id: identificador único (ex: "T01", "T02")\n` +
       `- tema: nome canônico do tema\n` +
       `- sinonimos: outros nomes encontrados para o mesmo conceito\n` +
       `- fontes: lista de pesquisa_ids onde apareceu\n` +
-      `- frequencia: fração de consultas em que apareceu (0.0 a 1.0)\n` +
+      `- frequencia: fração das ${totalConteudo} consultas de EIXO CONTEUDO em que o tema ` +
+      `apareceu (0.0 a 1.0). As consultas de didática NÃO entram no denominador; tema ` +
+      `citado apenas em consultas de didática recebe frequencia 0\n` +
       `- nivel: "basico", "intermediario" ou "avancado" — classifique pelo nível intrínseco do tema\n` +
-      `- sugerido: true se frequencia >= 0.4 ou for conceito fundamental para os objetivos do curso\n` +
-      `- justificativa: por que este tema é relevante para o curso (1-2 frases)\n` +
-      `- origem: "pesquisa"\n` +
+      `- eixo: "conteudo" se o tema é algo que o aluno aprende; "didatica" se trata de ` +
+      `como ensinar (metodologia, didática, avaliação, design instrucional, formação docente)\n` +
+      `- sugerido: aplique estas três regras, NESTA ORDEM:\n` +
+      `    1. tema citado nos objetivos do curso → sempre true;\n` +
+      `    2. senão, tema de eixo "conteudo" com frequencia >= 0.4 → true;\n` +
+      `    3. senão, tema de eixo "didatica" → false (ele continua no catálogo, apenas ` +
+      `não vem sugerido, porque não é o assunto do curso)\n` +
+      `- justificativa: por que este tema é relevante para o curso (1-2 frases); para ` +
+      `tema de didática não sugerido, diga que ele trata de como ensinar, não do conteúdo\n` +
+      `- origem: "objetivo" se o tema é citado nos objetivos do curso, senão "pesquisa"\n` +
       `- selecionado: copiar de sugerido (será ajustado pelo usuário)\n\n` +
       (objetivos && String(objetivos).trim()
-        ? `\nObjetivos declarados do curso:\n${String(objetivos).trim()}\n\n` +
+        ? `Objetivos declarados do curso:\n${String(objetivos).trim()}\n\n` +
           `REGRA OBRIGATÓRIA: Todo tema, ferramenta ou tecnologia explicitamente mencionado ` +
-          `nos objetivos acima DEVE aparecer no catálogo final. Se não foi encontrado nas ` +
-          `pesquisas, adicione-o como tema independente com sugerido: true, selecionado: true ` +
-          `e origem: "objetivo".\n\n`
+          `nos objetivos acima DEVE aparecer no catálogo final, com sugerido: true, ` +
+          `selecionado: true e origem: "objetivo" — tenha ele sido encontrado nas pesquisas ou ` +
+          `não, e qualquer que seja sua frequencia. Os objetivos são a declaração do que o ` +
+          `curso ensina; a pesquisa só os fundamenta.\n\n`
         : '') +
       `Total de consultas: ${topicos_por_pesquisa.length}\n` +
       `Tópicos por consulta:\n${JSON.stringify(topicos_por_pesquisa, null, 2)}`
@@ -1875,6 +2097,10 @@ module.exports = {
   expandirSecaoSkill,
   modeloPesquisa,
   planejarConsultasPesquisa,
+  SCHEMA_TEMAS_OBJETIVOS,
+  temasDosObjetivosSkill,
+  tetoConsultasObjetivos,
+  limitarTemasObjetivos,
   MODEL_ECONOMY,
   modeloEconomia,
   bnccBlock,
