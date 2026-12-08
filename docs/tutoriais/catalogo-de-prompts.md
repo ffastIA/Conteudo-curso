@@ -451,6 +451,7 @@ Proporção teórico/prático do curso: {{proporcaoTeoricoPratico}} — distribu
 
 Inicie o documento com um cabeçalho de identificação em linhas curtas (Curso, Aula, Duração, Modalidade, Nível), antes da sequência didática.
 Inclua: objetivos, pré-requisitos, sequência didática com tempos (abertura/desenvolvimento/encerramento), atividades, recursos e avaliação.
+Extensão: NO MÁXIMO 2700 palavras — este é um limite, não uma sugestão, e o orçamento da resposta é dimensionado por ele.
 
 {{pesquisaBloco}}
 
@@ -591,7 +592,7 @@ Resumo das seções já escritas (não repita o que já foi dito):
 {{resumoEscritas}}
 
 SEÇÃO A REDIGIR AGORA: "{{secao.titulo}}" — {{secao.objetivo}}
-Meta: cerca de 2700 palavras. Escreva a seção COMPLETA, sem interrompê-la, e não escreva outras seções.
+Extensão: NO MÁXIMO 2700 palavras — este é um limite, não uma sugestão, e o orçamento da resposta é dimensionado por ele. Escreva a seção COMPLETA dentro desse limite, sem interrompê-la, e não escreva outras seções.
 
 ## Elementos Estruturais Obrigatórios
 - OBRIGATÓRIO: ao final desta seção, inclua "**✅ Verificação de Aprendizagem:**" com 2 perguntas de múltipla escolha ou reflexão sobre o conteúdo DESTA seção

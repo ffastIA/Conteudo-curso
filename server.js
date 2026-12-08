@@ -394,10 +394,41 @@ const CONTEUDO_SEARCH_TIMEOUT_MS = 90_000;
 // (streaming e web-search) — teto prático de saída do gpt-4o-mini. Elevado de
 // 10.000 para 16.000 em 2026-07-05 após aulas densas truncarem mesmo após
 // continuação (ver change aumentar-teto-e-continuacoes-melhorias).
-const MAX_TOKENS_AULA = 16_000;
+const MAX_TOKENS_AULA = Number(process.env.MAX_TOKENS_AULA) || conteudoSecoes.TETO_SAIDA_PADRAO;
+
+/** Fator palavra→token e margem usados para derivar o orçamento de cada chamada. */
+const ORCAMENTO = {
+  fator: Number(process.env.TOKENS_POR_PALAVRA) || conteudoSecoes.TOKENS_POR_PALAVRA,
+  margem: Number(process.env.MARGEM_ORCAMENTO) || conteudoSecoes.MARGEM_ORCAMENTO,
+  get teto() { return MAX_TOKENS_AULA; }
+};
+
+/**
+ * Teto de palavras por aula efetivamente aplicado: o menor entre o que o
+ * ambiente pede e o que cabe no orçamento de saída.
+ *
+ * É este `Math.min` que torna a garantia **estrutural** em vez de assertada —
+ * nenhum valor de `.env` consegue produzir um pedido que não caiba. Avisa
+ * quando limita, para que a diferença não seja silenciosa.
+ * @returns {number}
+ */
+function metaMaxPorAula() {
+  const pedido = Number(process.env.META_PALAVRAS_MAX) || conteudoSecoes.META_PALAVRAS_MAX;
+  const cabe = conteudoSecoes.palavrasQueCabem(ORCAMENTO.teto, ORCAMENTO);
+  if (pedido > cabe) {
+    logger.warn(`[conteudo] META_PALAVRAS_MAX=${pedido} não cabe no teto de saída (${ORCAMENTO.teto} tokens); usando ${cabe}.`);
+    return cabe;
+  }
+  return pedido;
+}
 // Máximo de tentativas de continuação quando a aplicação de melhorias corta
 // por limite de tokens antes de desistir e preservar o conteúdo anterior.
 const MAX_CONTINUACOES_MELHORIA = 2;
+
+// Uma reescrita de aula tende a crescer: a melhoria quase sempre acrescenta
+// explicação, exemplo ou caso. Usado para decidir se a aula INTEIRA caberia
+// numa resposta antes de o prompt autorizar essa reescrita.
+const FATOR_EXPANSAO_REESCRITA = 1.3;
 
 /**
  * Erros da governança de custo (pausa por orçamento, disjuntor): nunca são retentados nem
@@ -3146,7 +3177,19 @@ app.get('/api/plano-ensino', async (req, res) => {
 // prontas e gera só as que faltam. Ao final consolida plano_de_aula.txt/.docx e
 // remove os arquivos de progresso. `?refazer=1` ignora o progresso anterior.
 // Cada aula usa teto de tokens, timeout de inatividade e continuação em corte.
-const PLANO_AULA_MAX_TOKENS = 8000;
+// Meta declarada do plano de aula, em palavras — ver `planoAulaSkill`.
+// Medida na linha de base (`docs/baseline/capcut/geracao_log.json`): os planos
+// gerados ocuparam 879, 902 e 1002 tokens de saída, ou seja ~560 palavras no
+// maior deles. O valor abaixo é ~2x isso: descreve o que já acontece, com folga,
+// em vez de impor um tamanho novo.
+const PLANO_AULA_META_PALAVRAS = Number(process.env.PLANO_AULA_META_PALAVRAS) || 1200;
+
+// O teto segue generoso e fixo, e isso é deliberado. Derivar da meta daria
+// ~2.700 tokens — apertar 3x um orçamento que nunca truncou, com base em três
+// amostras, trocaria um problema inexistente por um risco não medido. A
+// invariante da change é "orçamento >= pedido x fator x margem"; um teto maior
+// não a viola, e há teste garantindo que esta folga continua válida.
+const PLANO_AULA_MAX_TOKENS = Number(process.env.PLANO_AULA_MAX_TOKENS) || 8000;
 
 app.get('/api/plano-aula', async (req, res) => {
   const sess = getSession(req, res);
@@ -3222,6 +3265,7 @@ app.get('/api/plano-aula', async (req, res) => {
         nome, duracao, nivel, publico, modalidade, aula, index: i, total: aulas.length,
         ementa, planoEnsino, lessonSummaries, observacoes, objetivosCurso: objetivos,
         preRequisitos: sess.config.preRequisitos, pesquisaBloco: blocoPesquisaGeral(sess),
+        metaPalavras: PLANO_AULA_META_PALAVRAS,
         metodologia: getMetodologia(sess), bnccContext: buildPedagogicalContext(sess),
         proporcaoTeoricoPratico: sess.config.proporcaoTeoricoPratico
       });
@@ -4109,7 +4153,8 @@ async function montarContextoQualidade({ res, sess, client }) {
 // que continua incompleta NUNCA vai para o .txt oficial (vai para .partial.txt)
 // e bloqueia o avanço da Etapa 5. CONTEUDO_MODO=unico mantém a passada única
 // (modo legado) — também com continuação e verificação de completude.
-const SECAO_MAX_TOKENS = 4000;
+// O orçamento de cada chamada é derivado da meta de palavras do pedido
+// (conteudoSecoes.orcamentoDeSaida), não de um teto fixo por etapa.
 const MAX_CONTINUACOES_CONTEUDO = 2;
 /**
  * Modo de geração do conteúdo: `secoes` (padrão) ou `unico` (`CONTEUDO_MODO=unico`, legado).
@@ -4340,7 +4385,11 @@ async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalav
       const resumoEscritas = secoes.slice(0, n).map(a => `- ${a.titulo}: ${resumirSecao(a.texto)}`).join('\n');
       const sk = skills.secaoConteudoSkill({ ...ctxSkill, secao: s, secoesPlanejadas: titulos, resumoEscritas, metaPalavras: s.meta });
       if (n > 0) send(res, { type: 'token', text: '\n\n' });
-      const r = await gerarComContinuacao(res, sk, sess, client, { maxTokens: SECAO_MAX_TOKENS, nome: 'conteudo.secao', governar: true });
+      // Orçamento derivado da meta desta seção. Era 4.000 fixo: excessivo para
+      // a seção pequena e insuficiente para a grande — uma seção de 2.160
+      // palavras ocupa ~3.888 tokens e estourava com 3% de folga.
+      const maxTokensSecao = conteudoSecoes.orcamentoDeSaida(s.meta, ORCAMENTO);
+      const r = await gerarComContinuacao(res, sk, sess, client, { maxTokens: maxTokensSecao, nome: 'conteudo.secao', governar: true });
       s.texto = comTituloDaSecao(r.texto, s.titulo);
       s.truncada = r.truncada;
       tokens += r.completionTokens;
@@ -4379,7 +4428,9 @@ async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalav
       });
       observabilidade.definirContexto({ secao: titulo });
       const comp = await chamarOpenAI('chat', {
-        model: sk.model, max_tokens: SECAO_MAX_TOKENS,
+        // A expansão reescreve a seção inteira até a meta: mesmo orçamento da
+        // geração dela, derivado da mesma meta.
+        model: sk.model, max_tokens: conteudoSecoes.orcamentoDeSaida(s.meta, ORCAMENTO),
         messages: [{ role: 'system', content: sk.system }, { role: 'user', content: sk.user }]
       }, { signal: combineSignals(client.signal, makeAbortSignal(90_000)) }, { nome: 'conteudo.expandir-secao' });
       addUsage(comp.usage, sess);
@@ -4422,11 +4473,16 @@ async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalav
  * @param {Object} dados - `res`, `sess`, `client` e `ctxSkill`.
  * @returns {Promise<Object>} Texto da aula e resultado da verificação de completude.
  */
-async function gerarAulaPassadaUnica({ res, sess, client, ctxSkill }) {
+async function gerarAulaPassadaUnica({ res, sess, client, ctxSkill, metaPalavrasAula }) {
   const skill = skills.conteudoSkill(ctxSkill);
   let r;
   try {
-    r = await gerarComContinuacao(res, skill, sess, client, { maxTokens: MAX_TOKENS_AULA, nome: 'conteudo.aula', governar: true });
+    // Mesmo princípio do modo por seções: o orçamento vem da meta da aula. Sem
+    // meta (chamador legado que não a informa), cai no teto do modelo.
+    const maxTokens = metaPalavrasAula
+      ? conteudoSecoes.orcamentoDeSaida(metaPalavrasAula, ORCAMENTO)
+      : MAX_TOKENS_AULA;
+    r = await gerarComContinuacao(res, skill, sess, client, { maxTokens, nome: 'conteudo.aula', governar: true });
   } catch (err) {
     if (ehErroDeGovernanca(err)) guardarParcialAula(sess, ctxSkill.index + 1, err.parcial);
     throw err;
@@ -4591,7 +4647,13 @@ app.get('/api/conteudo', async (req, res) => {
     }
     if (refazer) sess.estadoAulas = {};
     sess.estadoAulas = sess.estadoAulas || {};
-    const metaPalavrasAula = conteudoSecoes.estimarMetaPalavrasAula({ duracao, nivel });
+    // O teto de palavras vem do ambiente, mas nunca acima do que cabe no
+    // orçamento de saída — `metaMaxPorAula()` aplica o `Math.min` e avisa.
+    const metaPalavrasAula = conteudoSecoes.estimarMetaPalavrasAula({
+      duracao, nivel,
+      metaMax: metaMaxPorAula(),
+      palavrasPorMinuto: Number(process.env.PALAVRAS_POR_MINUTO) || conteudoSecoes.PALAVRAS_POR_MINUTO
+    });
     send(res, {
       type: 'progress',
       message: alvo
@@ -4683,7 +4745,7 @@ app.get('/api/conteudo', async (req, res) => {
               send(res, { type: 'warning', text: `Aula ${i + 1}: o roteiro das seções veio inválido — gerando em passada única.` });
             }
           }
-          return r || gerarAulaPassadaUnica({ res: resAula, sess, client, ctxSkill });
+          return r || gerarAulaPassadaUnica({ res: resAula, sess, client, ctxSkill, metaPalavrasAula });
         });
       } catch (err) {
         if (!preview && err?.code === 'DISJUNTOR_DISPARADO') {
@@ -5785,7 +5847,15 @@ app.get('/api/aplicar-melhorias/confirmar', async (req, res) => {
         observacoesRevisor: obs,
         melhorias: observacoes[i]?.melhorias,
         metodologia: getMetodologia(sess),
-        bnccContext
+        bnccContext,
+        // A escapatória de reescrever a aula inteira só é oferecida quando ela
+        // cabe no orçamento. Uma aula longa reescrita com expansão passa do teto
+        // do modelo, e o prompt estaria autorizando o que não cabe — decidido
+        // aqui, antes da chamada, de forma determinística.
+        permiteReescritaIntegral: conteudoSecoes.cabeNoTeto(
+          Math.ceil(conteudoSecoes.contarPalavras(aula.texto) * FATOR_EXPANSAO_REESCRITA),
+          ORCAMENTO.teto, ORCAMENTO
+        )
       });
 
       const textoAntigo = aula.texto;

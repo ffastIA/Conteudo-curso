@@ -103,10 +103,22 @@ describe('geração por seções (duas passadas)', () => {
     expect(c).toHaveLength(4); // roteiro + 3 seções (2 planejadas + síntese)
     expect(c[0].response_format).toEqual({ type: 'json_object' });
     expect(c[0].stream).toBeUndefined();
-    for (const secao of c.slice(1)) {
+    // O teto de cada chamada é DERIVADO da meta daquela seção, não um número
+    // fixo (change orcamento-de-saida-derivado-da-meta). Com CONFIG de 60 min
+    // intermediário a aula mira 1.800 palavras, repartidas 720/720/360 — a
+    // síntese pesa metade. Os orçamentos acompanham: 1620/1620/810.
+    const conteudoSecoes = require('../../conteudo-secoes');
+    const metasEsperadas = conteudoSecoes.distribuirMetaPalavras(
+      conteudoSecoes.estimarMetaPalavrasAula({ duracao: 60, nivel: 'intermediario' }),
+      [{ titulo: 'Variáveis em JavaScript' }, { titulo: 'Funções em JavaScript' }, { titulo: 'Síntese' }]
+    );
+    c.slice(1).forEach((secao, k) => {
       expect(secao.stream).toBe(true);
-      expect(secao.max_tokens).toBe(4000); // teto por seção, não por aula
-    }
+      expect(secao.max_tokens).toBe(conteudoSecoes.orcamentoDeSaida(metasEsperadas[k]));
+    });
+    // E a proporção é o ponto: a síntese, que pede metade das palavras, recebe
+    // metade do orçamento — com teto fixo as três receberiam o mesmo.
+    expect(c[3].max_tokens).toBeLessThan(c[1].max_tokens);
     // a 3ª chamada (2ª seção) recebe o resumo da 1ª seção; a última é a síntese
     expect(c[2].messages[1].content).toContain('Resumo das seções já escritas');
     expect(c[2].messages[1].content).toContain('Variáveis em JavaScript');

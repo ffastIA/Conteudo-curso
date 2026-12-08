@@ -622,7 +622,7 @@ function truncateAula(texto, max = 1500) {
  *   `objetivosCurso`, `pesquisaBloco`, `metodologia` e `bnccContext`.
  * @returns {Skill}
  */
-const planoAulaSkill = ({ nome, duracao, nivel, publico, aula, index, total, ementa, planoEnsino, lessonSummaries, observacoes, objetivosCurso, metodologia, bnccContext, proporcaoTeoricoPratico, modalidade, preRequisitos, pesquisaBloco = '' }) => ({
+const planoAulaSkill = ({ nome, duracao, nivel, publico, aula, index, total, ementa, planoEnsino, lessonSummaries, observacoes, objetivosCurso, metodologia, bnccContext, proporcaoTeoricoPratico, modalidade, preRequisitos, pesquisaBloco = '', metaPalavras = 1200 }) => ({
   model: modeloEconomia(),
   system:
     'Você é especialista em design instrucional. Crie planos de aula ' +
@@ -650,7 +650,9 @@ const planoAulaSkill = ({ nome, duracao, nivel, publico, aula, index, total, eme
     `Inicie o documento com um cabeçalho de identificação em linhas curtas ` +
     `(Curso, Aula, Duração${modalidade ? ', Modalidade' : ''}${nivel ? ', Nível' : ''}), antes da sequência didática.\n` +
     `Inclua: objetivos, pré-requisitos, sequência didática com tempos ` +
-    `(abertura/desenvolvimento/encerramento), atividades, recursos e avaliação.` +
+    `(abertura/desenvolvimento/encerramento), atividades, recursos e avaliação.\n` +
+    `Extensão: NO MÁXIMO ${metaPalavras} palavras — este é um limite, não uma sugestão, ` +
+    `e o orçamento da resposta é dimensionado por ele.` +
     nivelBlock(nivel) +
     pesquisaBloco +
     pedagCtxBlock(metodologia, bnccContext)
@@ -885,7 +887,8 @@ const secaoConteudoSkill = ({ secao, secoesPlanejadas, resumoEscritas, metaPalav
       pedagCtxBlock(ctx.metodologia, ctx.bnccContext) + orientacoesBlock(ctx.orientacoes, { escopo: 'secao' }) + `\n\n` +
       `Resumo das seções já escritas (não repita o que já foi dito):\n${resumoEscritas || 'nenhuma — esta é a primeira seção'}\n\n` +
       `SEÇÃO A REDIGIR AGORA: "${secao.titulo}"${secao.objetivo ? ` — ${secao.objetivo}` : ''}\n` +
-      `Meta: cerca de ${metaPalavras} palavras. Escreva a seção COMPLETA, sem interrompê-la, e não escreva outras seções.` +
+      `Extensão: NO MÁXIMO ${metaPalavras} palavras — este é um limite, não uma sugestão, e o orçamento da resposta é dimensionado por ele. ` +
+      `Escreva a seção COMPLETA dentro desse limite, sem interrompê-la, e não escreva outras seções.` +
       orientacoesRegras(ctx.orientacoes, secao) +
       estruturaFixaBlock(ctx, secao) + `\n` +
       (ctx.pesquisaBloco && ctx.pesquisaBloco.includes('Regras de citação')
@@ -1190,7 +1193,7 @@ const revisaoQualidadeSkill = ({ config, ementa, planoEnsino, planoAulaTrecho, a
  * @param {string} [dados.bnccContext]
  * @returns {Skill}
  */
-const aplicarMelhoriasSkill = ({ config, aulaIndex, aulaTitulo, aulaObjetivos, conteudoAtual, observacoesRevisor, melhorias, metodologia, bnccContext }) => ({
+const aplicarMelhoriasSkill = ({ config, aulaIndex, aulaTitulo, aulaObjetivos, conteudoAtual, observacoesRevisor, melhorias, metodologia, bnccContext, permiteReescritaIntegral = true }) => ({
   model: modeloEconomia(),
   system:
     'Você é um especialista técnico e educador sênior. Revise e melhore o ' +
@@ -1223,8 +1226,12 @@ const aplicarMelhoriasSkill = ({ config, aulaIndex, aulaTitulo, aulaObjetivos, c
     `novo e descritivo — será acrescentado à aula.\n` +
     `3. Produza um bloco <<<SECAO:>>> para CADA seção afetada; seções não mencionadas ` +
     `permanecem como estão e NÃO devem ser reproduzidas.\n` +
-    `4. Só reescreva a aula INTEIRA, sem usar o formato de blocos acima, se a melhoria ` +
-    `pedida genuinamente exigir refazer o texto todo (isso é exceção, não a regra).\n` +
+    (permiteReescritaIntegral
+      ? `4. Só reescreva a aula INTEIRA, sem usar o formato de blocos acima, se a melhoria ` +
+        `pedida genuinamente exigir refazer o texto todo (isso é exceção, não a regra).\n`
+      : `4. NÃO reescreva a aula inteira em hipótese alguma: esta aula não caberia numa ` +
+        `única resposta, e o texto sairia cortado no meio. Mesmo que a melhoria pareça ` +
+        `exigir refazer tudo, produza os blocos <<<SECAO:>>> das seções afetadas.\n`) +
     `5. Se uma melhoria começar com um critério entre colchetes (ex.: "[Qualidade Didática] ..."), ` +
     `esse é o critério de qualidade que a melhoria visa elevar: concentre as mudanças ` +
     `EXCLUSIVAMENTE nas seções do conteúdo relacionadas a esse critério e NÃO toque seções ` +

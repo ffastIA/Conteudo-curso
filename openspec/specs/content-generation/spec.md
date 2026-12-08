@@ -211,16 +211,24 @@ As skills `pesquisaWebSkill` e `pesquisaFallbackSkill` SHALL injetar a variante 
 
 ---
 
-### Requirement: Teto uniforme de tokens de saída por aula
-Todas as gerações de conteúdo por aula (ramos streaming e web-search de `streamSkillToClient`) SHALL usar `max_tokens = MAX_TOKENS_AULA` (16.000). Quando a resposta terminar com `finish_reason: length`, o sistema SHALL emitir aviso SSE (`warning`) e log de console em ambos os ramos (no ramo streaming, o corte era silencioso).
+### Requirement: Orçamento de saída derivado da meta declarada
+Toda chamada de geração de conteúdo SHALL derivar seu `max_tokens` do tamanho declarado no próprio pedido, por um fator de conversão palavra→token e uma margem de segurança documentados, e SHALL NOT ser emitida com orçamento acima do teto de saída do modelo configurado. Quando a resposta terminar com `finish_reason: length`, o sistema SHALL emitir aviso SSE (`warning`) e registrar o corte via `logger`.
 
-#### Scenario: Corte detectado no ramo streaming
-- **WHEN** uma geração streaming (ex.: conteúdo de aula via gpt-4o-mini) atinge o teto de 16.000 tokens
-- **THEN** o cliente recebe o evento `warning` informando possível conteúdo incompleto e o console registra o corte
+#### Scenario: Orçamento proporcional ao pedido
+- **WHEN** uma seção com meta de 600 palavras e outra com meta de 2.160 palavras são geradas
+- **THEN** cada chamada recebe `max_tokens` derivado da sua própria meta, e ambas ficam com a mesma margem relativa de folga
 
-#### Scenario: Teto aplicado ao ramo web-search
-- **WHEN** qualquer skill com `web_search_options` é executada via `streamSkillToClient`
-- **THEN** a chamada usa `max_tokens: 16000` e `finish_reason`/tokens de completion ficam disponíveis via parâmetro `meta`
+#### Scenario: Teto do modelo nunca é ultrapassado
+- **WHEN** o orçamento derivado de uma meta excederia o teto de saída do modelo
+- **THEN** o valor é limitado ao teto antes da chamada, e o sistema avisa em vez de emitir um pedido que não cabe
+
+#### Scenario: Corte continua sendo sinalizado
+- **WHEN** uma geração termina com `finish_reason: length` apesar da margem
+- **THEN** o cliente recebe evento `warning` informando possível conteúdo incompleto e o corte é registrado no log
+
+#### Scenario: Nenhum pedido é emitido sem tamanho declarado
+- **WHEN** uma chamada de geração de conteúdo é construída
+- **THEN** existe um tamanho declarado no pedido do qual o orçamento deriva; não há chamada cujo teto seja escolhido independentemente do que foi pedido
 
 ### Requirement: Reaproveitamento do plano de aulas já existente
 `GET /api/conteudo` SHALL reaproveitar `sess.aulas` sempre que a lista já tiver pelo menos `numAulasEsperado` aulas, chamando `planLessons()` apenas quando a lista estiver ausente, vazia ou mais curta que o esperado. Um plano com MAIS aulas que `numAulasEsperado` é válido (a fórmula `carga × 60 ÷ duração` é um mínimo estimado) e SHALL NOT provocar replanejamento. Em modo preview (`preview=1`) o sistema SHALL NOT replanejar em nenhuma hipótese: o preview SHALL usar exatamente a lista que o cliente consultou em `GET /api/aulas`, e SHALL emitir evento SSE `error` quando não houver plano de aulas disponível.

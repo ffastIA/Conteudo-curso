@@ -46,7 +46,10 @@ describe('secaoConteudoSkill', () => {
     const u = sk(0, 'resumo anterior').user;
     for (const trecho of ['Redija UMA seção', 'Curso X', 'EMENTA-DO-CURSO', 'PLANO-DA-AULA', 'MAPA-DAS-AULAS', 'Seções planejadas', '1. Seção 1',
       '## Fontes e achados da pesquisa', 'Regras de citação', 'METODOLOGIA-ABP', 'Resumo das seções já escritas', 'resumo anterior',
-      'SEÇÃO A REDIGIR AGORA: "Seção 1"', 'Meta: cerca de 500 palavras', 'Nesta seção, cite com [F#]', 'Formato: comece exatamente com a linha "## Seção 1"',
+      // A meta é declarada como LIMITE, não como aproximação — o orçamento de
+      // saída da chamada é dimensionado por ela (change
+      // orcamento-de-saida-derivado-da-meta).
+      'SEÇÃO A REDIGIR AGORA: "Seção 1"', 'NO MÁXIMO 500 palavras', 'Nesta seção, cite com [F#]', 'Formato: comece exatamente com a linha "## Seção 1"',
       '### Fundamentação técnica']) {
       expect(u).toContain(trecho);
     }

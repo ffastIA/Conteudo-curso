@@ -15,6 +15,21 @@ const MAX_SECOES = 12;
 const FATOR_MINIMO = 0.8; // abaixo de 80% da meta a seção é considerada curta
 const PESO_SINTESE = 0.5; // a síntese é mais curta que as seções de objetivo
 
+// ── Tamanho da aula e orçamento de saída ─────────────────────────────────────
+// Eram literais soltos dentro de estimarMetaPalavrasAula. Nomeados aqui porque
+// META_PALAVRAS_MAX sustenta a garantia de que nenhum pedido excede o teto do
+// modelo, e um número invisível não pode sustentar garantia nenhuma.
+const META_PALAVRAS_MAX = 6000;   // teto pedagógico da aula
+const META_PALAVRAS_MIN = 800;
+const PALAVRAS_POR_MINUTO = 30;   // densidade de texto por minuto de aula
+
+// Conversão palavra→token: ~1,5 token por palavra em português, mais a
+// sobrecarga de Markdown (cabeçalhos, marcadores, cercas de código). Ponto de
+// partida a ser calibrado com `usage` real — ver scripts/calibrar-fator-tokens.js.
+const TOKENS_POR_PALAVRA = 1.8;
+const MARGEM_ORCAMENTO = 1.25;    // folga sobre o tamanho pedido
+const TETO_SAIDA_PADRAO = 16000;  // teto prático de saída do gpt-4o-mini
+
 /**
  * Normaliza um texto para comparação: remove acentos, pontuação e caixa.
  * @param {*} s
@@ -144,17 +159,92 @@ function parseRoteiroAula(resposta, { primeiraAula = false } = {}) {
 
 /**
  * Calcula a meta total de palavras de uma aula: ~30 palavras por minuto de aula,
- * ajustada pelo nível (básico ×0,9; avançado ×1,15) e limitada a [800, 6000].
- * @param {{duracao: (number|undefined), nivel: (string|undefined)}} [aula] - Duração em minutos (padrão 60) e nível do curso.
+ * ajustada pelo nível (básico ×0,9; avançado ×1,15) e limitada a
+ * [`META_PALAVRAS_MIN`, `META_PALAVRAS_MAX`].
+ *
+ * Os limites são parâmetros, não constantes fixas: quem chama (o `server.js`)
+ * pode baixá-los a partir do ambiente **e do que cabe no orçamento de saída**.
+ * Este módulo não lê `process.env` — ver o `@module` no topo.
+ * @param {Object} [aula]
+ * @param {number} [aula.duracao=60] - Duração da aula em minutos.
+ * @param {string} [aula.nivel] - Nível do curso.
+ * @param {number} [aula.metaMax=6000] - Teto de palavras por aula.
+ * @param {number} [aula.metaMin=800] - Piso de palavras por aula.
+ * @param {number} [aula.palavrasPorMinuto=30] - Densidade de texto por minuto de aula.
  * @returns {number}
  * @example
- * estimarMetaPalavrasAula({ duracao: 90, nivel: 'avançado' }); // => 3105
+ * estimarMetaPalavrasAula({ duracao: 90, nivel: 'avançado' });              // => 3105
+ * estimarMetaPalavrasAula({ duracao: 300, nivel: 'medio', metaMax: 4000 }); // => 4000
  */
-function estimarMetaPalavrasAula({ duracao, nivel } = {}) {
+function estimarMetaPalavrasAula({
+  duracao, nivel,
+  metaMax = META_PALAVRAS_MAX,
+  metaMin = META_PALAVRAS_MIN,
+  palavrasPorMinuto = PALAVRAS_POR_MINUTO
+} = {}) {
   const minutos = Number(duracao) > 0 ? Number(duracao) : 60;
   const n = norm(nivel);
   const fator = n.startsWith('basic') || n.startsWith('inic') ? 0.9 : n.startsWith('avanc') ? 1.15 : 1;
-  return Math.max(800, Math.min(6000, Math.round(minutos * 30 * fator)));
+  return Math.max(metaMin, Math.min(metaMax, Math.round(minutos * palavrasPorMinuto * fator)));
+}
+
+/**
+ * Converte uma meta de palavras no teto de `max_tokens` que a comporta, com
+ * margem de segurança, nunca acima do teto de saída do modelo.
+ *
+ * Existe porque um teto fixo por etapa é simultaneamente excessivo para a seção
+ * pequena e insuficiente para a grande: com 4.000 tokens fixos, uma seção de 600
+ * palavras tinha folga inerte e uma de 2.160 estourava com 3% de margem.
+ * @param {number} metaPalavras - Tamanho declarado no pedido.
+ * @param {Object} [opcoes]
+ * @param {number} [opcoes.fator=1.8] - Tokens por palavra (português + Markdown).
+ * @param {number} [opcoes.margem=1.25] - Folga sobre o tamanho pedido.
+ * @param {number} [opcoes.teto=16000] - Teto de saída do modelo.
+ * @returns {number} `max_tokens` da chamada.
+ * @example
+ * orcamentoDeSaida(600);   // => 1350
+ * orcamentoDeSaida(2160);  // => 4860
+ */
+function orcamentoDeSaida(metaPalavras, { fator = TOKENS_POR_PALAVRA, margem = MARGEM_ORCAMENTO, teto = TETO_SAIDA_PADRAO } = {}) {
+  const pedido = Number(metaPalavras) > 0 ? Number(metaPalavras) : 0;
+  return Math.min(teto, Math.ceil(pedido * fator * margem));
+}
+
+/**
+ * Quantas palavras cabem num teto de saída — a inversa de `orcamentoDeSaida`.
+ *
+ * É o que torna a garantia **estrutural**: o `server.js` aplica
+ * `Math.min(pedido, palavrasQueCabem(...))` ao teto de palavras por aula, de
+ * modo que nenhum valor de ambiente consiga produzir um pedido que não caiba.
+ * @param {number} [teto=16000] - Teto de saída do modelo.
+ * @param {Object} [opcoes]
+ * @param {number} [opcoes.fator=1.8]
+ * @param {number} [opcoes.margem=1.25]
+ * @returns {number} Máximo de palavras pedíveis numa chamada.
+ * @example
+ * palavrasQueCabem(16000); // => 7111
+ */
+function palavrasQueCabem(teto = TETO_SAIDA_PADRAO, { fator = TOKENS_POR_PALAVRA, margem = MARGEM_ORCAMENTO } = {}) {
+  return Math.floor(teto / (fator * margem));
+}
+
+/**
+ * Indica se um texto do tamanho declarado cabe no teto de saída.
+ *
+ * Usada pela Etapa 6 para decidir, **antes** de montar o prompt, se autoriza a
+ * reescrita integral da aula ou obriga o patch por seção.
+ * @param {number} metaPalavras
+ * @param {number} [teto=16000]
+ * @param {Object} [opcoes]
+ * @param {number} [opcoes.fator=1.8]
+ * @param {number} [opcoes.margem=1.25]
+ * @returns {boolean}
+ * @example
+ * cabeNoTeto(2000, 16000);  // => true
+ * cabeNoTeto(9000, 16000);  // => false
+ */
+function cabeNoTeto(metaPalavras, teto = TETO_SAIDA_PADRAO, { fator = TOKENS_POR_PALAVRA, margem = MARGEM_ORCAMENTO } = {}) {
+  return Math.ceil(Number(metaPalavras || 0) * fator * margem) <= teto;
 }
 
 /**
@@ -333,5 +423,8 @@ function limparFechamentosForaDeEscopo(secoes, { ultimaAula = false } = {}) {
 module.exports = {
   contarPalavras, parseRoteiroAula, estimarMetaPalavrasAula, distribuirMetaPalavras,
   verificarCompletude, caudaAberta, blocoDeCodigoAberto, ehSintese, ehMesmoTitulo,
-  tipoDaSecao, limparFechamentosForaDeEscopo, FATOR_MINIMO
+  tipoDaSecao, limparFechamentosForaDeEscopo, FATOR_MINIMO,
+  orcamentoDeSaida, palavrasQueCabem, cabeNoTeto,
+  META_PALAVRAS_MAX, META_PALAVRAS_MIN, PALAVRAS_POR_MINUTO,
+  TOKENS_POR_PALAVRA, MARGEM_ORCAMENTO, TETO_SAIDA_PADRAO
 };

@@ -141,6 +141,45 @@ tests/             — Testes unitários (skills, custo, logger, markdown…) e 
 
 ---
 
+### 3.4 Orçamento de saída: o teto deriva do pedido
+
+O `max_tokens` de cada chamada de geração é **derivado do tamanho declarado no
+pedido**, não um número fixo por etapa:
+
+```
+max_tokens = min( teto do modelo, ceil(metaPalavras × TOKENS_POR_PALAVRA × MARGEM) )
+```
+
+Um teto fixo era simultaneamente excessivo para a seção pequena e insuficiente
+para a grande: com 4.000 fixos, uma seção de 600 palavras tinha folga inerte e
+uma de 2.160 estourava com 3% de margem — e seções grandes acontecem por desenho
+sempre que a aula é longa e tem poucos objetivos, porque `roteiroAulaSkill` cria
+uma seção por objetivo.
+
+A conta fecha por construção. `estimarMetaPalavrasAula` limita a aula a
+`META_PALAVRAS_MAX` e `distribuirMetaPalavras` apenas reparte, então nenhuma
+seção pede mais que o teto da aula; e o teto efetivo é sempre
+`min(configurado, palavrasQueCabem(teto do modelo))` — nenhum valor de ambiente
+consegue produzir um pedido que não caiba. Com os padrões: 6.000 × 1,8 × 1,25 =
+13.500 < 16.000.
+
+| Variável | Padrão | O que controla |
+|---|---|---|
+| `PALAVRAS_POR_MINUTO` | 30 | tamanho das aulas em geral |
+| `META_PALAVRAS_MAX` | 6000 | teto por aula; só age acima de ~200 min |
+| `MAX_TOKENS_AULA` | 16000 | teto de saída do modelo (gpt-4o-mini não entrega mais) |
+| `TOKENS_POR_PALAVRA` | 1.8 | conversão; medido em 1,547 na linha de base |
+| `MARGEM_ORCAMENTO` | 1.25 | folga sobre o pedido |
+
+As funções puras ficam em `conteudo-secoes.js` (`orcamentoDeSaida`,
+`palavrasQueCabem`, `cabeNoTeto`), e `node scripts/calibrar-fator-tokens.js`
+remede o fator contra `docs/baseline/`.
+
+**O que isso NÃO garante**: nenhum sistema força o modelo a parar no limite
+pedido. As outras camadas é que fecham o ciclo — a verificação mecânica detecta
+o corte, e nada truncado é aceito como definitivo (`sectioned-lesson-generation`,
+`plano-aula-loop-resiliente`).
+
 ## 4. Modelos de dados
 
 ### CourseConfig
