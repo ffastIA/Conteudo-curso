@@ -2491,6 +2491,17 @@ app.get('/api/escolher-pasta', async (req, res) => {
   }
 });
 
+/**
+ * Campos de `sess.config` gravados por outra rota que não `POST /api/config`.
+ *
+ * Hoje são os três da Etapa 5, todos de `POST /api/orientacoes`. A Etapa 1 não
+ * os exibe nem os envia, então uma re-submissão dela os apagaria junto com o
+ * objeto inteiro. Esta lista é o ponto único que precisa crescer quando uma
+ * rota nova passar a gravar em `sess.config`.
+ * @type {string[]}
+ */
+const CAMPOS_DE_OUTRAS_ROTAS = ['orientacoes', 'exemplosEscopo', 'exemplosQtd'];
+
 // ── POST /api/config ────────────────────────────────────────────────────────
 app.post('/api/config', async (req, res) => {
   const sess = getSession(req, res);
@@ -2521,7 +2532,22 @@ app.post('/api/config', async (req, res) => {
   const camposConteudo = ['nome', 'publico', 'carga', 'duracao', 'nivel', 'objetivos'];
   const conteudoMudou = camposConteudo.some(k => (req.body[k] || '') !== (sess.config[k] || ''));
 
-  sess.config = req.body;
+  // `sess.config = req.body` substituía o objeto inteiro, e o payload da Etapa 1
+  // não carrega os campos que a Etapa 5 grava por `POST /api/orientacoes`.
+  // Resultado: voltar à Etapa 1 para corrigir um campo apagava, em silêncio, as
+  // orientações ao instrutor e a escolha de exemplos. Preservados por nome, e
+  // não por merge cego, para que o próximo campo de outra rota precise ser
+  // acrescentado aqui de propósito — e não herde a armadilha. Um
+  // `{ ...sess.config, ...req.body }` resolveria o caso de hoje e impediria a
+  // Etapa 1 de esvaziar os próprios campos opcionais.
+  const preservados = {};
+  for (const k of CAMPOS_DE_OUTRAS_ROTAS) {
+    if (sess.config?.[k] !== undefined) preservados[k] = sess.config[k];
+  }
+  // `...preservados` DEPOIS de `...req.body`: se um dia o payload da Etapa 1
+  // passar a mandar um desses campos, o valor já gravado continua vencendo e a
+  // rota dona segue sendo a única a alterá-lo.
+  sess.config = { ...req.body, ...preservados };
   governanca.carregarUso(sess); // restaura scr/uso.json se o projeto já existir
 
   // pastaProjeto não entra em conteudoMudou (não deve reprocessar o pipeline),
