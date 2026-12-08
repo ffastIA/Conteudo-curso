@@ -402,6 +402,91 @@ describe('contagem com artefatos de exemplo', () => {
   });
 });
 
+describe('contagem de exemplos × cercas de código', () => {
+  const CERCA = '```';
+
+  // Material sobre documentação, Markdown ou modelos de documento mostra ao
+  // aluno o cabeçalho que ele deve escrever. Dentro da cerca, `#### Exemplo 1`
+  // é texto citado — não é um artefato que a seção entregou.
+  const CITADO = [
+    '### Conteudo',
+    'Texto.',
+    CERCA + 'markdown',
+    '#### Exemplo 1',
+    'modelo que o aluno deve preencher',
+    CERCA,
+    'Mais texto depois da cerca.'
+  ].join('\n');
+
+  test('cabeçalho de exemplo citado dentro de cerca não é artefato', () => {
+    expect(c.contarExemplos(CITADO)).toBe(0);
+  });
+
+  // A falha oposta e pior: sem cabeçalho posterior fora da cerca, o bloco "de
+  // exemplo" era comido até o fim da entrada e levava junto a prosa seguinte.
+  // A seção boa aparecia com 4 palavras contra uma meta de milhares, era
+  // marcada `curta` e reescrita à toa — uma chamada paga que degrada o texto.
+  test('a prosa depois da cerca continua contando', () => {
+    expect(c.contarPalavras(CITADO)).toBe(19);
+    expect(c.contarPalavrasSemExemplos(CITADO)).toBe(19);
+  });
+
+  // Regressão oposta, que já funciona hoje: um exemplo REAL que contém uma
+  // cerca dentro dele é um artefato, e o corpo inteiro sai da prosa.
+  test('exemplo real com cerca dentro é contado e removido por inteiro', () => {
+    const t = [
+      '## S',
+      'prosa um dois',
+      '#### Exemplo 1',
+      CERCA + 'js',
+      'const x = 1;',
+      CERCA,
+      '### Erros comuns',
+      'fim'
+    ].join('\n');
+    expect(c.contarExemplos(t)).toBe(1);
+    const resto = c.semBlocosDeExemplo(t);
+    expect(resto).not.toContain('const x = 1;');
+    expect(resto).toContain('### Erros comuns');
+    expect(c.contarPalavrasSemExemplos(t)).toBe(9); // ## S prosa um dois ### Erros comuns fim
+  });
+
+  // Comportamento preservado, não defeito: cerca aberta e nunca fechada depois
+  // de um exemplo real faz o bloco correr até o fim da entrada.
+  test('cerca aberta e não fechada depois de um exemplo real corre até o fim', () => {
+    const t = ['## S', 'prosa um dois', '#### Exemplo 1', CERCA + 'js', 'const x = 1;', 'ainda dentro'].join('\n');
+    expect(c.contarExemplos(t)).toBe(1);
+    expect(c.contarPalavrasSemExemplos(t)).toBe(5); // ## S prosa um dois
+  });
+
+  // O caminho comum — 99% do material não tem cerca alguma. A varredura por
+  // linha não pode alterar o resultado aqui, ou a correção troca um defeito
+  // raro por uma regressão geral.
+  test('texto sem cerca nenhuma: o caminho comum não muda', () => {
+    const t = [
+      '## S',
+      'prosa um dois tres',
+      '#### Exemplo 1',
+      'corpo do primeiro',
+      '#### Exemplo 2',
+      'corpo do segundo',
+      '### Erros comuns',
+      'fim'
+    ].join('\n');
+    expect(c.contarExemplos(t)).toBe(2);
+    expect(c.contarPalavras(t)).toBe(22);
+    expect(c.contarPalavrasSemExemplos(t)).toBe(10); // ## S prosa um dois tres ### Erros comuns fim
+  });
+
+  test('vazio, null e undefined não lançam', () => {
+    for (const v of ['', null, undefined]) {
+      expect(c.contarExemplos(v)).toBe(0);
+      expect(c.semBlocosDeExemplo(v)).toBe('');
+      expect(c.contarPalavrasSemExemplos(v)).toBe(0);
+    }
+  });
+});
+
 describe('normalizarExemplos', () => {
   test.each([
     ['config ausente', undefined, { escopo: 'objetivo', quantidade: 1 }],

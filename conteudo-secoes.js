@@ -115,6 +115,42 @@ function contarPalavras(texto) {
 }
 
 /**
+ * Cabeçalho que delimita um artefato de exemplo (`#### Exemplo N`).
+ * @type {RegExp}
+ */
+const CABECALHO_EXEMPLO = /^#{4}[ \t]*Exemplo\b/i;
+
+/**
+ * Cabeçalho de nível 2 a 4, que encerra um bloco de exemplo em curso.
+ * @type {RegExp}
+ */
+const CABECALHO_QUALQUER = /^#{2,4}[ \t]/;
+
+/**
+ * Quebra o texto em linhas dizendo, para cada uma, se ela está dentro de uma
+ * cerca de código — três crases no início da linha, a mesma definição que
+ * `blocoDeCodigoAberto` usa, para que as duas funções concordem sobre o que é
+ * uma cerca. A linha que abre e a que fecha a cerca contam como dentro.
+ *
+ * É esta varredura que impede confundir um `#### Exemplo` **citado** dentro de
+ * um bloco de código com um artefato que a seção realmente entregou — caso
+ * corriqueiro em material sobre documentação, Markdown ou modelos de documento,
+ * em que o cabeçalho é mostrado ao aluno para ele preencher. Uma regex sobre o
+ * texto inteiro não tem como saber disso.
+ * @param {*} texto
+ * @returns {Array<{linha: string, dentro: boolean}>} Uma entrada por linha.
+ */
+function linhasComEstadoDeCerca(texto) {
+  let dentro = false;
+  return String(texto || '').split('\n').map((linha) => {
+    const cerca = /^\s*```/.test(linha);
+    const estava = dentro;
+    if (cerca) dentro = !dentro;
+    return { linha, dentro: estava || cerca };
+  });
+}
+
+/**
  * Remove os blocos de exemplo (`#### Exemplo N` até o próximo cabeçalho de nível
  * 4, 3 ou 2) e devolve o restante do texto.
  *
@@ -122,13 +158,26 @@ function contarPalavras(texto) {
  * inteira: a subseção contém também a analogia em prosa, que sempre contou para
  * a meta e deve continuar contando. Com zero exemplos nada é removido, e a
  * escolha "0 exemplos" fica literalmente sem efeito sobre a contagem.
+ *
+ * Tanto o cabeçalho que abre o bloco quanto o que o fecha só valem **fora de
+ * cerca de código**. Sem isso, um `#### Exemplo` citado dentro de uma cerca
+ * abria um bloco que, por não haver cabeçalho posterior fora dela, era comido
+ * até o fim da entrada e levava junto a prosa seguinte: a seção boa aparecia
+ * com um punhado de palavras, era marcada `curta` e reescrita à toa.
  * @param {*} texto
  * @returns {string} O texto sem os blocos de exemplo.
+ * @example
+ * semBlocosDeExemplo('Prosa.\n#### Exemplo 1\ncorpo\n### Fim'); // 'Prosa.\n### Fim'
  */
 function semBlocosDeExemplo(texto) {
-  // `$(?![\s\S])` é fim de ENTRADA. Um `$` simples, com a flag `m`, casaria no
-  // fim da própria linha do cabeçalho e removeria só ela, deixando o corpo.
-  return String(texto || '').replace(/^#{4}[ \t]*Exemplo\b[\s\S]*?(?=^#{2,4}[ \t]|$(?![\s\S]))/gim, '');
+  let descartando = false;
+  const mantidas = [];
+  for (const { linha, dentro } of linhasComEstadoDeCerca(texto)) {
+    if (!dentro && CABECALHO_EXEMPLO.test(linha)) { descartando = true; continue; }
+    if (descartando && !dentro && CABECALHO_QUALQUER.test(linha)) descartando = false;
+    if (!descartando) mantidas.push(linha);
+  }
+  return mantidas.join('\n');
 }
 
 /**
@@ -154,12 +203,18 @@ function contarPalavrasSemExemplos(texto) {
  * Conta cabeçalhos `#### Exemplo`, não cercas de código: a cerca é específica de
  * programação, e o mesmo material pode precisar de uma receita, um procedimento
  * ou uma cláusula contratual.
+ *
+ * Um cabeçalho **dentro** de cerca não conta: ali ele é texto citado, o modelo
+ * que o aluno deve preencher. Contá-lo deixaria passar a verificação uma seção
+ * que declarou um exemplo e não entregou nenhum.
  * @param {*} texto
  * @returns {number}
+ * @example
+ * contarExemplos('#### Exemplo 1\ncorpo'); // 1
  */
 function contarExemplos(texto) {
-  const m = String(texto || '').match(/^#{4}[ \t]*Exemplo\b/gim);
-  return m ? m.length : 0;
+  return linhasComEstadoDeCerca(texto)
+    .filter(({ linha, dentro }) => !dentro && CABECALHO_EXEMPLO.test(linha)).length;
 }
 
 /**
