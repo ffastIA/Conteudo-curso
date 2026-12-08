@@ -396,10 +396,13 @@ const CONTEUDO_SEARCH_TIMEOUT_MS = 90_000;
 // ausência disso que fazia o teste da invariante reimplementar a função.
 const orcamentoEtapa5 = require('./orcamento-etapa5');
 orcamentoEtapa5.definirAviso(m => logger.warn(m));
+// Só o que este arquivo usa: `fatoresNivelDoAmbiente`, `palavrasParaProsa`,
+// `metaMaxPorObjetivo` e `palavrasPorExemplo` ficavam desestruturados sem uso, e
+// ter o `palavrasPorExemplo` bruto à mão convidava justamente ao desvio que
+// `orcamentoDaSecao` fecha.
 const {
-  MAX_TOKENS_AULA, ORCAMENTO, fatoresNivelDoAmbiente, maxObjetivosPorAula,
-  palavrasParaProsa, metaMaxPorObjetivo, metaDeProsa, palavrasPorExemplo,
-  palavrasPorExemploEfetivo, exemplosDaConfig
+  MAX_TOKENS_AULA, ORCAMENTO, maxObjetivosPorAula, metaDeProsa,
+  orcamentoDaSecao, exemplosDaConfig
 } = orcamentoEtapa5;
 // Máximo de tentativas de continuação quando a aplicação de melhorias corta
 // por limite de tokens antes de desistir e preservar o conteúdo anterior.
@@ -4500,12 +4503,9 @@ async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalav
       // exemplo. Era 4.000 fixo: excessivo para a seção pequena e insuficiente
       // para a grande — uma seção de 2.160 palavras ocupa ~3.888 tokens e
       // estourava com 3% de folga. E, sem a parcela dos exemplos, o corte
-      // cairia justamente no artefato, que vem por último na seção.
-      // `palavrasPorExemploEfetivo` e não `palavrasPorExemplo`: a fatia de cada
-      // artefato é limitada para que a reserva inteira caiba no teto. Usar o
-      // pedido bruto aqui reabriria a conta que `metaDeProsa()` fechou.
-      const maxTokensSecao = conteudoSecoes.orcamentoDeSaida(
-        s.meta + (s.exemplos || 0) * palavrasPorExemploEfetivo(s.exemplos || 0), ORCAMENTO);
+      // cairia justamente no artefato, que vem por último na seção. A conta
+      // mora em `orcamentoDaSecao` para que a expansão não possa divergir dela.
+      const maxTokensSecao = orcamentoDaSecao(s);
       const r = await gerarComContinuacao(res, sk, sess, client, { maxTokens: maxTokensSecao, nome: 'conteudo.secao', governar: true });
       s.texto = comTituloDaSecao(r.texto, s.titulo);
       s.truncada = r.truncada;
@@ -4550,9 +4550,12 @@ async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalav
       });
       observabilidade.definirContexto({ secao: titulo });
       const comp = await chamarOpenAI('chat', {
-        // A expansão reescreve a seção inteira até a meta: mesmo orçamento da
-        // geração dela, derivado da mesma meta.
-        model: sk.model, max_tokens: conteudoSecoes.orcamentoDeSaida(s.meta, ORCAMENTO),
+        // A expansão reescreve a seção inteira — prosa E artefatos de exemplo —,
+        // então o teto é o MESMO da geração, pela mesma função. Derivar só de
+        // `s.meta`, como antes, cortava no artefato (que vem por último) e a
+        // resposta voltava com `finish_reason: 'length'`, descartada logo
+        // abaixo: a seção mandada para cá por não ter exemplos ficava sem eles.
+        model: sk.model, max_tokens: orcamentoDaSecao(s),
         messages: [{ role: 'system', content: sk.system }, { role: 'user', content: sk.user }]
       }, { signal: combineSignals(client.signal, makeAbortSignal(90_000)) }, { nome: 'conteudo.expandir-secao' });
       addUsage(comp.usage, sess);

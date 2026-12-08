@@ -118,6 +118,27 @@ describe('o teto efetivo é limitado por construção', () => {
     expect(avisos.some(m => m.includes('PALAVRAS_POR_EXEMPLO'))).toBe(true);
   });
 
+  // Achado em review: o aviso de clamp saía em toda chamada, e uma só
+  // `metaDeProsa()` chama `palavrasPorExemploEfetivo` três vezes — mais uma por
+  // seção na geração. Eram ~11 linhas idênticas por aula.
+  test('o mesmo aviso de limitação não repete', () => {
+    const avisos = [];
+    orcamentoEtapa5.definirAviso(m => avisos.push(m));
+    process.env.PALAVRAS_POR_EXEMPLO = '2500';
+
+    orcamentoEtapa5.metaDeProsa({ nivel: 'intermediario', exemplos: 3 });
+    for (let i = 0; i < 5; i++) orcamentoEtapa5.palavrasPorExemploEfetivo(3);
+
+    const doExemplo = avisos.filter(m => m.includes('PALAVRAS_POR_EXEMPLO=2500'));
+    expect(doExemplo).toHaveLength(1);
+
+    // E o dedup é por mensagem, não um "avisa uma vez e cala para sempre": outra
+    // combinação ainda avisa.
+    process.env.PALAVRAS_POR_EXEMPLO = '3000';
+    orcamentoEtapa5.palavrasPorExemploEfetivo(3);
+    expect(avisos.filter(m => m.includes('PALAVRAS_POR_EXEMPLO=3000'))).toHaveLength(1);
+  });
+
   test('metaMaxPorObjetivo nunca devolve valor negativo', () => {
     process.env.PALAVRAS_POR_EXEMPLO = '99999';
     for (const n of [0, 1, 2, 3]) {
@@ -136,13 +157,42 @@ describe('o teto efetivo é limitado por construção', () => {
 describe('o orçamento de cada chamada deriva da meta', () => {
   test('a geração de seção não usa mais teto fixo', () => {
     expect(FONTE).not.toContain('const SECAO_MAX_TOKENS');
-    expect(FONTE).toContain('conteudoSecoes.orcamentoDeSaida(s.meta, ORCAMENTO)');
+    expect(FONTE).toContain('const maxTokensSecao = orcamentoDaSecao(s);');
   });
 
-  test('a expansão de seção curta usa o mesmo orçamento da seção', () => {
+  // A versão anterior deste teste exigia que a expansão usasse
+  // `orcamentoDeSaida(s.meta, ORCAMENTO)` — e era justamente esse o defeito:
+  // igualava a expansão à meta, não ao orçamento da seção, que inclui os
+  // artefatos de exemplo. Agora os dois pontos chamam a mesma função.
+  test('a expansão de seção usa o mesmo orçamento da geração', () => {
     const inicio = FONTE.indexOf('conteudo.expandir-secao');
-    const trecho = FONTE.slice(Math.max(0, inicio - 700), inicio);
-    expect(trecho).toContain('conteudoSecoes.orcamentoDeSaida(s.meta, ORCAMENTO)');
+    const trecho = FONTE.slice(Math.max(0, inicio - 900), inicio);
+    expect(trecho).toContain('max_tokens: orcamentoDaSecao(s)');
+    expect(trecho).not.toContain('orcamentoDeSaida(s.meta, ORCAMENTO)');
+  });
+
+  // A garantia real, na função e não na string: o teto da seção precisa cobrir
+  // a prosa MAIS os artefatos. Sem isso o corte cai no artefato, que vem por
+  // último, e a expansão inteira é descartada por `finish_reason: 'length'`.
+  test('orcamentoDaSecao reserva espaço para os artefatos de exemplo', () => {
+    const semExemplos = orcamentoEtapa5.orcamentoDaSecao({ meta: 800, exemplos: 0 });
+    const comExemplos = orcamentoEtapa5.orcamentoDaSecao({ meta: 800, exemplos: 2 });
+    expect(comExemplos).toBeGreaterThan(semExemplos);
+    expect(semExemplos).toBe(
+      conteudoSecoes.orcamentoDeSaida(800, orcamentoEtapa5.ORCAMENTO));
+    expect(comExemplos).toBe(conteudoSecoes.orcamentoDeSaida(
+      800 + 2 * orcamentoEtapa5.palavrasPorExemploEfetivo(2), orcamentoEtapa5.ORCAMENTO));
+
+    // E continua cabendo no teto do modelo, que é o ponto de toda a cadeia.
+    expect(comExemplos).toBeLessThanOrEqual(orcamentoEtapa5.ORCAMENTO.teto);
+  });
+
+  // Seção sem meta declarada não pode virar `NaN` no `max_tokens`: a chamada
+  // seria rejeitada pela API em vez de gerar a seção.
+  test('orcamentoDaSecao tolera seção sem meta e sem exemplos', () => {
+    expect(orcamentoEtapa5.orcamentoDaSecao({})).toBe(
+      conteudoSecoes.orcamentoDeSaida(0, orcamentoEtapa5.ORCAMENTO));
+    expect(Number.isFinite(orcamentoEtapa5.orcamentoDaSecao(undefined))).toBe(true);
   });
 
   test('a passada única deriva da meta por objetivo quando a recebe', () => {

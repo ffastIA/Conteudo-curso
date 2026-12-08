@@ -13,6 +13,7 @@ module.exports = {
     'server.js',
     'skills.js',
     'conteudo-secoes.js',
+    'orcamento-etapa5.js',
     'fundamentacao.js',
     'avaliacao.js',
     'observabilidade.js',

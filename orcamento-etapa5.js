@@ -51,6 +51,31 @@ let avisar = () => {};
  */
 function definirAviso(fn) {
   avisar = typeof fn === 'function' ? fn : () => {};
+  jaAvisados.clear();
+}
+
+/**
+ * Mensagens de limitação já emitidas, para não repetir a mesma.
+ *
+ * Os avisos deste módulo falam de configuração estática (`.env` combinado com a
+ * escolha de exemplos), então a segunda cópia da mesma frase não informa nada —
+ * e eram muitas: uma `metaDeProsa()` chama {@link palavrasPorExemploEfetivo}
+ * três vezes, e a geração a chama de novo por seção, o que rendia ~11 linhas
+ * idênticas por aula e afogava o log. Limpo por {@link definirAviso} para que
+ * cada teste que instale um coletor comece do zero.
+ * @type {Set<string>}
+ */
+const jaAvisados = new Set();
+
+/**
+ * Emite um aviso de limitação apenas na primeira vez que a mensagem aparece.
+ * @param {string} mensagem - Aviso já formatado.
+ * @returns {void}
+ */
+function avisarUmaVez(mensagem) {
+  if (jaAvisados.has(mensagem)) return;
+  jaAvisados.add(mensagem);
+  avisar(mensagem);
 }
 
 // Teto de tokens de saída por aula, uniforme em todas as gerações de conteúdo
@@ -141,7 +166,7 @@ function palavrasPorExemploEfetivo(exemplosPorSecao = 0) {
   const maxPorArtefato = Math.floor(
     conteudoSecoes.palavrasQueCabem(ORCAMENTO.teto, ORCAMENTO) / n);
   if (pedido > maxPorArtefato) {
-    avisar(`[conteudo] PALAVRAS_POR_EXEMPLO=${pedido} × ${n} artefato(s) não cabe ` +
+    avisarUmaVez(`[conteudo] PALAVRAS_POR_EXEMPLO=${pedido} × ${n} artefato(s) não cabe ` +
       `no teto de saída (${ORCAMENTO.teto} tokens); usando ${maxPorArtefato} por artefato.`);
     return maxPorArtefato;
   }
@@ -169,7 +194,7 @@ function metaMaxPorObjetivo(exemplosPorSecao = 0) {
   const reserva = n * palavrasPorExemploEfetivo(n);
   const cabe = palavrasParaProsa(exemplosPorSecao);
   if (pedido > cabe) {
-    avisar(`[conteudo] PALAVRAS_MAX_POR_OBJETIVO=${pedido} não cabe no teto de saída ` +
+    avisarUmaVez(`[conteudo] PALAVRAS_MAX_POR_OBJETIVO=${pedido} não cabe no teto de saída ` +
       `(${ORCAMENTO.teto} tokens${reserva ? `, ${reserva} palavras reservadas para exemplos` : ''}); usando ${cabe}.`);
     return cabe;
   }
@@ -202,7 +227,7 @@ function metaDeProsa({ nivel, exemplos = 0 } = {}) {
   const pisoPedido = Number(process.env.META_PALAVRAS_MIN) || conteudoSecoes.META_PALAVRAS_MIN;
   const metaMin = Math.min(pisoPedido, palavrasParaProsa(exemplos));
   if (metaMin < pisoPedido) {
-    avisar(`[conteudo] META_PALAVRAS_MIN=${pisoPedido} não cabe junto com ` +
+    avisarUmaVez(`[conteudo] META_PALAVRAS_MIN=${pisoPedido} não cabe junto com ` +
       `${exemplos} exemplo(s) por seção; usando ${metaMin}.`);
   }
   return conteudoSecoes.metaPorObjetivo({
@@ -244,6 +269,33 @@ function exemplosDaConfig(sess) {
   });
 }
 
+/**
+ * Orçamento de saída (`max_tokens`) de uma seção de aula: a meta de prosa MAIS a
+ * reserva dos artefatos de exemplo que a seção declarou.
+ *
+ * Existe para que os dois pontos que pedem a MESMA seção ao modelo — a geração e
+ * a passada de expansão — não possam divergir. Divergiram: a expansão derivava o
+ * teto só de `meta`, enquanto o prompt pedia prosa **e** exemplos. Como o
+ * artefato vem por último na seção, o corte caía justamente nele, a resposta
+ * voltava com `finish_reason: 'length'` e era descartada inteira — a seção que
+ * fora mandada para expansão por não ter exemplos continuava sem exemplos.
+ *
+ * Usa {@link palavrasPorExemploEfetivo}, nunca o `palavrasPorExemplo()` bruto: a
+ * fatia de cada artefato é limitada para que a reserva caiba no teto, e o pedido
+ * bruto reabriria a conta que {@link metaDeProsa} fechou.
+ * @param {Object} secao - Seção planejada no roteiro.
+ * @param {number} secao.meta - Palavras de prosa previstas para a seção.
+ * @param {number} [secao.exemplos=0] - Artefatos de exemplo que a seção carrega.
+ * @returns {number} `max_tokens` da chamada que redige ou reescreve a seção.
+ * @example
+ * orcamentoDaSecao({ meta: 800, exemplos: 2 });
+ */
+function orcamentoDaSecao(secao) {
+  const n = Math.max(0, Math.round(Number(secao?.exemplos) || 0));
+  const palavras = (Number(secao?.meta) || 0) + n * palavrasPorExemploEfetivo(n);
+  return conteudoSecoes.orcamentoDeSaida(palavras, ORCAMENTO);
+}
+
 module.exports = {
   definirAviso,
   MAX_TOKENS_AULA,
@@ -255,5 +307,6 @@ module.exports = {
   metaDeProsa,
   palavrasPorExemplo,
   palavrasPorExemploEfetivo,
+  orcamentoDaSecao,
   exemplosDaConfig
 };
