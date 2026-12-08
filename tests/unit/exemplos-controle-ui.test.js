@@ -3,11 +3,17 @@
 /**
  * @file Controle de exemplos da Etapa 5 (change exemplos-como-artefato).
  *
- * O projeto não tem jsdom e a suíte roda em `testEnvironment: 'node'`, então o
- * HTML é conferido estruturalmente — como já se faz com `server.js` em
- * tests/integration/orcamento-no-servidor.test.js. A LÓGICA de exclusividade,
- * essa sim, é executada: as duas funções são extraídas de `app.js` e rodadas
- * contra um DOM mínimo, porque "escolha única" é comportamento, não texto.
+ * O projeto não tem jsdom e a suíte roda em `testEnvironment: 'node'`, então a
+ * PRESENÇA do controle no HTML é conferida estruturalmente — como já se faz com
+ * `server.js` em tests/integration/orcamento-no-servidor.test.js. Toda a LÓGICA,
+ * essa sim, é executada: as funções são extraídas de `app.js` e rodadas contra um
+ * DOM mínimo, porque "escolha única", "a escolha vai junto do envio" e "a
+ * restauração sincroniza" são comportamento, não texto.
+ *
+ * Limite declarado: sem ferramenta de DOM nenhum teste aqui prova que um clique
+ * real dispara `sincronizarEscopoExemplos` — a fiação de eventos de `app.js`
+ * continua sem cobertura. O que está provado é que as funções fazem a coisa certa
+ * quando chamadas, e que a restauração do projeto as chama.
  */
 
 const fs = require('fs');
@@ -16,6 +22,42 @@ const path = require('path');
 const raiz = path.join(__dirname, '..', '..');
 const HTML = fs.readFileSync(path.join(raiz, 'public', 'index.html'), 'utf-8');
 const APP = fs.readFileSync(path.join(raiz, 'public', 'app.js'), 'utf-8');
+
+// DOM mínimo: só o que as funções sob teste tocam.
+function montarDom(escopoMarcado = 'objetivo', qtd = '1', orientacoes = '') {
+  const caixas = ['objetivo', 'aula'].map(value => ({ value, checked: value === escopoMarcado }));
+  const elementos = {
+    exemplosQtd: { value: String(qtd) },
+    exemplosHint: { textContent: '' },
+    orientacoes: { value: orientacoes }
+  };
+  return {
+    caixas,
+    elementos,
+    document: {
+      querySelectorAll: (sel) => sel === '.exemplos-escopo' ? caixas : [],
+      querySelector: (sel) => sel === '.exemplos-escopo:checked' ? caixas.find(c => c.checked) : null,
+      getElementById: (id) => elementos[id] || null
+    }
+  };
+}
+
+/**
+ * Extrai funções de `app.js` por nome e as executa contra o DOM falso.
+ * `extras` injeta no escopo o que a função depende e não é função extraída
+ * (hoje só `state`, de que `precisaPreview` precisa).
+ */
+function carregar(dom, nomes = ['lerExemplos', 'sincronizarEscopoExemplos'], extras = {}) {
+  const extrai = (nome) => {
+    const ini = APP.indexOf(`function ${nome}(`);
+    expect(ini).toBeGreaterThan(-1);
+    return APP.slice(ini, APP.indexOf('\n}', ini) + 2);
+  };
+  const fonte = nomes.map(extrai).join('\n') + `\nreturn { ${nomes.join(', ')} };`;
+  const chaves = Object.keys(extras);
+  // eslint-disable-next-line no-new-func
+  return new Function('document', ...chaves, fonte)(dom.document, ...chaves.map(k => extras[k]));
+}
 
 describe('o controle existe no HTML com os padrões pedidos', () => {
   test('duas opções de escopo, "por objetivo" marcada', () => {
@@ -42,36 +84,6 @@ describe('o controle existe no HTML com os padrões pedidos', () => {
 });
 
 describe('escolha única — comportamento, não texto', () => {
-  // DOM mínimo: só o que as duas funções tocam.
-  function montarDom(escopoMarcado = 'objetivo', qtd = '1') {
-    const caixas = ['objetivo', 'aula'].map(value => ({ value, checked: value === escopoMarcado }));
-    const elementos = {
-      exemplosQtd: { value: String(qtd) },
-      exemplosHint: { textContent: '' }
-    };
-    return {
-      caixas,
-      elementos,
-      document: {
-        querySelectorAll: (sel) => sel === '.exemplos-escopo' ? caixas : [],
-        querySelector: (sel) => sel === '.exemplos-escopo:checked' ? caixas.find(c => c.checked) : null,
-        getElementById: (id) => elementos[id] || null
-      }
-    };
-  }
-
-  function carregar(dom) {
-    const extrai = (nome) => {
-      const ini = APP.indexOf(`function ${nome}(`);
-      expect(ini).toBeGreaterThan(-1);
-      return APP.slice(ini, APP.indexOf('\n}', ini) + 2);
-    };
-    const fonte = extrai('lerExemplos') + '\n' + extrai('sincronizarEscopoExemplos') +
-      '\nreturn { lerExemplos, sincronizarEscopoExemplos };';
-    // eslint-disable-next-line no-new-func
-    return new Function('document', fonte)(dom.document);
-  }
-
   test('marcar uma desmarca a outra', () => {
     const dom = montarDom('objetivo');
     const api = carregar(dom);
@@ -117,20 +129,47 @@ describe('escolha única — comportamento, não texto', () => {
 
 describe('o controle chega ao servidor e sobrevive ao recarregamento', () => {
   test('a escolha vai junto das orientações', () => {
-    expect(APP).toContain("body: JSON.stringify({ orientacoes: orientacoesVal, ...lerExemplos() })");
+    const dom = montarDom('aula', '3', '  Use exemplos do varejo.  ');
+    const api = carregar(dom, ['lerExemplos', 'corpoDasOrientacoes']);
+    expect(api.corpoDasOrientacoes()).toEqual({
+      orientacoes: 'Use exemplos do varejo.',
+      exemplosEscopo: 'aula',
+      exemplosQtd: 3
+    });
   });
 
   // Mudar de 1 para 3 artefatos muda o material tanto quanto mudar o tom: a
-  // prévia aprovada deixa de representar o que será gerado.
-  test('mudar a escolha invalida a prévia aprovada', () => {
-    const ini = APP.indexOf('function precisaPreview(');
-    const corpo = APP.slice(ini, APP.indexOf('\n}', ini));
-    expect(corpo).toContain('exemplosEscopo');
-    expect(corpo).toContain('exemplosQtd');
+  // prévia aprovada deixa de representar o que será gerado. As duas direções
+  // importam — uma comparação sempre verdadeira passaria só na primeira.
+  test('mudar a quantidade invalida a prévia aprovada', () => {
+    const dom = montarDom('objetivo', '3', 'texto');
+    const state = {
+      estadoAulas: {},
+      previewAprovado: { orientacoes: 'texto', exemplosEscopo: 'objetivo', exemplosQtd: 1 }
+    };
+    const api = carregar(dom, ['lerExemplos', 'precisaPreview'], { state });
+    expect(api.precisaPreview()).toBe(true);
   });
 
-  test('a restauração do projeto repopula as duas opções', () => {
-    expect(APP).toContain("cb.checked = cb.value === c.exemplosEscopo");
-    expect(APP).toContain("sel.value = String(c.exemplosQtd)");
+  test('prévia aprovada com a mesma escolha continua valendo', () => {
+    const dom = montarDom('objetivo', '1', 'texto');
+    const state = {
+      estadoAulas: {},
+      previewAprovado: { orientacoes: 'texto', exemplosEscopo: 'objetivo', exemplosQtd: 1 }
+    };
+    const api = carregar(dom, ['lerExemplos', 'precisaPreview'], { state });
+    expect(api.precisaPreview()).toBe(false);
+  });
+
+  // A dica atualizada é a prova de que `sincronizarEscopoExemplos()` foi chamada:
+  // sem ela as duas caixas podem ficar marcadas (a de "objetivo" vem `checked` do
+  // HTML) e o instrutor confirma a Etapa 5 vendo uma escolha que não será usada.
+  test('a restauração repõe a escolha e sincroniza', () => {
+    const dom = montarDom('objetivo', '1');
+    const api = carregar(dom, ['lerExemplos', 'sincronizarEscopoExemplos', 'restaurarExemplos']);
+    api.restaurarExemplos({ exemplosEscopo: 'aula', exemplosQtd: 2 });
+    expect(dom.caixas.map(c => c.checked)).toEqual([false, true]);
+    expect(dom.elementos.exemplosQtd.value).toBe('2');
+    expect(dom.elementos.exemplosHint.textContent).toContain('aula inteira');
   });
 });

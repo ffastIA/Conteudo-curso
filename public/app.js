@@ -1296,6 +1296,43 @@ function sincronizarEscopoExemplos(marcada) {
 }
 
 /**
+ * Repõe nas caixas e no seletor a escolha de exemplos gravada no projeto.
+ *
+ * A escolha vive em `config` mas é da Etapa 5: sem isto o controle mostraria o
+ * padrão do HTML enquanto o servidor geraria com outra coisa. A chamada final a
+ * `sincronizarEscopoExemplos()` é obrigatória — é ela que garante a exclusividade
+ * das caixas e atualiza a dica; sem ela o instrutor confirmaria a Etapa 5 vendo
+ * uma escolha e receberia material dimensionado por outra.
+ * @param {Object} c - Bloco `config` do projeto carregado.
+ * @returns {void}
+ */
+function restaurarExemplos(c) {
+  if (c?.exemplosEscopo) {
+    document.querySelectorAll('.exemplos-escopo').forEach(cb => { cb.checked = cb.value === c.exemplosEscopo; });
+  }
+  if (c?.exemplosQtd != null) {
+    const sel = document.getElementById('exemplosQtd');
+    if (sel) sel.value = String(c.exemplosQtd);
+  }
+  sincronizarEscopoExemplos();
+}
+
+/**
+ * Corpo do `POST /api/orientacoes`: as orientações ao instrutor e a escolha de
+ * exemplos da Etapa 5, que são da mesma tela e do mesmo momento.
+ *
+ * Existe como função nomeada para ser testável sem subir a prévia inteira — o
+ * risco que ela cobre é a escolha de exemplos deixar de acompanhar o envio.
+ * @returns {{orientacoes: string, exemplosEscopo: string, exemplosQtd: number}}
+ */
+function corpoDasOrientacoes() {
+  return {
+    orientacoes: (document.getElementById('orientacoes')?.value || '').trim(),
+    ...lerExemplos()
+  };
+}
+
+/**
  * Indica se a prévia da primeira aula precisa ser aprovada antes de gerar o conteúdo
  * (primeira geração, ou ajustes da Etapa 5 alterados desde a aprovação).
  *
@@ -1321,12 +1358,11 @@ function precisaPreview() {
  * @returns {Promise<void>}
  */
 async function executarPreview(aulaIdx = 0) {
-  const orientacoesVal = (document.getElementById('orientacoes')?.value || '').trim();
   try {
     await fetch('/api/orientacoes', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ orientacoes: orientacoesVal, ...lerExemplos() })
+      body: JSON.stringify(corpoDasOrientacoes())
     });
   } catch { /* falha silenciosa — preview tenta mesmo assim */ }
   document.getElementById('previewCard').style.display = '';
@@ -1883,17 +1919,7 @@ async function carregarProjetoPorPasta(pasta) {
         });
       }
       atualizarCamposModalidade();
-      // A escolha de exemplos vive na config mas é da Etapa 5: restaurada aqui
-      // junto com os demais campos, senão o controle mostraria o padrão enquanto
-      // o servidor geraria com outra coisa.
-      if (c.exemplosEscopo) {
-        document.querySelectorAll('.exemplos-escopo').forEach(cb => { cb.checked = cb.value === c.exemplosEscopo; });
-      }
-      if (c.exemplosQtd != null) {
-        const sel = document.getElementById('exemplosQtd');
-        if (sel) sel.value = String(c.exemplosQtd);
-      }
-      sincronizarEscopoExemplos();
+      restaurarExemplos(c);
     }
 
     // Restaura metodologia no painel da Etapa 0
