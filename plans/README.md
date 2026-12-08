@@ -39,7 +39,7 @@ dependências respeitadas. Não é obrigatório seguir a ordem — é a recomend
 | 014 | Heartbeat nas três rotas SSE longas restantes | P2 | S | LOW | — | TODO |
 | 013 | Atualizar dependências dentro do range declarado | P2 | S | MED | (016 ajuda) | TODO |
 | 023 | Cobrir a curadoria (Etapa 2.5) e a migração legada | P2 | L | LOW | — | TODO |
-| 017 | Similaridade truncada usada como detector de mudança | P2 | M | MED | 015 | TODO |
+| 017 | Similaridade truncada usada como detector de mudança | P2 | M | MED | 015 | DONE (2026-12-07, em `deteccao-de-mudanca-no-ciclo`) |
 | 022 | Nome do curso vira nome de arquivo sem `slugify` | P3 | S | LOW | — | TODO |
 | 019 | Rótulos de aula/seção trocados sob paralelismo | P3 | M | LOW | (015 ajuda) | TODO |
 | 018 | ESLint só valida JSDoc — ligar regras de correção | P3 | M | MED | (016) | TODO |

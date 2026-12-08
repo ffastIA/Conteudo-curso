@@ -1078,6 +1078,13 @@ function normalizeTitulo(s) {
 // uma reescrita genuína e substancial mediu 0.431. Investigação nasceu de um
 // caso real em que o modelo declarava melhorias aplicadas que nunca
 // aconteceram no texto — esta checagem não corrige isso, só torna visível.
+//
+// ATENÇÃO (change deteccao-de-mudanca-no-ciclo, 2026-12-07): esses três números
+// foram medidos quando `textSimilarity` comparava só as primeiras 120 palavras.
+// Os chamadores que detectam mudança passaram a comparar o texto inteiro, então
+// a calibração precisa ser relida com os dados novos antes de alguém ajustar
+// este limiar. Mexer no limiar junto com a medida tornaria impossível saber
+// qual efeito veio de qual.
 const LIMIAR_SECAO_SUSPEITA = 0.85;
 
 /**
@@ -1214,7 +1221,10 @@ function mergeSecoesConteudo(textoOriginal, patchTexto) {
     substituidas.push(titulo);
 
     const corpoAntigo = linhasOriginais.slice(ocorrencias[0].inicioCorpo, ocorrencias[0].fimCorpo).join('\n').trim();
-    const similaridade = textSimilarity(corpoAntigo, corpoSanitizado);
+    // Detector de mudança: compara a seção inteira. Com a amostra padrão, uma
+    // seção com a abertura preservada e o corpo reescrito mediria ≈ 1,00 e
+    // seria apontada como suspeita de não ter mudado.
+    const similaridade = textSimilarity(corpoAntigo, corpoSanitizado, { limitePalavras: Infinity });
     if (similaridade >= LIMIAR_SECAO_SUSPEITA) suspeitas.push({ titulo, similaridade });
   }
 
@@ -1296,21 +1306,35 @@ function termoAusente(termo, conteudoFinal, planoFinal) {
   return !normalizeTitulo(conteudoFinal).includes(alvo) && !normalizeTitulo(planoFinal).includes(alvo);
 }
 
+/** Palavras comparadas por padrão: amostra da abertura, suficiente para detectar duplicação entre aulas. */
+const SIMILARIDADE_PALAVRAS_PADRAO = 120;
+
 /**
- * Similaridade simples por sobreposição de palavras (Jaccard truncado) — usada
- * para detectar duplicação de conteúdo entre aulas (Ajuste 5).
+ * Similaridade simples por sobreposição de palavras (Jaccard), sobre as
+ * primeiras `limitePalavras` palavras de cada texto.
+ *
+ * A amostra padrão existe para o uso original — detectar duplicação **entre
+ * aulas**, onde a abertura já denuncia a cópia. **Não use o padrão como detector
+ * de "este documento mudou"**: uma aula de 3.000 palavras com a introdução
+ * preservada e o corpo inteiro reescrito mede ≈ 1,00 e é relatada como
+ * inalterada. Para essa pergunta passe `limitePalavras: Infinity`.
  * @param {string} a
  * @param {string} b
+ * @param {Object} [opcoes]
+ * @param {number} [opcoes.limitePalavras=120] - Palavras consideradas de cada texto; `Infinity` compara tudo.
  * @returns {number} Similaridade de 0 a 1.
+ * @example
+ * textSimilarity(antigo, novo);                            // duplicação entre aulas
+ * textSimilarity(antigo, novo, { limitePalavras: Infinity }); // "mudou de verdade?"
  */
-function textSimilarity(a, b) {
+function textSimilarity(a, b, { limitePalavras = SIMILARIDADE_PALAVRAS_PADRAO } = {}) {
   const words = s => (s || '')
     .toLowerCase()
     .normalize('NFD').replace(/[̀-ͯ]/g, '')
     .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
     .filter(w => w.length > 3)
-    .slice(0, 120);
+    .slice(0, limitePalavras);
   const wa = new Set(words(a));
   const wb = new Set(words(b));
   if (!wa.size || !wb.size) return 0;
@@ -5943,7 +5967,11 @@ app.get('/api/aplicar-melhorias/confirmar', async (req, res) => {
         continue;
       }
 
-      const similaridade = textSimilarity(textoAntigo || '', textoMesclado);
+      // Métrica do ciclo: é ela que decide o aviso de "conteúdo pouco alterado"
+      // e a seção "Auditoria do Ciclo" do relatório. Precisa medir a aula
+      // inteira — foi aqui que uma aula reescrita por completo, com a
+      // introdução intacta, era relatada como inalterada.
+      const similaridade = textSimilarity(textoAntigo || '', textoMesclado, { limitePalavras: Infinity });
       metricasPorAula.push({ aulaIndex: i + 1, titulo: aula.titulo, similaridade });
 
       if (similaridade > 0.90) {
@@ -6054,7 +6082,9 @@ app.get('/api/aplicar-melhorias/confirmar', async (req, res) => {
             // Remove heading redundante caso o modelo o tenha incluído
             const corpo = secao.replace(/^#\s*Aula\s+\d+:[^\n]*\n+/i, '');
             const planoAntigoSemHeading = planoAulaTrechoAtual.replace(/^#\s*Aula\s+\d+:[^\n]*\n+/i, '');
-            const similaridadePlano = textSimilarity(planoAntigoSemHeading, corpo);
+            // Detector de mudança do plano realinhado: texto inteiro, mesma
+            // razão da métrica do ciclo.
+            const similaridadePlano = textSimilarity(planoAntigoSemHeading, corpo, { limitePalavras: Infinity });
             if (similaridadePlano >= LIMIAR_SECAO_SUSPEITA) {
               inconsistenciasVerificacao.push(
                 `Aula ${i + 1} (${aula.titulo}) — seção do PLANO DE AULA: realinhada, mas ${Math.round(similaridadePlano * 100)}% similar à anterior — possivelmente sem mudança real.`
