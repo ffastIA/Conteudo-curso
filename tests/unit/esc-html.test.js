@@ -59,22 +59,50 @@ describe('escHtml', () => {
   });
 });
 
+/**
+ * Recorta e executa uma arrow function de uma linha (`const nome = (x) => …;`)
+ * de um arquivo de `public/`.
+ *
+ * A versão anterior deste teste só perguntava se a string `&quot;` aparecia no
+ * arquivo-fonte. Isso ficou verde com os três escapadores já divergentes, e
+ * ficaria verde com a função inteira apagada — bastava um `@example` de JSDoc
+ * mencionar a entidade. Executar é a única forma de comparar comportamento.
+ * @param {string} arquivo - Nome do arquivo em `public/` (ex.: `markdown.js`).
+ * @param {string} nome - Nome da constante que recebe a arrow function.
+ * @returns {Function} A função, pronta para ser chamada.
+ */
+function recortarArrow(arquivo, nome) {
+  const src = fs.readFileSync(path.join(__dirname, '..', '..', 'public', arquivo), 'utf-8');
+  const achado = src.match(new RegExp(`const ${nome} = \\([\\s\\S]*?;$`, 'm'));
+  if (!achado) throw new Error(`${nome} não encontrada em public/${arquivo}`);
+  return new Function(`${achado[0]}\n   return ${nome};`)();
+}
+
 describe('os três escapadores do projeto continuam equivalentes', () => {
   // escHtml (public/app.js), esc (public/markdown.js) e orcEsc (public/orcamento.js)
   // escapam os mesmos caracteres. Se um divergir de novo, é por aqui que se descobre.
   const PERIGOSOS = '& < > " \'';
-
-  test('markdown.js e orcamento.js escapam ao menos & < > e aspas duplas', () => {
-    const esperado = ['&amp;', '&lt;', '&gt;', '&quot;'];
-    for (const arquivo of ['markdown.js', 'orcamento.js']) {
-      const src = fs.readFileSync(path.join(__dirname, '..', '..', 'public', arquivo), 'utf-8');
-      for (const ent of esperado) {
-        expect(`${arquivo}: ${ent} ${src.includes(ent)}`).toBe(`${arquivo}: ${ent} true`);
-      }
-    }
-  });
+  const esc = recortarArrow('markdown.js', 'esc');
+  const orcEsc = recortarArrow('orcamento.js', 'orcEsc');
 
   test('escHtml cobre todos os caracteres perigosos', () => {
     expect(escHtml(PERIGOSOS)).toBe('&amp; &lt; &gt; &quot; &#39;');
+  });
+
+  // A invariante que o JSDoc de `escHtml` promete, agora executada. O apóstrofo
+  // é o que divergia: só `escHtml` o escapava, e hoje só não dói porque todo
+  // atributo interpolado nesses dois arquivos usa aspas duplas.
+  test('os três produzem saída idêntica para os caracteres perigosos', () => {
+    expect({ esc: esc(PERIGOSOS), orcEsc: orcEsc(PERIGOSOS) })
+      .toEqual({ esc: escHtml(PERIGOSOS), orcEsc: escHtml(PERIGOSOS) });
+  });
+
+  // `esc` fazia `String(t)` e `orcEsc` fazia `String(s ?? '')`: os dois também
+  // divergiam entre si, e `esc(null)` devolvia a string "null" dentro do HTML.
+  test('os três tratam null e undefined do mesmo jeito', () => {
+    for (const v of [null, undefined]) {
+      expect({ v: String(v), esc: esc(v), orcEsc: orcEsc(v) })
+        .toEqual({ v: String(v), esc: escHtml(v), orcEsc: escHtml(v) });
+    }
   });
 });

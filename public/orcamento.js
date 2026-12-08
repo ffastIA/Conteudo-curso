@@ -16,11 +16,15 @@
 const orcamentoUI = { estado: null, resolver: null };
 
 /**
- * Escapa os caracteres especiais de HTML.
- * @param {*} s
+ * Escapa os cinco caracteres especiais de HTML.
+ *
+ * Idêntica a `escHtml` (`public/app.js`) e a `esc` (`public/markdown.js`),
+ * inclusive no apóstrofo; `tests/unit/esc-html.test.js` executa as três e
+ * compara a saída.
+ * @param {*} s - Qualquer valor; `null`/`undefined` viram string vazia.
  * @returns {string}
  */
-const orcEsc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const orcEsc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 /**
  * Formata um valor em US$ (mais casas para valores pequenos); `—` se vazio.
  * @param {?number} n

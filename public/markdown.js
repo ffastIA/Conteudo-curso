@@ -149,11 +149,15 @@
 
   // ── Renderização HTML (UI) ─────────────────────────────────────────────────
   /**
-   * Escapa os caracteres especiais de HTML.
-   * @param {*} t
+   * Escapa os cinco caracteres especiais de HTML.
+   *
+   * Idêntica a `escHtml` (`public/app.js`) e a `orcEsc` (`public/orcamento.js`),
+   * inclusive no apóstrofo e no tratamento de `null`/`undefined`;
+   * `tests/unit/esc-html.test.js` executa as três e compara a saída.
+   * @param {*} t - Qualquer valor; `null`/`undefined` viram string vazia.
    * @returns {string}
    */
-  const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const esc = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
   /**
    * Converte trechos inline em HTML (links abrem em nova aba).

@@ -267,8 +267,11 @@ function parametrosDaRetomada(original = {}, estadoAulas = {}) {
  *
  * Sem escapar a aspa, um valor como `a" onerror="x` fecha o atributo e
  * introduz um handler de evento na mesma origem que guarda o cookie de sessão.
- * Equivalente a `esc` (`public/markdown.js`) e `orcEsc` (`public/orcamento.js`);
- * os três devem continuar iguais.
+ * Equivalente a `esc` (`public/markdown.js`) e `orcEsc` (`public/orcamento.js`):
+ * os três escapam os mesmos cinco caracteres e tratam `null`/`undefined` do
+ * mesmo jeito. Quem garante isso é `tests/unit/esc-html.test.js`, que recorta
+ * as três funções dos arquivos e as executa — até 2026-12-08 ele só procurava
+ * entidades no texto do arquivo, e por isso ficou verde com os três diferentes.
  * @param {*} s - Qualquer valor; `null`/`undefined` viram string vazia.
  * @returns {string} HTML seguro para interpolar em texto ou em atributo.
  * @example
