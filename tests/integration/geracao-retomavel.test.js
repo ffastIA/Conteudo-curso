@@ -363,8 +363,23 @@ describe('429 nas rotas: espera visível e a etapa continua', () => {
     expect(eventos.find(e => e.type === 'error')).toBeUndefined();
     expect(eventos.find(e => e.type === 'done').fullText).toContain('plano de ensino gerado');
     expect(eventos.some(e => e.type === 'progress' && /Limite da API atingido — aguardando \d+s/.test(e.message))).toBe(true);
-    expect(OpenAI.__getMock()).toHaveBeenCalledTimes(2); // a tentativa que levou 429 + a repetição bem-sucedida
-    expect(fs.readFileSync(path.join(__dirname, '..', '..', 'server.js'), 'utf-8')).toMatch(/maxRetries: 0/);
+    // ESTA é a prova de que o SDK não retenta sozinho: num cenário de 429, o
+    // total de chamadas é exatamente 2 — a que levou 429 e a repetição feita
+    // por `comRateLimit`, visível, abortável e contabilizada no orçamento. Se
+    // `maxRetries` do cliente OpenAI voltar a ser > 0, o SDK retentaria
+    // internamente e esta contagem subiria.
+    //
+    expect(OpenAI.__getMock()).toHaveBeenCalledTimes(2);
+
+    // A contagem acima NÃO basta sozinha: o mock substitui o SDK inteiro, então
+    // não simula o retry interno dele — verificado, trocar `maxRetries` para 2
+    // em `server.js` deixa este teste verde. A asserção estrutural é o melhor
+    // possível aqui, mas feita direito: a string `maxRetries: 0` aparece três
+    // vezes no arquivo e DUAS são comentário, de modo que a versão anterior
+    // deste teste ficava verde mesmo com a configuração real trocada.
+    const fonte = fs.readFileSync(path.join(__dirname, '..', '..', 'server.js'), 'utf-8')
+      .replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    expect(fonte).toMatch(/new OpenAI\(\{[^}]*maxRetries:\s*0[^}]*\}\)/);
   });
 
   test('429 persistente esgota as tentativas e a etapa termina com erro claro', async () => {
