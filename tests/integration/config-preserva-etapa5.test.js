@@ -16,6 +16,11 @@
  * o gatilho usado aqui — corrigir a pasta junto com o resto é o caso em que a
  * perda vira permanente de imediato. Sem a mudança de pasta a config em memória
  * fica igualmente truncada, e qualquer etapa seguinte persiste o estrago.
+ *
+ * O arquivo guarda os DOIS sentidos do erro: apagar o que a Etapa 5 escolheu no
+ * projeto em andamento, e levar essa escolha para um projeto novo criado na
+ * mesma sessão. A fronteira entre eles é a identidade do projeto — mesma pasta
+ * ou mesmo nome de curso.
  */
 
 jest.mock('openai');
@@ -99,6 +104,43 @@ describe('POST /api/config não apaga as escolhas da Etapa 5', () => {
 
     // Preservar não pode virar merge cego: o campo da própria Etapa 1 esvazia.
     expect(configGravada(PASTA2).preRequisitos).toBe('');
+    expect(configGravada(PASTA2).orientacoes).toBe('texto do instrutor');
+  });
+
+  // O outro lado da moeda, achado em review: preservar sem olhar de QUE projeto
+  // se trata vazava as escolhas de um curso para o seguinte. A sessão sobrevive
+  // à recarga da página, então "criar um projeto novo" acontece dentro da mesma
+  // sessão do anterior.
+  test('projeto novo na mesma sessão não herda as escolhas do anterior', async () => {
+    const ag = await sessao();
+    await ag.post('/api/orientacoes')
+      .send({ orientacoes: 'texto do curso A', exemplosEscopo: 'aula', exemplosQtd: 3 });
+
+    // Curso diferente, pasta diferente: nada aqui é o projeto anterior.
+    await ag.post('/api/config').send({
+      ...CONFIG, nome: 'Outro Curso', objetivos: 'Outra coisa', pastaProjeto: PASTA2
+    });
+
+    const gravada = configGravada(PASTA2);
+    expect(gravada.nome).toBe('Outro Curso');
+    for (const k of ['orientacoes', 'exemplosEscopo', 'exemplosQtd']) {
+      expect(Object.prototype.hasOwnProperty.call(gravada, k)).toBe(false);
+    }
+  });
+
+  // A fronteira entre os dois casos: renomear o curso sem sair da pasta segue
+  // sendo o mesmo projeto, senão corrigir o nome apagaria a Etapa 5 de novo.
+  test('renomear o curso na mesma pasta preserva as escolhas', async () => {
+    const ag = await sessao();
+    await ag.post('/api/orientacoes').send({ orientacoes: 'texto do instrutor' });
+
+    await ag.post('/api/config').send({ ...CONFIG, nome: 'Curso de Preservação II' });
+    // Mesma pasta: a gravação imediata não é disparada, então força-se uma
+    // segunda submissão que muda a pasta — já com o nome novo, o que a torna
+    // "mesmo projeto" pelo nome anterior.
+    await ag.post('/api/config')
+      .send({ ...CONFIG, nome: 'Curso de Preservação II', pastaProjeto: PASTA2 });
+
     expect(configGravada(PASTA2).orientacoes).toBe('texto do instrutor');
   });
 

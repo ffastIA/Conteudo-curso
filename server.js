@@ -2540,9 +2540,23 @@ app.post('/api/config', async (req, res) => {
   // acrescentado aqui de propósito — e não herde a armadilha. Um
   // `{ ...sess.config, ...req.body }` resolveria o caso de hoje e impediria a
   // Etapa 1 de esvaziar os próprios campos opcionais.
+  // Só dentro do MESMO projeto. A sessão sobrevive ao recarregamento da página
+  // (cookie), então criar um projeto novo na mesma sessão herdava as orientações
+  // e a escolha de exemplos do projeto anterior — e o `saveProject()` abaixo as
+  // gravava no `projeto.json` do novo, sem o usuário ter pedido nada.
+  //
+  // A identidade é "mesma pasta OU mesmo nome de curso", e não só a pasta: na
+  // Etapa 1 a pasta é editável, e corrigi-la no projeto em andamento é o caso
+  // que esta preservação existe para atender. Exigir a pasta igual trocaria um
+  // vazamento por um apagamento. Só quando as duas mudam juntas o pedido deixa
+  // de ser o projeto anterior sob qualquer leitura.
+  const mesmoProjeto = (pastaProjeto || '').trim() === pastaProjetoAnterior
+    || (nome || '').trim() === (sess.config.nome || '').trim();
   const preservados = {};
-  for (const k of CAMPOS_DE_OUTRAS_ROTAS) {
-    if (sess.config?.[k] !== undefined) preservados[k] = sess.config[k];
+  if (mesmoProjeto) {
+    for (const k of CAMPOS_DE_OUTRAS_ROTAS) {
+      if (sess.config?.[k] !== undefined) preservados[k] = sess.config[k];
+    }
   }
   // `...preservados` DEPOIS de `...req.body`: se um dia o payload da Etapa 1
   // passar a mandar um desses campos, o valor já gravado continua vencendo e a
