@@ -31,8 +31,9 @@ function recortarFuncao(nome) {
   return achado[0];
 }
 
-const { escHtml } = new Function(`${recortarFuncao('escHtml')}
-   return { escHtml };`)();
+const { escHtml, urlSegura } = new Function(`${recortarFuncao('escHtml')}
+   ${recortarFuncao('urlSegura')}
+   return { escHtml, urlSegura };`)();
 
 describe('escHtml', () => {
   test('escapa aspas duplas — o valor é interpolado dentro de atributos', () => {
@@ -103,6 +104,25 @@ describe('os três escapadores do projeto continuam equivalentes', () => {
     for (const v of [null, undefined]) {
       expect({ v: String(v), esc: esc(v), orcEsc: orcEsc(v) })
         .toEqual({ v: String(v), esc: escHtml(v), orcEsc: escHtml(v) });
+    }
+  });
+});
+
+describe('urlSegura', () => {
+  // `escHtml` fecha o atributo, mas não decide o esquema: `javascript:alert(1)`
+  // escapado continua sendo um link clicável na mesma origem que guarda o
+  // cookie de sessão. São problemas diferentes, e por isso o sink do painel de
+  // fontes aplica os dois.
+  test('deixa passar http e https, em qualquer caixa', () => {
+    for (const u of ['https://exemplo.com', 'http://exemplo.com/a?b=1', 'HTTPS://EXEMPLO.COM']) {
+      expect(urlSegura(u)).toBe(u);
+    }
+  });
+
+  test('bloqueia todo o resto', () => {
+    for (const u of ['javascript:alert(1)', 'JaVaScRiPt:alert(1)', 'data:text/html,<script>x</script>',
+      'vbscript:msgbox', '/relativa', 'exemplo.com', '', null, undefined]) {
+      expect(`${String(u)} => ${urlSegura(u)}`).toBe(`${String(u)} => #`);
     }
   });
 });

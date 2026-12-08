@@ -284,6 +284,29 @@ function escHtml(s) {
 }
 
 /**
+ * Devolve a URL apenas se ela usar esquema http/https; caso contrário, `#`.
+ *
+ * Existe porque `escHtml` não protege `href`: escapar aspas não impede um
+ * `javascript:` de virar link clicável na mesma origem que guarda o cookie de
+ * sessão. O renderizador de Markdown do projeto já faz essa restrição
+ * (`public/markdown.js`, as regex de link e de URL solta); os dois sinks que
+ * montam o painel de fontes tinham ficado de fora.
+ *
+ * Exploração realista hoje é baixa — o único produtor é o `url_citation` da
+ * Responses API, e o resto exigiria o usuário editar à mão o próprio
+ * `scr/pesquisa.json`. A restrição vai no SINK e não no ingest porque assim ela
+ * também alcança os `pesquisa.json` já gravados em disco.
+ * @param {*} u - URL vinda de uma fonte de pesquisa.
+ * @returns {string} A URL, ou `'#'` se o esquema não for http/https.
+ * @example
+ * urlSegura('https://exemplo.com');  // => 'https://exemplo.com'
+ * urlSegura('javascript:alert(1)');  // => '#'
+ */
+function urlSegura(u) {
+  return /^https?:\/\//i.test(String(u ?? '')) ? String(u) : '#';
+}
+
+/**
  * Custo real da etapa (tokens e USD, calculados no servidor a partir do usage)
  * e, com o Langfuse ligado, o link do trace — enviados no evento `done`.
  * @param {HTMLElement} panel
@@ -704,7 +727,7 @@ function executarPesquisa({ semBusca = false } = {}) {
       item.className = 'site-item';
       item.innerHTML =
         `<img src="https://www.google.com/s2/favicons?sz=16&domain=${escHtml(domain)}" alt="">` +
-        `<a href="${escHtml(site.url)}" target="_blank" rel="noopener">${escHtml(site.title || site.url)}</a>`;
+        `<a href="${escHtml(urlSegura(site.url))}" target="_blank" rel="noopener">${escHtml(site.title || site.url)}</a>`;
       list.appendChild(item);
       // Era `onerror=` inline: com a CSP nenhum handler inline executa, nem os
       // criados por innerHTML. Sem isto, um favicon que falhe mostraria o ícone
@@ -1140,7 +1163,9 @@ document.getElementById('btnPesquisaModulos').addEventListener('click', async ()
       const item = document.createElement('div');
       item.className = 'site-item';
       const a = document.createElement('a');
-      a.href = site.url;
+      // Propriedade, não atributo: `escHtml` nem se aplicaria aqui. O que protege
+      // é a restrição de esquema.
+      a.href = urlSegura(site.url);
       a.target = '_blank';
       a.rel = 'noopener';
       a.textContent = site.title || site.url;
