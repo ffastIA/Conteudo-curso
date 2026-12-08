@@ -218,8 +218,8 @@
       <div class="btn-row" id="metodologiaActions" style="margin-top:12px">
         <span class="badge-origem" id="origemMetodologia"></span>
         <button class="btn btn-ghost btn-sm" id="btnRegenerarMetodologia">↺ Gerar novamente</button>
-        <button class="btn btn-secondary btn-sm" onclick="exportDocx('metodologia')">⬇ Exportar .docx</button>
-        <button class="btn btn-ghost btn-sm" onclick="abrirImportar('metodologia')">⬆ Importar versão editada</button>
+        <button class="btn btn-secondary btn-sm" data-acao="exportDocx" data-arg="metodologia">⬇ Exportar .docx</button>
+        <button class="btn btn-ghost btn-sm" data-acao="abrirImportar" data-arg="metodologia">⬆ Importar versão editada</button>
         <button class="btn btn-primary" id="btnSalvarMetodologia">💾 Salvar e ir para Etapa 2 →</button>
       </div>
     </div>
@@ -254,10 +254,10 @@
       <div class="result-area" id="resultSearch"></div>
       <div class="btn-row" id="searchActions" style="display:none">
         <span class="badge-origem" id="origemEtapa2"></span>
-        <button class="btn btn-ghost btn-sm" onclick="copyResult('resultSearch')">📋 Copiar</button>
-        <button class="btn btn-secondary btn-sm" onclick="exportDocx('pesquisa')">⬇ Exportar .docx</button>
-        <button class="btn btn-ghost btn-sm" onclick="abrirImportar('pesquisa')">⬆ Importar versão editada</button>
-        <button class="btn btn-primary" onclick="goStep(25)">Continuar →</button>
+        <button class="btn btn-ghost btn-sm" data-acao="copyResult" data-arg="resultSearch">📋 Copiar</button>
+        <button class="btn btn-secondary btn-sm" data-acao="exportDocx" data-arg="pesquisa">⬇ Exportar .docx</button>
+        <button class="btn btn-ghost btn-sm" data-acao="abrirImportar" data-arg="pesquisa">⬆ Importar versão editada</button>
+        <button class="btn btn-primary" data-acao="goStep" data-arg="25">Continuar →</button>
       </div>
     </div>
   </section>
@@ -348,10 +348,10 @@
       <div class="result-area" id="resultEnsino"></div>
       <div class="btn-row" id="ensinoActions" style="display:none">
         <span class="badge-origem" id="origemEtapa3"></span>
-        <button class="btn btn-ghost btn-sm" onclick="copyResult('resultEnsino')">📋 Copiar</button>
-        <button class="btn btn-secondary btn-sm" onclick="exportDocx('plano-ensino')">⬇ Exportar .docx</button>
-        <button class="btn btn-ghost btn-sm" onclick="abrirImportar('plano_de_ensino')">⬆ Importar versão editada</button>
-        <button class="btn btn-primary" onclick="goStep(4)">Continuar →</button>
+        <button class="btn btn-ghost btn-sm" data-acao="copyResult" data-arg="resultEnsino">📋 Copiar</button>
+        <button class="btn btn-secondary btn-sm" data-acao="exportDocx" data-arg="plano-ensino">⬇ Exportar .docx</button>
+        <button class="btn btn-ghost btn-sm" data-acao="abrirImportar" data-arg="plano_de_ensino">⬆ Importar versão editada</button>
+        <button class="btn btn-primary" data-acao="goStep" data-arg="4">Continuar →</button>
       </div>
     </div>
   </section>
@@ -382,10 +382,10 @@
       <div class="result-area" id="resultAula"></div>
       <div class="btn-row" id="aulaActions" style="display:none">
         <span class="badge-origem" id="origemEtapa4"></span>
-        <button class="btn btn-ghost btn-sm" onclick="copyResult('resultAula')">📋 Copiar</button>
-        <button class="btn btn-secondary btn-sm" onclick="exportDocx('plano-aula')">⬇ Exportar .docx</button>
-        <button class="btn btn-ghost btn-sm" onclick="abrirImportar('plano_de_aula')">⬆ Importar versão editada</button>
-        <button class="btn btn-primary" onclick="goStep(5)">Continuar →</button>
+        <button class="btn btn-ghost btn-sm" data-acao="copyResult" data-arg="resultAula">📋 Copiar</button>
+        <button class="btn btn-secondary btn-sm" data-acao="exportDocx" data-arg="plano-aula">⬇ Exportar .docx</button>
+        <button class="btn btn-ghost btn-sm" data-acao="abrirImportar" data-arg="plano_de_aula">⬆ Importar versão editada</button>
+        <button class="btn btn-primary" data-acao="goStep" data-arg="5">Continuar →</button>
       </div>
     </div>
   </section>
@@ -459,7 +459,7 @@
       </div>
       <div id="bannerRetomarGeracao" style="display:none;margin-bottom:8px">
         <span class="field-hint">↻ Há aulas já geradas neste projeto.</span>
-        <button class="btn btn-secondary btn-sm" style="margin-left:8px" onclick="retomarGeracao()">↻ Retomar geração</button>
+        <button class="btn btn-secondary btn-sm" style="margin-left:8px" data-acao="retomarGeracao">↻ Retomar geração</button>
       </div>
       <div class="btn-row">
         <button id="btnPrevisualizar" class="btn btn-secondary">🔍 2. Pré-visualizar Estilo das Aulas</button>
@@ -488,10 +488,10 @@
       <div class="result-area" id="resultConteudo"></div>
       <div class="btn-row" id="conteudoActions" style="display:none">
         <span class="badge-origem" id="origemEtapa5"></span>
-        <button class="btn btn-ghost btn-sm" onclick="copyResult('resultConteudo')">📋 Copiar</button>
-        <button class="btn btn-secondary btn-sm" onclick="exportDocx('conteudo')">⬇ Exportar .docx</button>
-        <button class="btn btn-ghost btn-sm" onclick="abrirImportar('conteudo')">⬆ Importar versão editada</button>
-        <button class="btn btn-primary" onclick="goStep(6)">Continuar →</button>
+        <button class="btn btn-ghost btn-sm" data-acao="copyResult" data-arg="resultConteudo">📋 Copiar</button>
+        <button class="btn btn-secondary btn-sm" data-acao="exportDocx" data-arg="conteudo">⬇ Exportar .docx</button>
+        <button class="btn btn-ghost btn-sm" data-acao="abrirImportar" data-arg="conteudo">⬆ Importar versão editada</button>
+        <button class="btn btn-primary" data-acao="goStep" data-arg="6">Continuar →</button>
       </div>
     </div>
 
@@ -524,9 +524,9 @@
       <div class="log-panel" id="logRevisaoQualidade"></div>
       <div class="result-area" id="resultRevisaoQualidade"></div>
       <div class="btn-row" id="revisaoQualidadeActions" style="display:none">
-        <button class="btn btn-ghost btn-sm" onclick="copyResult('resultRevisaoQualidade')">📋 Copiar</button>
+        <button class="btn btn-ghost btn-sm" data-acao="copyResult" data-arg="resultRevisaoQualidade">📋 Copiar</button>
         <button id="btnBaixarRevisao" class="btn btn-secondary btn-sm">⬇ Baixar Revisão (.docx)</button>
-        <button class="btn btn-ghost btn-sm" onclick="abrirImportar('revisao_qualidade')">⬆ Importar versão editada</button>
+        <button class="btn btn-ghost btn-sm" data-acao="abrirImportar" data-arg="revisao_qualidade">⬆ Importar versão editada</button>
       </div>
     </div>
 
@@ -560,8 +560,8 @@
       <div class="log-panel" id="logMelhoria"></div>
       <div class="result-area" id="resultMelhoria"></div>
       <div class="btn-row" id="melhoriaActions" style="display:none">
-        <button class="btn btn-ghost btn-sm" onclick="copyResult('resultMelhoria')">📋 Copiar</button>
-        <button class="btn btn-secondary btn-sm" onclick="gerarNovaRevisao()">↺ Gerar Nova Revisão</button>
+        <button class="btn btn-ghost btn-sm" data-acao="copyResult" data-arg="resultMelhoria">📋 Copiar</button>
+        <button class="btn btn-secondary btn-sm" data-acao="gerarNovaRevisao">↺ Gerar Nova Revisão</button>
         <button id="btnFinalizarConteudo" class="btn btn-primary">✅ Conteúdo Concluído</button>
       </div>
     </div>
@@ -593,9 +593,9 @@
       <div class="log-panel" id="logQualidade"></div>
       <div class="result-area" id="resultQualidade"></div>
       <div class="btn-row" id="qualidadeActions" style="display:none">
-        <button class="btn btn-ghost btn-sm" onclick="copyResult('resultQualidade')">📋 Copiar</button>
-        <button class="btn btn-secondary btn-sm" onclick="exportDocx('qualidade')">⬇ Exportar .docx</button>
-        <button class="btn btn-ghost btn-sm" onclick="abrirImportar('relatorio_qualidade')">⬆ Importar versão editada</button>
+        <button class="btn btn-ghost btn-sm" data-acao="copyResult" data-arg="resultQualidade">📋 Copiar</button>
+        <button class="btn btn-secondary btn-sm" data-acao="exportDocx" data-arg="qualidade">⬇ Exportar .docx</button>
+        <button class="btn btn-ghost btn-sm" data-acao="abrirImportar" data-arg="relatorio_qualidade">⬆ Importar versão editada</button>
       </div>
     </div>
 
@@ -618,9 +618,9 @@
       <div class="log-panel" id="logPpc"></div>
       <div class="result-area" id="resultPpc"></div>
       <div class="btn-row" id="ppcActions" style="display:none">
-        <button class="btn btn-ghost btn-sm" onclick="copyResult('resultPpc')">📋 Copiar</button>
-        <button class="btn btn-secondary btn-sm" onclick="exportDocx('ppc')">⬇ Exportar .docx</button>
-        <button class="btn btn-ghost btn-sm" onclick="abrirImportar('ppc_completo')">⬆ Importar versão editada</button>
+        <button class="btn btn-ghost btn-sm" data-acao="copyResult" data-arg="resultPpc">📋 Copiar</button>
+        <button class="btn btn-secondary btn-sm" data-acao="exportDocx" data-arg="ppc">⬇ Exportar .docx</button>
+        <button class="btn btn-ghost btn-sm" data-acao="abrirImportar" data-arg="ppc_completo">⬆ Importar versão editada</button>
       </div>
     </div>
   </section>
@@ -641,7 +641,7 @@
       <select id="importarStageSeletor" style="display:block;width:100%;margin-top:6px;padding:7px;border:1.5px solid #c4b5fd;border-radius:6px;font-size:.85rem"></select>
     </div>
     <div class="btn-row" style="justify-content:flex-end;gap:8px;margin-top:4px">
-      <button class="btn btn-secondary btn-sm" onclick="fecharModalImportar()">Cancelar</button>
+      <button class="btn btn-secondary btn-sm" data-acao="fecharModalImportar">Cancelar</button>
       <button class="btn btn-primary btn-sm" id="btnConfirmarImportar" disabled>Confirmar importação</button>
     </div>
   </div>

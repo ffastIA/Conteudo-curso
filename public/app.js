@@ -700,9 +700,13 @@ function executarPesquisa({ semBusca = false } = {}) {
       const item = document.createElement('div');
       item.className = 'site-item';
       item.innerHTML =
-        `<img src="https://www.google.com/s2/favicons?sz=16&domain=${escHtml(domain)}" alt="" onerror="this.style.display='none'">` +
+        `<img src="https://www.google.com/s2/favicons?sz=16&domain=${escHtml(domain)}" alt="">` +
         `<a href="${escHtml(site.url)}" target="_blank" rel="noopener">${escHtml(site.title || site.url)}</a>`;
       list.appendChild(item);
+      // Era `onerror=` inline: com a CSP nenhum handler inline executa, nem os
+      // criados por innerHTML. Sem isto, um favicon que falhe mostraria o ícone
+      // de imagem quebrada em vez de sumir.
+      item.querySelector('img')?.addEventListener('error', function () { this.style.display = 'none'; });
     },
     onDone() {
       document.getElementById('searchActions').style.display = 'flex';
@@ -2115,4 +2119,80 @@ document.getElementById('btnConfirmarImportar').addEventListener('click', async 
   } catch (err) {
     alert('Erro: ' + err.message);
   }
+});
+
+// ── Copiar e exportar ────────────────────────────────────────────────────────
+// Estas duas sumiram por engano no commit 6a2470d (remoção de Slides/Roteiros/
+// Vídeo), enquanto os 16 botões que as chamam e a rota POST /api/export/:step
+// continuaram. Restauradas na forma que tinham antes daquele commit.
+
+/**
+ * Copia para a área de transferência o texto exibido em um elemento de resultado.
+ * @param {string} elId - Id do elemento cujo texto será copiado.
+ * @returns {void}
+ */
+function copyResult(elId) {
+  const el = document.getElementById(elId);
+  const text = el.innerText || el.textContent;
+  navigator.clipboard.writeText(text).then(() => {
+    alert('Copiado para a área de transferência!');
+  }).catch(() => {
+    alert('Não foi possível copiar automaticamente. Selecione o texto manualmente.');
+  });
+}
+
+/**
+ * Exporta uma etapa como `.docx` pela rota `POST /api/export/:step`.
+ *
+ * O servidor grava o arquivo na pasta do projeto e devolve o caminho; não há
+ * download pelo navegador (ver change arquivada `fix-export-step-no-download`).
+ * @param {string} step - Etapa a exportar (`ementa`, `pesquisa`, `conteudo`…).
+ * @returns {Promise<void>}
+ */
+async function exportDocx(step) {
+  const body = step === 'pesquisa' ? { sites: state.sites } : {};
+  try {
+    const r = await fetch(`/api/export/${step}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    if (!r.ok) {
+      const err = await r.json();
+      alert('Erro ao exportar: ' + (err.error || r.statusText));
+      return;
+    }
+
+    const data = await r.json();
+    if (data.saved) {
+      alert(`Arquivo salvo em:\n${data.path}`);
+    }
+  } catch (err) {
+    alert('Erro ao exportar: ' + err.message);
+  }
+}
+
+// ── Despachante de ações do HTML ─────────────────────────────────────────────
+
+/**
+ * Mapa de ações disparáveis por `data-acao` no HTML.
+ *
+ * Substitui os 30 atributos `onclick=` inline, que obrigariam a CSP a liberar
+ * `script-src 'unsafe-inline'` — o que anularia a própria CSP. O argumento vem de
+ * `data-arg`; `goStep` converte para número porque as pills da barra de etapas
+ * comparam com `===` contra `+pill.dataset.step`, e a string quebraria o realce
+ * em silêncio.
+ * @type {Object<string, Function>}
+ */
+const ACOES = {
+  exportDocx, abrirImportar, copyResult, retomarGeracao,
+  gerarNovaRevisao, fecharModalImportar,
+  goStep: (arg) => goStep(Number(arg))
+};
+
+document.addEventListener('click', (ev) => {
+  const el = ev.target.closest('[data-acao]');
+  if (!el) return;
+  const acao = ACOES[el.dataset.acao];
+  if (acao) acao(el.dataset.arg);
 });

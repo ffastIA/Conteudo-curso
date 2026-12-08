@@ -878,6 +878,44 @@ app.use('/api', (req, res, next) => {
   res.on('close', () => observabilidade.finalizarContexto(ctx));
   observabilidade.executar(ctx, next);
 });
+/**
+ * Política de segurança de conteúdo e demais headers defensivos.
+ *
+ * Segunda linha de defesa para os ~32 sinks `innerHTML` do frontend, que
+ * renderizam texto vindo do modelo e da web: quem executar script nesta origem
+ * herda a sessão e todas as rotas `/api/*`. O ganho real é `script-src 'self'`,
+ * que impede qualquer script inline — inclusive os criados por `innerHTML`.
+ *
+ * Duas concessões conscientes:
+ * - `style-src 'unsafe-inline'`: `public/index.html` tem 125 atributos `style=`.
+ *   Convertê-los não se paga, e exfiltração por CSS é risco muito mais estreito
+ *   que execução de script. Não há elemento `<style>` no HTML.
+ * - `img-src` abre `https://www.google.com` por causa do favicon das fontes de
+ *   pesquisa (`public/app.js`, `onSite`). Quando esse favicon sair, a exceção cai.
+ *
+ * Vai como header, e não em `<meta>`, porque `frame-ancestors` só funciona assim.
+ * @param {express.Request} _req
+ * @param {express.Response} res - Onde os headers são gravados.
+ * @param {express.NextFunction} next
+ * @returns {void}
+ */
+function headersDeSeguranca(_req, res, next) {
+  res.setHeader('Content-Security-Policy', [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: https://www.google.com",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'"
+  ].join('; '));
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  next();
+}
+app.use(headersDeSeguranca);
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ── Sessões em memória ──────────────────────────────────────────────────────
