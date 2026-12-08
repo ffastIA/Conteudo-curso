@@ -27,14 +27,14 @@ dependências respeitadas. Não é obrigatório seguir a ordem — é a recomend
 | Plan | Título | Prio | Esforço | Risco | Depende de | Status |
 |------|--------|------|---------|-------|------------|--------|
 | 015 | Suíte roda no modo de geração que produção usa | P1 | ~~L~~ S | MED | — | DONE (2026-12-07, em `suite-no-modo-de-producao`; esforço real S, não L — ver a medição nas tasks da change) |
-| 007 | Desconexão na Etapa 6 trunca o curso em memória | P1 | S | LOW | — | TODO |
+| 007 | Desconexão na Etapa 6 trunca o curso em memória | P1 | S | LOW | — | DONE (2026-12-07, em `consolidado-reflete-o-disco`) |
 | 008 | Reconhecer a síntese pelo `tipo`, não pelo título | P1 | S | LOW | (015 ajuda) | TODO |
 | 010 | Plano de aula truncado não vira oficial | P1 | S | LOW | — | DONE (2026-12-07, em `conteudo-parcial-nunca-vira-entregavel`) |
 | 009 | `escHtml` não escapa aspas; dois sinks sem escape | P1 | S | LOW | — | DONE (2026-12-07, em `repositorio-publico-seguro`) |
 | 020 | Higiene de credenciais (checklist manual + `keygen`) | P1/P3 | S+M | LOW | — | DONE (2026-12-07, em `repositorio-publico-seguro`) |
 | 006 | Documentação descreve três etapas que não existem mais | P2 | M | LOW | — | SUPERADO por `repositorio-publico-seguro` (2026-12-07) |
 | 011 | Gate de aula incompleta não cobre o entregável final | P2 | S | LOW | — | DONE (2026-12-07, em `conteudo-parcial-nunca-vira-entregavel`) |
-| 012 | Import de aula não reconstrói o curso nem o estado | P2 | M | MED | (015 ajuda) | TODO |
+| 012 | Import de aula não reconstrói o curso nem o estado | P2 | M | MED | (015 ajuda) | DONE (2026-12-07, em `consolidado-reflete-o-disco`) |
 | 016 | CI no GitHub Actions (lint + docs + testes) | P2 | S | LOW | — | TODO |
 | 014 | Heartbeat nas três rotas SSE longas restantes | P2 | S | LOW | — | TODO |
 | 013 | Atualizar dependências dentro do range declarado | P2 | S | MED | (016 ajuda) | TODO |

@@ -1617,6 +1617,27 @@ function readMemory(sess, baseName) {
 }
 
 /**
+ * Monta o conteúdo consolidado do curso a partir das aulas, no mesmo formato que
+ * o laço de geração produz (`# Aula N: Título` seguido do texto, aulas separadas
+ * por linha em branco dupla).
+ *
+ * `sess.conteudo` é um **derivado** de `conteudoPorAula` — é dele que saem o
+ * `conteudo_final.docx` e o export da Etapa 5. Esta função existe para que toda
+ * reconstrução use a mesma montagem: duplicá-la foi o que deixou o import de
+ * uma aula atualizar o item da lista e esquecer o consolidado.
+ * @param {Array<{titulo: (string|undefined), texto: (string|undefined)}>} [aulas=[]]
+ * @returns {string} Conteúdo consolidado; `''` se não houver aulas.
+ * @example
+ * consolidarConteudoDasAulas([{ titulo: 'Variáveis', texto: 'corpo' }]);
+ * // => '# Aula 1: Variáveis\n\ncorpo'
+ */
+function consolidarConteudoDasAulas(aulas = []) {
+  return (aulas || []).map((a, i) =>
+    `${i === 0 ? '' : '\n\n'}# Aula ${i + 1}: ${a.titulo}\n\n${a.texto || ''}`
+  ).join('');
+}
+
+/**
  * Reconstrói sess.aulas a partir dos arquivos aula{NN}_conteudo.txt em disco,
  * para projetos cujo projeto.json ficou com "aulas": [] (ex.: sessão perdida
  * em memória antes de sess.aulas ser persistida), mas cujo conteúdo de cada
@@ -5007,9 +5028,7 @@ app.post('/api/carregar-projeto', (req, res) => {
 
   // Reconstrói sess.conteudo a partir dos arquivos individuais de aula (conteudo.txt não é mais gerado)
   if (!sess.conteudo && sess.conteudoPorAula?.length) {
-    sess.conteudo = sess.conteudoPorAula.map((a, i) =>
-      `${i === 0 ? '' : '\n\n'}# Aula ${i + 1}: ${a.titulo}\n\n${a.texto || ''}`
-    ).join('');
+    sess.conteudo = consolidarConteudoDasAulas(sess.conteudoPorAula);
   }
 
   const arquivos = listarArquivosDoProjeto(baseDir);
@@ -5144,7 +5163,14 @@ app.post('/api/importar/confirmar', async (req, res) => {
       sess[sessField] = texto;
     } else if (/^aula(\d{2})_conteudo$/.test(stage)) {
       const idx = parseInt(stage.match(/^aula(\d{2})/)[1], 10) - 1;
-      if (sess.conteudoPorAula?.[idx]) sess.conteudoPorAula[idx].texto = texto;
+      if (sess.conteudoPorAula?.[idx]) {
+        sess.conteudoPorAula[idx].texto = texto;
+        // O consolidado é derivado das aulas, e é dele que saem o
+        // conteudo_final.docx e o export da Etapa 5. Sem reconstruí-lo aqui, o
+        // usuário editava uma aula, via a versão nova na tela, gerava o
+        // entregável final e recebia a antiga.
+        sess.conteudo = consolidarConteudoDasAulas(sess.conteudoPorAula);
+      }
     }
 
     saveProject(sess, { baseName: stage, fonte: 'usuario' });
@@ -5940,6 +5966,17 @@ app.get('/api/aplicar-melhorias/confirmar', async (req, res) => {
 
       const numero = String(i + 1).padStart(2, '0');
       await persistStage(sess, `aula${numero}_conteudo`, `Conteúdo — Aula ${i + 1}: ${aula.titulo}`, textoMesclado);
+    }
+
+    // Desconexão no meio do laço: `novasPorAula` e `fullText` só têm as aulas
+    // que deram tempo de rodar. Sobrescrever aqui reduziria o curso em memória
+    // a esse subconjunto — fechar a aba na aula 3 de 10 deixava `sess.conteudo`
+    // com 3 aulas, e nada reparava depois (`restoreConteudoPorAula` retorna cedo
+    // porque o campo já está preenchido). As aulas não alcançadas continuam
+    // intactas em disco; o consolidado em memória não pode divergir delas.
+    if (client.disconnected) {
+      logger.warn(`[melhorias] cliente desconectou após ${novasPorAula.length} de ${aulas.length} aula(s) — consolidado em memória preservado`);
+      return;
     }
 
     sess.conteudoPorAula = novasPorAula;

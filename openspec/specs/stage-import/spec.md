@@ -32,7 +32,7 @@ O sistema SHALL aceitar o upload de um arquivo `.docx` editado pelo usuário, ex
 ---
 
 ### Requirement: Confirmar importação e sobrescrever artefato
-O sistema SHALL sobrescrever o `.txt` da etapa identificada somente após confirmação explícita do cliente, atualizando também o `projeto.json`.
+O sistema SHALL sobrescrever o `.txt` da etapa identificada somente após confirmação explícita do cliente, atualizando também o `projeto.json`. Quando a etapa importada for uma aula, o sistema SHALL reconstruir o conteúdo consolidado em memória a partir das aulas, de modo que o entregável final reflita a versão importada.
 
 #### Scenario: Confirmação com estágio identificado
 - **WHEN** o cliente faz `POST /api/importar/confirmar` com `{ stage: "aula03_conteudo", texto: "..." }`
@@ -45,6 +45,10 @@ O sistema SHALL sobrescrever o `.txt` da etapa identificada somente após confir
 #### Scenario: Stage inválido na confirmação
 - **WHEN** o cliente envia stage que não existe nos artefatos conhecidos
 - **THEN** o sistema retorna status 400 com `{ error: "Stage desconhecido" }`
+
+#### Scenario: Aula importada chega ao entregável final
+- **WHEN** o cliente importa `aula03_conteudo` editada e em seguida chama `POST /api/finalizar-conteudo`
+- **THEN** o consolidado gerado contém a versão importada da aula 3, na posição correta, com as demais aulas preservadas
 
 ---
 
