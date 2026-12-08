@@ -6,6 +6,7 @@ const {
   tipoDaSecao, limparFechamentosForaDeEscopo,
   MAX_OBJETIVOS_PADRAO, MAX_SECOES_ABSOLUTO
 } = require('../../conteudo-secoes');
+const c = require('../../conteudo-secoes');
 
 const palavras = (n, p = 'palavra') => Array.from({ length: n }, () => p).join(' ');
 
@@ -338,5 +339,195 @@ describe('auxiliares', () => {
     expect(caudaAberta('Veja o site exemplo.com.br')).toBe(false);
     expect(blocoDeCodigoAberto('```a\n```')).toBe(false);
     expect(blocoDeCodigoAberto('```a')).toBe(true);
+  });
+});
+
+// ── Exemplos como artefato ───────────────────────────────────────────────────
+describe('contagem com artefatos de exemplo', () => {
+  const COM_EXEMPLOS = [
+    '## Laços',
+    '',
+    'Prosa da fundamentação com cinco palavras.',
+    '',
+    '### Exemplos práticos',
+    '',
+    'Analogia em prosa que deve continuar contando.',
+    '',
+    '#### Exemplo 1 — Soma de uma lista',
+    '',
+    'para cada item',
+    'some ao total',
+    '',
+    '#### Exemplo 2 — Média',
+    '',
+    'divida o total',
+    '',
+    '### Erros comuns',
+    '',
+    'Texto final.'
+  ].join('\n');
+
+  test('conta os blocos de exemplo', () => {
+    expect(c.contarExemplos(COM_EXEMPLOS)).toBe(2);
+    expect(c.contarExemplos('sem exemplo nenhum')).toBe(0);
+  });
+
+  // O ponto da separação: sem ela, um algoritmo de 12 linhas conta 33 "palavras"
+  // contra 49 de duas frases de prosa, e a seção rica em exemplo é marcada curta.
+  test('a contagem sem exemplos descarta os blocos', () => {
+    expect(c.contarPalavrasSemExemplos(COM_EXEMPLOS))
+      .toBeLessThan(c.contarPalavras(COM_EXEMPLOS));
+  });
+
+  // Teste que pune uma remoção ampla demais: remover a subseção inteira levaria
+  // junto a analogia em prosa, que sempre contou para a meta.
+  test('a prosa de "### Exemplos práticos" continua contando', () => {
+    const resto = c.semBlocosDeExemplo(COM_EXEMPLOS);
+    expect(resto).toContain('Analogia em prosa que deve continuar contando');
+    expect(resto).toContain('### Exemplos práticos');
+    expect(resto).not.toContain('#### Exemplo');
+    expect(resto).not.toContain('some ao total');
+  });
+
+  // É esta propriedade que faz a escolha "0 exemplos" preservar o comportamento
+  // anterior à mudança.
+  test('sem nenhum bloco, as duas contagens são iguais', () => {
+    const semArtefato = '## S\n\n### Exemplos práticos\n\nanalogia aqui\n\n### Erros comuns\n\nfim';
+    expect(c.contarPalavrasSemExemplos(semArtefato)).toBe(c.contarPalavras(semArtefato));
+  });
+
+  test('bloco no fim do texto é removido por inteiro', () => {
+    const t = '## S\n\nprosa um dois\n\n#### Exemplo 1\n\ncodigo codigo codigo';
+    expect(c.contarPalavrasSemExemplos(t)).toBe(5);
+  });
+});
+
+describe('normalizarExemplos', () => {
+  test.each([
+    ['config ausente', undefined, { escopo: 'objetivo', quantidade: 1 }],
+    ['escopo aula', { escopo: 'aula', quantidade: 2 }, { escopo: 'aula', quantidade: 2 }],
+    ['quantidade como texto', { escopo: 'objetivo', quantidade: '3' }, { escopo: 'objetivo', quantidade: 3 }],
+    ['acima do máximo', { quantidade: 9 }, { escopo: 'objetivo', quantidade: 3 }],
+    ['negativa', { quantidade: -1 }, { escopo: 'objetivo', quantidade: 0 }],
+    ['escopo desconhecido', { escopo: 'galaxia', quantidade: 1 }, { escopo: 'objetivo', quantidade: 1 }]
+  ])('%s', (_n, entrada, esperado) => {
+    expect(c.normalizarExemplos(entrada)).toEqual(esperado);
+  });
+
+  // Zero é escolha legítima ("sem artefatos numerados"), não ausência.
+  test('zero sobrevive à normalização', () => {
+    expect(c.normalizarExemplos({ quantidade: 0 }).quantidade).toBe(0);
+  });
+});
+
+describe('exemplosPorSecao', () => {
+  const SECOES = [
+    { titulo: 'Quadro Sinótico', tipo: 'sinótico' },
+    { titulo: 'Laços', tipo: 'teorica', exemplos: 2 },
+    { titulo: 'Funções', tipo: 'pratica', exemplos: 0 },
+    { titulo: 'Síntese', tipo: 'sintese' }
+  ];
+
+  test('escopo por objetivo ignora o declarado e aplica a quantidade a cada seção', () => {
+    expect(c.exemplosPorSecao(SECOES, { escopo: 'objetivo', quantidade: 1 })).toEqual([0, 1, 1, 0]);
+  });
+
+  test('escopo por aula respeita o que o roteiro distribuiu', () => {
+    expect(c.exemplosPorSecao(SECOES, { escopo: 'aula', quantidade: 2 })).toEqual([0, 2, 0, 0]);
+  });
+
+  test('síntese e sinótico nunca recebem artefato', () => {
+    const r = c.exemplosPorSecao(SECOES, { escopo: 'objetivo', quantidade: 3 });
+    expect(r[0]).toBe(0);
+    expect(r[3]).toBe(0);
+  });
+});
+
+describe('parseRoteiroAula — campo exemplos', () => {
+  const roteiro = (secoes) => JSON.stringify({ secoes });
+  const base = [
+    { titulo: 'Laços de repetição', tipo: 'teorica', exemplos: 1 },
+    { titulo: 'Funções puras', tipo: 'pratica', exemplos: 1 }
+  ];
+
+  test('lê o campo e o preserva nas seções', () => {
+    const r = parseRoteiroAula(roteiro(base), { exemplosEsperados: 2 });
+    expect(r.map(s => s.exemplos)).toEqual([1, 1, undefined]); // a síntese é acrescentada
+  });
+
+  test('soma divergente é recusada com o motivo certo', () => {
+    const recusas = [];
+    const r = parseRoteiroAula(roteiro(base), { exemplosEsperados: 3, aoRejeitar: (m) => recusas.push(m) });
+    expect(r).toBeNull();
+    expect(recusas).toEqual([{ motivo: 'exemplos-divergentes', exemplos: 2, esperado: 3 }]);
+  });
+
+  // Compatibilidade: roteiro gerado antes deste campo existir não pode quebrar.
+  // "Não declarou" é diferente de "declarou zero".
+  test('roteiro sem o campo não é recusado', () => {
+    const semCampo = [{ titulo: 'Laços de repetição', tipo: 'teorica' }];
+    expect(parseRoteiroAula(roteiro(semCampo), { exemplosEsperados: 2 })).not.toBeNull();
+  });
+
+  test('sem exemplosEsperados, a soma não é conferida', () => {
+    expect(parseRoteiroAula(roteiro(base))).not.toBeNull();
+  });
+});
+
+describe('verificarCompletude — exemplos declarados', () => {
+  const comExemplo = (n) => Array.from({ length: n }, (_, i) => `#### Exemplo ${i + 1}\n\ncodigo`).join('\n\n');
+  const secao = (titulo, exemplos, presentes) => ({
+    titulo, exemplos, meta: 10,
+    texto: `## ${titulo}\n\n${palavras(20)}\n\n${comExemplo(presentes)}`
+  });
+
+  // Exemplo faltando NÃO é `incompleta`: incompleta é saída quebrada e bloqueia
+  // as etapas seguintes. É `curta` — ambição declarada e não alcançada.
+  test('exemplo faltando rebaixa a curta, não a incompleta', () => {
+    const r = verificarCompletude({ secoes: [secao('Laços', 2, 1), { titulo: 'Síntese', texto: `## Síntese\n\n${palavras(20)}` }] });
+    expect(r.estado).toBe('curta');
+    expect(r.semExemplos).toEqual(['Laços']);
+    expect(r.motivos).toEqual([]);
+  });
+
+  test('exemplos entregues não rebaixam a aula', () => {
+    const r = verificarCompletude({ secoes: [secao('Laços', 2, 2), { titulo: 'Síntese', texto: `## Síntese\n\n${palavras(20)}` }] });
+    expect(r.estado).toBe('completa');
+    expect(r.semExemplos).toEqual([]);
+  });
+
+  test('seção que não declara exemplos não é cobrada por eles', () => {
+    const r = verificarCompletude({ secoes: [secao('Laços', 0, 0), { titulo: 'Síntese', texto: `## Síntese\n\n${palavras(20)}` }] });
+    expect(r.estado).toBe('completa');
+  });
+});
+
+describe('a meta é da PROSA — o artefato não entra na conta', () => {
+  // Este é o teste que pune voltar a `contarPalavras` em verificarCompletude.
+  //
+  // O artefato infla o total sem acrescentar prosa. Contando tudo junto, uma
+  // seção com pouca explicação e um exemplo volumoso parece atender à meta e
+  // passa. Contando só a prosa, ela é marcada `curta` — que é a verdade: a
+  // explicação ficou curta, e é a explicação que a expansão deve aprofundar.
+  const META = 500;              // limiar de "curta": 400 palavras
+  const PROSA = 300;             // abaixo do limiar
+  const ARTEFATO = palavras(250, 'passo'); // infla o total para 550+
+
+  const secao = {
+    titulo: 'Laços',
+    meta: META,
+    texto: `## Laços\n\n${palavras(PROSA)}\n\n### Exemplos práticos\n\n#### Exemplo 1\n\n${ARTEFATO}`
+  };
+  const sintese = { titulo: 'Síntese', texto: `## Síntese\n\n${palavras(300)}` };
+
+  test('a fixture realmente engana a contagem antiga', () => {
+    expect(c.contarPalavras(secao.texto)).toBeGreaterThan(Math.round(META * c.FATOR_MINIMO));
+    expect(c.contarPalavrasSemExemplos(secao.texto)).toBeLessThan(Math.round(META * c.FATOR_MINIMO));
+  });
+
+  test('a seção é marcada curta pela prosa, apesar do total inflado', () => {
+    const r = verificarCompletude({ secoes: [secao, sintese] });
+    expect(r.curtas).toEqual(['Laços']);
+    expect(r.estado).toBe('curta');
   });
 });

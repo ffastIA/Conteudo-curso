@@ -185,8 +185,9 @@ recusado como resposta degenerada, antes de qualquer juízo pedagógico.
 
 | Variável | Padrão | O que controla |
 |---|---|---|
-| `PALAVRAS_MAX_POR_OBJETIVO` | 6000 | tamanho do material; cada objetivo de aprendizagem mira este valor. A duração da aula **não** entra na conta |
+| `PALAVRAS_MAX_POR_OBJETIVO` | 6000 | tamanho da **prosa**; cada objetivo de aprendizagem mira este valor. A duração da aula **não** entra na conta |
 | `MAX_OBJETIVOS_POR_AULA` | 12 | seções de objetivo no roteiro (síntese e sinótico não contam); limita o total da aula, não o truncamento |
+| `PALAVRAS_POR_EXEMPLO` | 400 | espaço reservado para cada artefato de exemplo. **Não medido** — a linha de base não tem artefatos |
 | `MAX_TOKENS_AULA` | 16000 | teto de saída do modelo (gpt-4o-mini não entrega mais) |
 | `TOKENS_POR_PALAVRA` | 1.8 | conversão; medido em 1,547 na linha de base |
 | `MARGEM_ORCAMENTO` | 1.25 | folga sobre o pedido |
@@ -215,6 +216,31 @@ significar "não chegou à ambição declarada", não "ficou defeituosa".
 Isso é escolha de produto, feita com o dado à vista. Para material mais enxuto,
 baixar `PALAVRAS_MAX_POR_OBJETIVO` (720 reproduz o dimensionamento anterior de
 uma aula de 60 min com 3 seções).
+
+**Exemplos são artefatos, e têm orçamento próprio.** Um exemplo aqui é o que o
+aluno acompanha — um algoritmo, uma receita, um procedimento —, delimitado por
+`#### Exemplo N`. O criador do curso escolhe na Etapa 5 o escopo (por objetivo
+ou por aula) e a quantidade (0 a 3, padrão 1).
+
+A contagem por espaço em branco penaliza o artefato: um algoritmo de 12 linhas
+conta 33 "palavras" contra 49 de duas frases de prosa. Por isso a medida de
+`curta` usa `contarPalavrasSemExemplos`, e a meta passou a ser **da prosa**.
+Sem isso, a seção que gastava seu espaço num exemplo era marcada como pobre e
+devolvida ao modelo para ser reescrita com mais prosa.
+
+O orçamento soma as duas parcelas, e os dois parâmetros disputam o mesmo teto:
+
+```
+metaProsa + exemplos × PALAVRAS_POR_EXEMPLO ≤ palavrasQueCabem(16000) = 7111
+```
+
+Com 6.000 e 3 exemplos a soma dá 7.200, e `metaMaxPorObjetivo()` reduz a prosa
+para 5.911 — avisando, como já fazia. Escolher mais exemplos custa prosa.
+
+Exemplo faltando rebaixa a seção a `curta`, **não** a `incompleta`: incompleta é
+saída quebrada e bloqueia as etapas seguintes; faltar exemplo é ambição
+declarada e não alcançada, que é o que `curta` significa. A passada de expansão
+atende aos dois casos — pede a prosa que falta, ou o artefato que falta.
 
 O critério para o que é parametrizável: **se o número responde "quão grande", é
 parâmetro; se responde "de que forma", é desenho.** Por isso `PESO_SINTESE`

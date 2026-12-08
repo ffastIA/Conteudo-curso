@@ -480,8 +480,6 @@ Você é um designer instrucional e especialista técnico. Planeje a estrutura d
 **Prompt do usuário**
 
 ```text
-IMPORTANTE: sua resposta anterior declarou {{correcao}} seções de objetivo, mas o máximo é {{maxObjetivos}}. Agrupe os objetivos correlatos em seções mais abrangentes — não descarte nenhum objetivo da aula.
-
 Planeje as seções do material de apoio técnico desta aula:
 
 Curso: {{nome}}
@@ -512,9 +510,10 @@ Regras do planejamento:
 - Títulos curtos (até 80 caracteres), sem numeração nem pontuação final, específicos do tema.
 - Meta aproximada de 2700 palavras para CADA seção de objetivo.
 - Indique em "tipo" se a seção é "teorica" ou "pratica", respeitando a proporção teórico/prático.
+- Esta aula deve conter 1 exemplo(s) no TOTAL — artefatos concretos que o aluno acompanha (um algoritmo, uma receita, um procedimento), no formato próprio da área. Decida em qual(is) seção(ões) cada um faz mais sentido e declare a quantidade no campo "exemplos" de cada seção. A SOMA de "exemplos" tem de ser exatamente 1; use 0 nas seções que não levam exemplo, e nunca na "Síntese" nem no "Quadro Sinótico".
 
 Responda SOMENTE com este JSON:
-{"secoes": [{"titulo": "string", "objetivo": "o que esta seção cobre", "tipo": "teorica|pratica|sintese|sinótico"}]}
+{"secoes": [{"titulo": "string", "objetivo": "o que esta seção cobre", "tipo": "teorica|pratica|sintese|sinótico", "exemplos": 0}]}
 
 ## Metodologia Pedagógica Adotada
 {{metodologia}}
@@ -602,6 +601,11 @@ Extensão: NO MÁXIMO 2700 palavras — este é um limite, não uma sugestão, e
 - PROIBIDO NESTA SEÇÃO: NÃO inclua "📌 Na Próxima Aula", "💡 Dica de Ouro", síntese ou conclusão da aula — isso pertence à seção de Síntese, que vem depois
 
 Formato: comece exatamente com a linha "## {{secao.titulo}}". Depois use as subseções "### Fundamentação técnica" (definições, princípios, terminologia correta), "### Exemplos práticos" (exemplos, analogias e casos reais do mercado) e "### Erros comuns e pontos de atenção".
+
+EXEMPLOS DESTA SEÇÃO — 1 exemplo:
+- Dentro de "### Exemplos práticos", inclua 1 bloco iniciado por "#### Exemplo 1", cada um com um título curto após o número.
+- Cada bloco é um ARTEFATO CONCRETO que o aluno acompanha passo a passo, no formato próprio da área desta aula: um algoritmo em programação, uma receita em culinária, um procedimento, um cálculo resolvido, uma cláusula. NÃO é uma analogia nem um parágrafo explicativo — esses continuam no texto corrido da subseção.
+- Os blocos de exemplo NÃO contam no limite de 2700 palavras: esse limite é da prosa, e o orçamento da resposta já reserva espaço para eles à parte.
 ```
 
 ---
@@ -623,7 +627,8 @@ Você é um especialista técnico e educador. Aprofunde uma seção de material 
 **Prompt do usuário**
 
 ```text
-A seção "{{secao.titulo}}" da aula "{{aulaTitulo}}" ficou curta (1500 palavras; a meta é cerca de 2700). Reescreva-a de forma mais aprofundada: mais explicação dos princípios, exemplos práticos adicionais, casos reais e erros comuns — mantendo o escopo, o título "## {{secao.titulo}}" e as subseções existentes. Devolva a seção COMPLETA reescrita, sem comentários.
+A seção "{{secao.titulo}}" da aula "{{aulaTitulo}}" ficou curta (1500 palavras de prosa; a meta é cerca de 2700). Reescreva-a de forma mais aprofundada: mais explicação dos princípios, casos reais e erros comuns — mantendo o escopo, o título "## {{secao.titulo}}" e as subseções existentes. Devolva a seção COMPLETA reescrita, sem comentários.
+FALTAM 1 exemplo(s): a seção deve ter 1 bloco(s) "#### Exemplo N" dentro de "### Exemplos práticos", e tem 0. Cada bloco é um ARTEFATO CONCRETO que o aluno acompanha passo a passo, no formato próprio da área (um algoritmo, uma receita, um procedimento) — não uma analogia nem um parágrafo explicativo. Esses blocos NÃO contam no limite de palavras.
 
 Seção atual:
 {{textoAtual}}

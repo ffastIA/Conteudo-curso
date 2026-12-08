@@ -58,6 +58,27 @@ const PESO_SINOTICO = 0.5;
 const PALAVRAS_MAX_POR_OBJETIVO = 6000;
 const META_PALAVRAS_MIN = 800;
 
+// ── Exemplos como artefato ───────────────────────────────────────────────────
+// Um "exemplo" aqui é um ARTEFATO que o aluno acompanha: um algoritmo num curso
+// de programação, uma receita num de culinária, uma cláusula num de contratos.
+// Não é a analogia em prosa que a subseção "### Exemplos práticos" já continha —
+// essa continua existindo e continua contando para a meta.
+//
+// O delimitador é um cabeçalho Markdown de nível 4, e não uma cerca de código
+// (```), justamente porque a cerca é específica de programação. Um cabeçalho
+// serve igualmente a algoritmo, receita e procedimento.
+
+// ATENÇÃO: NÚMERO NÃO MEDIDO. A linha de base (docs/baseline/) tem ZERO
+// artefatos — só analogia em prosa —, então não há o que medir até o primeiro
+// curso rodar sob estas regras. 400 é conservador de propósito: errar para cima
+// reserva orçamento à toa, errar para baixo trunca o artefato, que vem por
+// último na seção. Calibrar com scripts/calibrar-fator-tokens.js.
+const PALAVRAS_POR_EXEMPLO = 400;
+
+const EXEMPLOS_QTD_PADRAO = 1;
+const EXEMPLOS_QTD_MAX = 3;
+const EXEMPLOS_ESCOPO_PADRAO = 'objetivo'; // 'objetivo' | 'aula'
+
 /**
  * Multiplicadores da meta por nível do curso: material básico é mais enxuto,
  * avançado é mais denso. Eram literais dentro de `estimarMetaPalavrasAula`,
@@ -91,6 +112,98 @@ const norm = (s) => String(s || '')
 function contarPalavras(texto) {
   const t = String(texto || '').trim();
   return t ? t.split(/\s+/).length : 0;
+}
+
+/**
+ * Remove os blocos de exemplo (`#### Exemplo N` até o próximo cabeçalho de nível
+ * 4, 3 ou 2) e devolve o restante do texto.
+ *
+ * Remove **só os blocos numerados**, e não a subseção `### Exemplos práticos`
+ * inteira: a subseção contém também a analogia em prosa, que sempre contou para
+ * a meta e deve continuar contando. Com zero exemplos nada é removido, e a
+ * escolha "0 exemplos" fica literalmente sem efeito sobre a contagem.
+ * @param {*} texto
+ * @returns {string} O texto sem os blocos de exemplo.
+ */
+function semBlocosDeExemplo(texto) {
+  // `$(?![\s\S])` é fim de ENTRADA. Um `$` simples, com a flag `m`, casaria no
+  // fim da própria linha do cabeçalho e removeria só ela, deixando o corpo.
+  return String(texto || '').replace(/^#{4}[ \t]*Exemplo\b[\s\S]*?(?=^#{2,4}[ \t]|$(?![\s\S]))/gim, '');
+}
+
+/**
+ * Conta as palavras de um texto **ignorando os blocos de exemplo**.
+ *
+ * É esta contagem que decide se a seção ficou `curta`. A contagem por espaço em
+ * branco penaliza o artefato: um algoritmo de 12 linhas conta 33 "palavras",
+ * enquanto duas frases de prosa contam 49. Sem separar, uma seção rica em
+ * exemplo era marcada como pobre e devolvida ao modelo para ser reescrita com
+ * mais prosa — o oposto do que se queria.
+ * @param {*} texto
+ * @returns {number}
+ * @example
+ * contarPalavrasSemExemplos('Prosa aqui.\n\n#### Exemplo 1\n\ncodigo codigo'); // 2
+ */
+function contarPalavrasSemExemplos(texto) {
+  return contarPalavras(semBlocosDeExemplo(texto));
+}
+
+/**
+ * Conta os artefatos de exemplo presentes num texto.
+ *
+ * Conta cabeçalhos `#### Exemplo`, não cercas de código: a cerca é específica de
+ * programação, e o mesmo material pode precisar de uma receita, um procedimento
+ * ou uma cláusula contratual.
+ * @param {*} texto
+ * @returns {number}
+ */
+function contarExemplos(texto) {
+  const m = String(texto || '').match(/^#{4}[ \t]*Exemplo\b/gim);
+  return m ? m.length : 0;
+}
+
+/**
+ * Normaliza a escolha de exemplos feita pelo criador do curso.
+ *
+ * Config ausente ou inválida cai no padrão (`objetivo`, 1) — projetos criados
+ * antes deste controle continuam gerando como antes.
+ * @param {Object} [escolha]
+ * @param {string} [escolha.escopo] - `'objetivo'` ou `'aula'`.
+ * @param {*} [escolha.quantidade] - 0 a 3.
+ * @returns {{escopo: ('objetivo'|'aula'), quantidade: number}}
+ * @example
+ * normalizarExemplos({ escopo: 'aula', quantidade: '2' }); // { escopo: 'aula', quantidade: 2 }
+ * normalizarExemplos(); // { escopo: 'objetivo', quantidade: 1 }
+ */
+function normalizarExemplos({ escopo, quantidade } = {}) {
+  const e = norm(escopo).startsWith('aula') ? 'aula' : EXEMPLOS_ESCOPO_PADRAO;
+  const n = Number(quantidade);
+  const q = Number.isFinite(n) ? Math.min(EXEMPLOS_QTD_MAX, Math.max(0, Math.round(n))) : EXEMPLOS_QTD_PADRAO;
+  return { escopo: e, quantidade: q };
+}
+
+/**
+ * Quantos exemplos cada seção deve conter.
+ *
+ * No escopo `objetivo` a atribuição é mecânica — toda seção de conteúdo recebe a
+ * quantidade escolhida — e o modelo não é consultado: pedir-lhe o que já se sabe
+ * só cria superfície para erro. No escopo `aula` a decisão é de domínio (em
+ * culinária uma receita pode servir a dois objetivos), então vem do campo
+ * `exemplos` que o roteiro declarou; `parseRoteiroAula` já conferiu a soma.
+ *
+ * Síntese e quadro sinótico nunca recebem exemplos: consolidam o que já foi
+ * ensinado, não introduzem artefato novo.
+ * @param {Array<{tipo: string, exemplos: (number|undefined)}>} secoes
+ * @param {{escopo: string, quantidade: number}} escolha
+ * @returns {number[]} Um número por seção, na mesma ordem.
+ */
+function exemplosPorSecao(secoes, escolha) {
+  const { escopo, quantidade } = normalizarExemplos(escolha);
+  return (secoes || []).map(s => {
+    if (tipoDaSecao(s) !== 'conteudo') return 0;
+    if (escopo === 'aula') return Math.max(0, Math.round(Number(s?.exemplos) || 0));
+    return quantidade;
+  });
 }
 
 /**
@@ -159,6 +272,9 @@ function ehMesmoTitulo(a, b) {
  *   anterior a revisar, então qualquer seção sinótica é descartada.
  * @param {number} [opcoes.maxObjetivos=12] - Teto de seções de objetivo (síntese e quadro
  *   sinótico não contam). Limitado internamente a `MAX_SECOES_ABSOLUTO`.
+ * @param {?number} [opcoes.exemplosEsperados=null] - Total de exemplos que o roteiro deve
+ *   distribuir entre as seções (escopo "por aula"). `null` desliga a conferência — é o caso
+ *   do escopo "por objetivo", em que a atribuição é mecânica e o modelo não é consultado.
  * @param {function(Object): void} [opcoes.aoRejeitar] - Chamado de forma síncrona quando a
  *   resposta é recusada, com `{motivo, objetivos, secoes, max}`. Existe para que quem chama
  *   possa **guiar a retentativa** em vez de reenviar o mesmo prompt: sem o motivo, a segunda
@@ -174,7 +290,7 @@ function ehMesmoTitulo(a, b) {
  * parseRoteiroAula(json, { maxObjetivos: 6, aoRejeitar: (m) => { recusa = m; } });
  * // recusa === { motivo: 'objetivos-demais', objetivos: 9, max: 6 }
  */
-function parseRoteiroAula(resposta, { primeiraAula = false, maxObjetivos = MAX_OBJETIVOS_PADRAO, aoRejeitar } = {}) {
+function parseRoteiroAula(resposta, { primeiraAula = false, maxObjetivos = MAX_OBJETIVOS_PADRAO, exemplosEsperados = null, aoRejeitar } = {}) {
   const recusar = (motivo) => {
     if (typeof aoRejeitar === 'function') aoRejeitar(motivo);
     return null;
@@ -202,7 +318,12 @@ function parseRoteiroAula(resposta, { primeiraAula = false, maxObjetivos = MAX_O
     if (vistos.has(chave)) continue;
     vistos.add(chave);
     const bruta = { titulo, objetivo: String(s?.objetivo || '').trim(), tipo: String(s?.tipo || '').trim() };
-    secoes.push({ ...bruta, tipo: tipoDaSecao(bruta) });
+    // `exemplos` ausente vira undefined, não 0: um roteiro de projeto anterior,
+    // gerado antes deste campo existir, não declara nada — e "não declarou" é
+    // diferente de "declarou zero". Só o primeiro cai no escopo configurado.
+    const n = Number(s?.exemplos);
+    const exemplos = Number.isFinite(n) ? Math.max(0, Math.round(n)) : undefined;
+    secoes.push({ ...bruta, tipo: tipoDaSecao(bruta), exemplos });
   }
   if (!secoes.length) return recusar({ motivo: 'formato' });
 
@@ -211,6 +332,17 @@ function parseRoteiroAula(resposta, { primeiraAula = false, maxObjetivos = MAX_O
   const teto = Math.min(Number(maxObjetivos) > 0 ? Number(maxObjetivos) : MAX_OBJETIVOS_PADRAO, MAX_SECOES_ABSOLUTO);
   const objetivos = secoes.filter(s => s.tipo === 'conteudo').length;
   if (objetivos > teto) return recusar({ motivo: 'objetivos-demais', objetivos, max: teto });
+
+  // No escopo "por aula" quem distribui os exemplos entre as seções é o modelo
+  // — a decisão é de domínio (em culinária uma receita pode servir a dois
+  // objetivos). À máquina cabe conferir que a soma é a pedida. Um roteiro que
+  // não declarou nada passa: a distribuição vem do escopo configurado.
+  if (exemplosEsperados !== null && secoes.some(s => s.exemplos !== undefined)) {
+    const soma = secoes.reduce((t, s) => t + (s.exemplos || 0), 0);
+    if (soma !== exemplosEsperados) {
+      return recusar({ motivo: 'exemplos-divergentes', exemplos: soma, esperado: exemplosEsperados });
+    }
+  }
 
   // Síntese sempre por último (move a existente ou acrescenta uma).
   const idxSintese = secoes.findIndex(s => s.tipo === 'sintese');
@@ -372,20 +504,27 @@ function blocoDeCodigoAberto(texto) {
 
 /**
  * Verificação mecânica de completude da aula, independente do modelo: truncamento,
- * seções ausentes ou curtas (abaixo de 80% da meta), síntese fora do final, bloco de
- * código aberto e texto terminando no meio de uma frase.
+ * seções ausentes ou curtas (abaixo de 80% da meta), exemplos declarados e não
+ * entregues, síntese fora do final, bloco de código aberto e texto terminando no
+ * meio de uma frase.
+ *
+ * A medida de "curta" usa {@link contarPalavrasSemExemplos}: o artefato não deve
+ * puxar a seção para baixo, senão uma seção rica em exemplo é classificada como
+ * pobre e devolvida ao modelo para ser reescrita com mais prosa.
  * @param {Object} entrada
  * @param {string} [entrada.texto] - Texto da aula (modo de passada única).
- * @param {?Array<{titulo: string, texto: string, meta: (number|undefined), truncada: (boolean|undefined)}>} [entrada.secoes=null] -
- *   Seções na ordem planejada; `null` no modo de passada única.
+ * @param {?Array<{titulo: string, texto: string, meta: (number|undefined), truncada: (boolean|undefined), exemplos: (number|undefined)}>} [entrada.secoes=null] -
+ *   Seções na ordem planejada; `null` no modo de passada única. `exemplos` é quantos
+ *   artefatos aquela seção se comprometeu a entregar.
  * @param {boolean} [entrada.truncada=false] - A resposta terminou com `finish_reason=length`.
  * @returns {{estado: ('completa'|'curta'|'incompleta'), motivos: string[], ausentes: string[],
- *   curtas: string[], codigoAberto: boolean, caudaAberta: boolean, palavras: number}}
+ *   curtas: string[], semExemplos: string[], codigoAberto: boolean, caudaAberta: boolean, palavras: number}}
  */
 function verificarCompletude({ texto, secoes = null, truncada = false }) {
   const motivos = [];
   const ausentes = [];
   const curtas = [];
+  const semExemplos = [];
   const textoFinal = secoes ? secoes.map(s => s.texto || '').join('\n\n') : String(texto || '');
 
   if (truncada) motivos.push('resposta cortada por limite de tokens (finish_reason=length)');
@@ -393,7 +532,17 @@ function verificarCompletude({ texto, secoes = null, truncada = false }) {
     for (const s of secoes) {
       if (contarPalavras(s.texto) < 5) { ausentes.push(s.titulo); continue; }
       if (s.truncada) motivos.push(`seção "${s.titulo}" cortada por limite de tokens`);
-      if (s.meta && contarPalavras(s.texto) < Math.round(s.meta * FATOR_MINIMO)) curtas.push(s.titulo);
+      if (s.meta && contarPalavrasSemExemplos(s.texto) < Math.round(s.meta * FATOR_MINIMO)) curtas.push(s.titulo);
+      // O compromisso é declarado ANTES de escrever, e conferido depois. Perguntar
+      // ao modelo se ele cumpriu não serve: ele já declarou melhorias que não fez.
+      //
+      // Exemplo faltando rebaixa a seção a `curta`, NÃO a `incompleta`. Incompleta
+      // é saída quebrada — truncada, seção ausente — e bloqueia as etapas
+      // seguintes. Faltar exemplo é não ter alcançado a ambição declarada, que é
+      // precisamente o que `curta` significa; e `curta` já dispara a passada de
+      // expansão, que é onde o exemplo pode ser acrescentado.
+      const pedidos = Math.max(0, Math.round(Number(s.exemplos) || 0));
+      if (pedidos > 0 && contarExemplos(s.texto) < pedidos) semExemplos.push(s.titulo);
     }
     if (ausentes.length) motivos.push(`seções ausentes: ${ausentes.join(', ')}`);
     const ultima = secoes[secoes.length - 1];
@@ -406,8 +555,8 @@ function verificarCompletude({ texto, secoes = null, truncada = false }) {
 
   const incompleta = motivos.length > 0;
   return {
-    estado: incompleta ? 'incompleta' : (curtas.length ? 'curta' : 'completa'),
-    motivos, ausentes, curtas,
+    estado: incompleta ? 'incompleta' : (curtas.length || semExemplos.length ? 'curta' : 'completa'),
+    motivos, ausentes, curtas, semExemplos,
     codigoAberto, caudaAberta: cauda,
     palavras: contarPalavras(textoFinal)
   };
@@ -514,6 +663,9 @@ module.exports = {
   orcamentoDeSaida, palavrasQueCabem, cabeNoTeto,
   PALAVRAS_MAX_POR_OBJETIVO, META_PALAVRAS_MIN, FATORES_NIVEL,
   MAX_OBJETIVOS_PADRAO, MAX_SECOES_ABSOLUTO,
+  contarPalavrasSemExemplos, contarExemplos, semBlocosDeExemplo,
+  normalizarExemplos, exemplosPorSecao,
+  PALAVRAS_POR_EXEMPLO, EXEMPLOS_QTD_PADRAO, EXEMPLOS_QTD_MAX, EXEMPLOS_ESCOPO_PADRAO,
   PESO_SINTESE, PESO_SINOTICO,
   TOKENS_POR_PALAVRA, MARGEM_ORCAMENTO, TETO_SAIDA_PADRAO
 };

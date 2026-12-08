@@ -40,3 +40,17 @@ process.env.LANGFUSE_ENABLED = 'false';
 
 // Ambiente do Langfuse separado do uso real: a suíte nunca mistura dados com o ambiente de desenvolvimento.
 process.env.LANGFUSE_ENVIRONMENT = 'teste';
+
+// Exemplos como artefato: a suíte roda com ZERO artefatos por padrão, e esta é
+// uma exceção deliberada à regra acima de não impor o padrão de produção.
+//
+// O motivo é diferente do caso de CONTEUDO_MODO: ali a variável escolhe um
+// CAMINHO DE CÓDIGO, e o de produção precisa ser provado. Aqui ela cobra um
+// CONTEÚDO que o modelo simulado nunca produz — ele devolve texto enlatado e não
+// obedece a prompt nenhum, então nenhuma fixture herdada teria "#### Exemplo 1".
+// Com o padrão de produção (1), dezenas de testes falhariam por um motivo que
+// nada tem a ver com o que testam.
+//
+// O padrão de produção é exercido explicitamente em
+// tests/integration/exemplos-artefato.test.js, que traz fixtures COM artefatos.
+process.env.EXEMPLOS_QTD_PADRAO = '0';

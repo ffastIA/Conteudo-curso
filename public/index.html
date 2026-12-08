@@ -412,7 +412,34 @@
           gerada para você avaliar antes de iniciar a geração completa.
         </p>
         <textarea id="orientacoes" rows="3"
-          placeholder="Ex: Use linguagem simples com analogias do cotidiano. Inclua exemplos práticos de código em cada conceito."></textarea>
+          placeholder="Ex: Use linguagem simples com analogias do cotidiano."></textarea>
+      </div>
+      <div class="form-group full" style="margin-bottom:16px">
+        <label>Exemplos práticos</label>
+        <p class="field-hint" style="margin-bottom:6px">
+          Um exemplo é um <strong>artefato que o aluno acompanha</strong> — um algoritmo num curso
+          de programação, uma receita num de culinária, um procedimento. Escolha se a quantidade
+          vale por objetivo de aprendizagem ou pela aula inteira; no segundo caso o sistema decide
+          em qual seção cada um faz mais sentido.
+        </p>
+        <div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap;padding:6px 0">
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+            <input type="checkbox" class="exemplos-escopo" value="objetivo" checked> Por objetivo
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+            <input type="checkbox" class="exemplos-escopo" value="aula"> Por aula
+          </label>
+          <label style="display:flex;align-items:center;gap:6px">
+            Quantidade
+            <select id="exemplosQtd" style="padding:6px 8px">
+              <option value="0">0 — nenhum</option>
+              <option value="1" selected>1</option>
+              <option value="2">2</option>
+              <option value="3">3</option>
+            </select>
+          </label>
+        </div>
+        <span class="field-hint" id="exemplosHint"></span>
       </div>
       <div id="pesquisaModulosBox" style="margin-top:12px;padding:12px;border:1px solid #e0e0e6;border-radius:8px">
         <strong>1. Pesquisa por módulo</strong>

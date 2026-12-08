@@ -434,21 +434,60 @@ function maxObjetivosPorAula() {
 
 /**
  * Teto de palavras por objetivo efetivamente aplicado: o menor entre o que o
- * ambiente pede e o que cabe no orçamento de saída.
+ * ambiente pede e o que **sobra** no orçamento de saída depois de reservada a
+ * parcela dos artefatos de exemplo.
  *
  * É este `Math.min` que torna a garantia **estrutural** em vez de assertada —
- * nenhum valor de `.env` consegue produzir um pedido que não caiba. Avisa
- * quando limita, para que a diferença não seja silenciosa.
+ * nenhuma combinação de `.env` e de escolha de exemplos produz um pedido que não
+ * caiba. Avisa quando limita, para que a diferença não seja silenciosa.
+ *
+ * A reserva usa a quantidade **máxima** que qualquer seção pode carregar, mesmo
+ * no escopo "por aula", em que só uma seção a carregaria. Conservador de
+ * propósito: a invariante vale sem depender de qual seção o modelo escolheu.
+ * @param {number} [exemplosPorSecao=0] - Artefatos que uma seção pode conter.
  * @returns {number}
  */
-function metaMaxPorObjetivo() {
+function metaMaxPorObjetivo(exemplosPorSecao = 0) {
   const pedido = Number(process.env.PALAVRAS_MAX_POR_OBJETIVO) || conteudoSecoes.PALAVRAS_MAX_POR_OBJETIVO;
-  const cabe = conteudoSecoes.palavrasQueCabem(ORCAMENTO.teto, ORCAMENTO);
+  const reserva = Math.max(0, Math.round(Number(exemplosPorSecao) || 0)) * palavrasPorExemplo();
+  const cabe = conteudoSecoes.palavrasQueCabem(ORCAMENTO.teto, ORCAMENTO) - reserva;
   if (pedido > cabe) {
-    logger.warn(`[conteudo] PALAVRAS_MAX_POR_OBJETIVO=${pedido} não cabe no teto de saída (${ORCAMENTO.teto} tokens); usando ${cabe}.`);
+    logger.warn(`[conteudo] PALAVRAS_MAX_POR_OBJETIVO=${pedido} não cabe no teto de saída ` +
+      `(${ORCAMENTO.teto} tokens${reserva ? `, ${reserva} palavras reservadas para exemplos` : ''}); usando ${cabe}.`);
     return cabe;
   }
   return pedido;
+}
+
+/**
+ * Palavras reservadas por artefato de exemplo no orçamento de saída.
+ * @returns {number}
+ */
+function palavrasPorExemplo() {
+  return Number(process.env.PALAVRAS_POR_EXEMPLO) || conteudoSecoes.PALAVRAS_POR_EXEMPLO;
+}
+
+/**
+ * Escolha de exemplos do criador do curso, normalizada: escopo (`objetivo` ou
+ * `aula`) e quantidade (0 a 3). Projeto anterior a este controle, sem a escolha
+ * gravada, cai no padrão do ambiente e, na falta dele, no padrão do módulo.
+ *
+ * **Não** usa o idioma `Number(process.env.X) || PADRAO` que o resto do arquivo
+ * usa: aqui o `0` é uma escolha legítima ("sem artefatos numerados"), e aquele
+ * idioma a trataria como ausência, devolvendo o padrão.
+ * @param {Object} sess - Sessão do projeto.
+ * @returns {{escopo: ('objetivo'|'aula'), quantidade: number}}
+ */
+function exemplosDaConfig(sess) {
+  const naConfig = sess?.config?.exemplosQtd;
+  const noAmbiente = process.env.EXEMPLOS_QTD_PADRAO;
+  const quantidade = naConfig !== undefined && naConfig !== null && naConfig !== ''
+    ? naConfig
+    : (noAmbiente !== undefined && noAmbiente !== '' ? noAmbiente : undefined);
+  return conteudoSecoes.normalizarExemplos({
+    escopo: sess?.config?.exemplosEscopo || process.env.EXEMPLOS_ESCOPO_PADRAO,
+    quantidade
+  });
 }
 // Máximo de tentativas de continuação quando a aplicação de melhorias corta
 // por limite de tokens antes de desistir e preservar o conteúdo anterior.
@@ -2552,11 +2591,23 @@ app.post('/api/config', async (req, res) => {
   res.json({ ok: true });
 });
 
-// ── POST /api/orientacoes — atualiza orientações sem re-submeter o config ────
+// ── POST /api/orientacoes — ajustes da Etapa 5 sem re-submeter o config ─────
+// O nome ficou estreito: a rota grava também a escolha de exemplos (escopo e
+// quantidade), que é da mesma tela e do mesmo momento. Renomeá-la custaria mais
+// (contagens de endpoints no PROJECT.md, tabela do README, chamada no front)
+// do que o ganho de precisão do nome.
 app.post('/api/orientacoes', (req, res) => {
   const sess = getSession(req, res);
   if (!sess.config?.nome) return res.status(400).json({ error: 'Configure o curso antes.' });
   sess.config.orientacoes = (req.body.orientacoes || '').trim();
+  if (req.body.exemplosEscopo !== undefined || req.body.exemplosQtd !== undefined) {
+    const e = conteudoSecoes.normalizarExemplos({
+      escopo: req.body.exemplosEscopo,
+      quantidade: req.body.exemplosQtd
+    });
+    sess.config.exemplosEscopo = e.escopo;
+    sess.config.exemplosQtd = e.quantidade;
+  }
   saveProject(sess);
   res.json({ ok: true });
 });
@@ -4380,20 +4431,26 @@ function comTituloDaSecao(texto, titulo) {
  *   nem o texto parcial de uma aula interrompida).
  * @returns {Promise<Object>} Texto da aula, seções e resultado da verificação de completude.
  */
-async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalavrasObjetivo, preview = false }) {
+async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalavrasObjetivo, exemplos, preview = false }) {
   const i = ctxSkill.index;
   send(res, { type: 'progress', message: `Aula ${i + 1}: planejando as seções...` });
   let plano = null;
   const maxObjetivos = maxObjetivosPorAula();
-  // A recusa da tentativa anterior alimenta a seguinte: só o excesso de objetivos
-  // é corrigível por instrução (o modelo sabe agrupar); JSON malformado não é.
+  const escolha = conteudoSecoes.normalizarExemplos(exemplos);
+  // No escopo "por objetivo" a distribuição é mecânica e o roteiro não é
+  // consultado nem conferido a respeito; no escopo "por aula", o modelo
+  // distribui e a soma é verificada.
+  const exemplosDaAula = escolha.escopo === 'aula' && escolha.quantidade > 0 ? escolha.quantidade : null;
+  // A recusa da tentativa anterior alimenta a seguinte: excesso de objetivos e
+  // soma errada de exemplos são corrigíveis por instrução; JSON malformado não é.
   let recusa = null;
   for (let tentativa = 1; tentativa <= 2 && !plano; tentativa++) {
     const sk = skills.roteiroAulaSkill({
       ...ctxSkill,
       metaPalavras: metaPalavrasObjetivo,
       maxObjetivos,
-      correcao: recusa?.motivo === 'objetivos-demais' ? recusa.objetivos : undefined
+      exemplosDaAula,
+      correcao: recusa
     });
     const comp = await chamarOpenAI('chat', {
       model: sk.model,
@@ -4406,27 +4463,35 @@ async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalav
     plano = conteudoSecoes.parseRoteiroAula(comp.choices[0]?.message?.content, {
       primeiraAula: i === 0,
       maxObjetivos,
+      exemplosEsperados: exemplosDaAula,
       aoRejeitar: (m) => { recusa = m; }
     });
   }
   if (!plano) {
     // O aviso nomeia a causa e o parâmetro: sem isso o usuário vê a aula sair
-    // pior (modo legado) sem saber que foi por excesso de objetivos nem o que ajustar.
+    // pior (modo legado) sem saber o que ajustar.
     send(res, {
       type: 'warning',
       text: recusa?.motivo === 'objetivos-demais'
         ? `Aula ${i + 1}: o roteiro insistiu em ${recusa.objetivos} objetivos, acima do limite de ${recusa.max} ` +
           `(MAX_OBJETIVOS_POR_AULA) — gerando em passada única, com qualidade menor. ` +
           `Reduza os objetivos desta aula no plano de aulas ou eleve o limite.`
+        : recusa?.motivo === 'exemplos-divergentes'
+        ? `Aula ${i + 1}: o roteiro distribuiu ${recusa.exemplos} exemplo(s) em vez dos ${recusa.esperado} ` +
+          `escolhidos — gerando em passada única, com qualidade menor.`
         : `Aula ${i + 1}: o roteiro das seções veio inválido — gerando em passada única.`
     });
     return null;
   }
 
   const metas = conteudoSecoes.metasPorSecao(metaPalavrasObjetivo, plano);
+  const exemplosDaSecao = conteudoSecoes.exemplosPorSecao(plano, escolha);
   // `tipo` precisa chegar à skill: é ele que define o formato da seção e quais
   // elementos de fechamento ela pode ter (sem ele, toda seção vira "síntese da aula").
-  const secoes = plano.map((s, n) => ({ titulo: s.titulo, objetivo: s.objetivo, tipo: s.tipo, meta: metas[n], texto: '', truncada: false }));
+  const secoes = plano.map((s, n) => ({
+    titulo: s.titulo, objetivo: s.objetivo, tipo: s.tipo,
+    meta: metas[n], exemplos: exemplosDaSecao[n], texto: '', truncada: false
+  }));
   const titulos = secoes.map(s => s.titulo);
   let tokens = 0;
   let continuacoes = 0;
@@ -4439,12 +4504,14 @@ async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalav
       observabilidade.definirContexto({ secao: s.titulo });
       send(res, { type: 'progress', message: `Aula ${i + 1}: seção ${n + 1} de ${secoes.length} — ${s.titulo}` });
       const resumoEscritas = secoes.slice(0, n).map(a => `- ${a.titulo}: ${resumirSecao(a.texto)}`).join('\n');
-      const sk = skills.secaoConteudoSkill({ ...ctxSkill, secao: s, secoesPlanejadas: titulos, resumoEscritas, metaPalavras: s.meta });
+      const sk = skills.secaoConteudoSkill({ ...ctxSkill, secao: s, secoesPlanejadas: titulos, resumoEscritas, metaPalavras: s.meta, exemplos: s.exemplos });
       if (n > 0) send(res, { type: 'token', text: '\n\n' });
-      // Orçamento derivado da meta desta seção. Era 4.000 fixo: excessivo para
-      // a seção pequena e insuficiente para a grande — uma seção de 2.160
-      // palavras ocupa ~3.888 tokens e estourava com 3% de folga.
-      const maxTokensSecao = conteudoSecoes.orcamentoDeSaida(s.meta, ORCAMENTO);
+      // Orçamento derivado da meta desta seção MAIS a parcela dos artefatos de
+      // exemplo. Era 4.000 fixo: excessivo para a seção pequena e insuficiente
+      // para a grande — uma seção de 2.160 palavras ocupa ~3.888 tokens e
+      // estourava com 3% de folga. E, sem a parcela dos exemplos, o corte
+      // cairia justamente no artefato, que vem por último na seção.
+      const maxTokensSecao = conteudoSecoes.orcamentoDeSaida(s.meta + (s.exemplos || 0) * palavrasPorExemplo(), ORCAMENTO);
       const r = await gerarComContinuacao(res, sk, sess, client, { maxTokens: maxTokensSecao, nome: 'conteudo.secao', governar: true });
       s.texto = comTituloDaSecao(r.texto, s.titulo);
       s.truncada = r.truncada;
@@ -4469,18 +4536,23 @@ async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalav
     const ultimaAula = typeof ctxSkill.total === 'number' && i >= ctxSkill.total - 1;
     const removidos = [...conteudoSecoes.limparFechamentosForaDeEscopo(secoes, { ultimaAula }).removidos];
 
-    // Passada de expansão: refaz só as seções abaixo de 80% da meta.
+    // Passada de expansão: refaz as seções abaixo de 80% da meta e as que não
+    // entregaram os exemplos declarados — a mesma chamada resolve as duas coisas.
     // (Aula já incompleta — truncada ou com seção ausente — não gasta chamadas expandindo.)
     verificacao = conteudoSecoes.verificarCompletude({ secoes });
-    const paraExpandir = verificacao.estado === 'incompleta' ? [] : verificacao.curtas;
+    const paraExpandir = verificacao.estado === 'incompleta'
+      ? []
+      : [...new Set([...verificacao.curtas, ...verificacao.semExemplos])];
     for (const titulo of paraExpandir) {
       if (client.disconnected) break;
       const s = secoes.find(x => x.titulo === titulo);
       send(res, { type: 'progress', message: `Aula ${i + 1}: expandindo a seção curta "${titulo}"...` });
       const sk = skills.expandirSecaoSkill({
-        secao: s, textoAtual: s.texto, metaPalavras: s.meta, palavrasAtuais: conteudoSecoes.contarPalavras(s.texto),
+        secao: s, textoAtual: s.texto, metaPalavras: s.meta,
+        palavrasAtuais: conteudoSecoes.contarPalavrasSemExemplos(s.texto),
         aulaTitulo: aula.titulo, nivel: ctxSkill.nivel, metodologia: ctxSkill.metodologia, bnccContext: ctxSkill.bnccContext,
-        orientacoes: ctxSkill.orientacoes, index: ctxSkill.index, total: ctxSkill.total
+        orientacoes: ctxSkill.orientacoes, index: ctxSkill.index, total: ctxSkill.total,
+        exemplos: s.exemplos, exemplosPresentes: conteudoSecoes.contarExemplos(s.texto)
       });
       observabilidade.definirContexto({ secao: titulo });
       const comp = await chamarOpenAI('chat', {
@@ -4705,10 +4777,12 @@ app.get('/api/conteudo', async (req, res) => {
     sess.estadoAulas = sess.estadoAulas || {};
     // Dimensionado POR OBJETIVO, não pela duração: o roteiro cria uma seção por
     // objetivo de aprendizagem. O teto vem do ambiente, mas nunca acima do que
-    // cabe no orçamento de saída — `metaMaxPorObjetivo()` aplica o `Math.min`.
+    // cabe no orçamento de saída depois de reservada a parcela dos exemplos —
+    // `metaMaxPorObjetivo()` aplica o `Math.min`. A meta é só da PROSA.
+    const exemplos = exemplosDaConfig(sess);
     const metaPalavrasObjetivo = conteudoSecoes.metaPorObjetivo({
       nivel,
-      maxPorObjetivo: metaMaxPorObjetivo(),
+      maxPorObjetivo: metaMaxPorObjetivo(exemplos.quantidade),
       metaMin: Number(process.env.META_PALAVRAS_MIN) || conteudoSecoes.META_PALAVRAS_MIN,
       fatoresNivel: fatoresNivelDoAmbiente()
     });
@@ -4798,7 +4872,7 @@ app.get('/api/conteudo', async (req, res) => {
         resultado = await governanca.emUnidade(sess, { tipo: 'aula', numero: i + 1, estimativaUsd: estimativaDaAula(sess) }, async () => {
           let r = null;
           if (conteudoModo() === 'secoes') {
-            r = await gerarAulaPorSecoes({ res: resAula, sess, client, ctxSkill, aula, metaPalavrasObjetivo, preview });
+            r = await gerarAulaPorSecoes({ res: resAula, sess, client, ctxSkill, aula, metaPalavrasObjetivo, exemplos, preview });
             // O aviso de desistência é emitido dentro de gerarAulaPorSecoes, que é
             // quem conhece a causa (JSON inválido x objetivos demais).
           }

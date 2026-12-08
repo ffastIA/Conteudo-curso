@@ -565,6 +565,13 @@ function atualizarCamposModalidade() {
 }
 document.getElementById('modalidade').addEventListener('change', atualizarCamposModalidade);
 
+// Escolha de exemplos (Etapa 5): exclusividade das caixas e dica em tempo real.
+document.querySelectorAll('.exemplos-escopo').forEach(cb => {
+  cb.addEventListener('change', () => sincronizarEscopoExemplos(cb));
+});
+document.getElementById('exemplosQtd')?.addEventListener('change', () => sincronizarEscopoExemplos());
+sincronizarEscopoExemplos();
+
 /**
  * Salva a configuração e encadeia a geração da metodologia — não navega para a
  * Etapa 2 ainda; isso só acontece na confirmação (btnSalvarMetodologia).
@@ -1247,15 +1254,64 @@ function renderEstadosAulas(estadoAulas, incompletas) {
 }
 
 /**
+ * Escolha de exemplos feita na Etapa 5: escopo (`objetivo` ou `aula`) e quantidade.
+ * As caixas de escopo são de escolha única — ver `sincronizarEscopoExemplos`.
+ * @returns {{exemplosEscopo: string, exemplosQtd: number}}
+ */
+function lerExemplos() {
+  const marcada = document.querySelector('.exemplos-escopo:checked');
+  return {
+    exemplosEscopo: marcada ? marcada.value : 'objetivo',
+    exemplosQtd: Number(document.getElementById('exemplosQtd')?.value ?? 1)
+  };
+}
+
+/**
+ * Mantém as caixas de escopo mutuamente exclusivas e aplica a escolha ao `<select>`.
+ *
+ * São caixas, e não botões de rádio, porque é o que o formulário já usa para o
+ * nível do curso (`.nivel-check`) — a exclusividade é imposta aqui.
+ * @param {HTMLInputElement} [marcada] - A caixa que o usuário acabou de clicar.
+ * @returns {void}
+ */
+function sincronizarEscopoExemplos(marcada) {
+  const caixas = [...document.querySelectorAll('.exemplos-escopo')];
+  if (marcada) {
+    // Desmarcar a única marcada não pode deixar nenhuma: o escopo é obrigatório.
+    if (!marcada.checked) { marcada.checked = true; return; }
+    caixas.forEach(cb => { if (cb !== marcada) cb.checked = false; });
+  } else if (!caixas.some(cb => cb.checked) && caixas[0]) {
+    caixas[0].checked = true;
+  }
+  const qtd = Number(document.getElementById('exemplosQtd')?.value ?? 1);
+  const escopo = (caixas.find(cb => cb.checked) || {}).value || 'objetivo';
+  const hint = document.getElementById('exemplosHint');
+  if (hint) {
+    hint.textContent = qtd === 0
+      ? 'Sem artefatos numerados — a subseção de exemplos segue em prosa, como antes.'
+      : escopo === 'aula'
+      ? `${qtd} artefato(s) na aula inteira; o sistema escolhe em qual seção cada um entra.`
+      : `${qtd} artefato(s) em CADA objetivo de aprendizagem.`;
+  }
+}
+
+/**
  * Indica se a prévia da primeira aula precisa ser aprovada antes de gerar o conteúdo
- * (primeira geração, ou orientações do instrutor alteradas desde a aprovação).
+ * (primeira geração, ou ajustes da Etapa 5 alterados desde a aprovação).
+ *
+ * A escolha de exemplos entra na comparação pelo mesmo motivo das orientações:
+ * mudar de 1 para 3 artefatos muda o material tanto quanto mudar o tom, e a
+ * prévia aprovada deixa de representar o que será gerado.
  * @returns {boolean}
  */
 function precisaPreview() {
   if (Object.keys(state.estadoAulas || {}).length > 0) return false;
   if (!state.previewAprovado) return true;
   const orientacoesAtuais = (document.getElementById('orientacoes')?.value || '').trim();
-  return state.previewAprovado.orientacoes !== orientacoesAtuais;
+  const ex = lerExemplos();
+  return state.previewAprovado.orientacoes !== orientacoesAtuais
+    || state.previewAprovado.exemplosEscopo !== ex.exemplosEscopo
+    || state.previewAprovado.exemplosQtd !== ex.exemplosQtd;
 }
 
 /**
@@ -1270,7 +1326,7 @@ async function executarPreview(aulaIdx = 0) {
     await fetch('/api/orientacoes', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ orientacoes: orientacoesVal })
+      body: JSON.stringify({ orientacoes: orientacoesVal, ...lerExemplos() })
     });
   } catch { /* falha silenciosa — preview tenta mesmo assim */ }
   document.getElementById('previewCard').style.display = '';
@@ -1460,7 +1516,7 @@ document.getElementById('btnAprovarPreview').addEventListener('click', async () 
       body: JSON.stringify({ textoPreview: state._previewFullText })
     });
   } catch { /* aprovação persiste localmente mesmo se a gravação falhar */ }
-  state.previewAprovado = { orientacoes: (document.getElementById('orientacoes')?.value || '').trim() };
+  state.previewAprovado = { orientacoes: (document.getElementById('orientacoes')?.value || '').trim(), ...lerExemplos() };
   document.getElementById('previewCard').style.display = 'none';
   const temAulasCompletas = Object.values(state.estadoAulas || {}).some(e => ['completa', 'curta'].includes(e.estado));
   executarConteudo(temAulasCompletas ? { refazer: true } : {});
@@ -1472,7 +1528,7 @@ document.getElementById('btnNovoExemplo').addEventListener('click', () => {
 });
 
 document.getElementById('btnPularPreview').addEventListener('click', () => {
-  state.previewAprovado = { orientacoes: '' }; // bypass; não persiste no servidor
+  state.previewAprovado = { orientacoes: '', ...lerExemplos() }; // bypass; não persiste no servidor
   document.getElementById('previewCard').style.display = 'none';
   executarConteudo();
 });
@@ -1827,6 +1883,17 @@ async function carregarProjetoPorPasta(pasta) {
         });
       }
       atualizarCamposModalidade();
+      // A escolha de exemplos vive na config mas é da Etapa 5: restaurada aqui
+      // junto com os demais campos, senão o controle mostraria o padrão enquanto
+      // o servidor geraria com outra coisa.
+      if (c.exemplosEscopo) {
+        document.querySelectorAll('.exemplos-escopo').forEach(cb => { cb.checked = cb.value === c.exemplosEscopo; });
+      }
+      if (c.exemplosQtd != null) {
+        const sel = document.getElementById('exemplosQtd');
+        if (sel) sel.value = String(c.exemplosQtd);
+      }
+      sincronizarEscopoExemplos();
     }
 
     // Restaura metodologia no painel da Etapa 0

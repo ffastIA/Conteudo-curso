@@ -6,7 +6,8 @@ const {
   metodologiaSkill,
   qualidadeSkill,
   MODEL_ECONOMY,
-  roteiroAulaSkill
+  roteiroAulaSkill,
+  secaoConteudoSkill
 } = require('../../skills');
 
 const BASE_CONFIG = {
@@ -174,9 +175,82 @@ describe('roteiroAulaSkill', () => {
   });
 
   test('com correção, informa o que veio e manda agrupar — não descartar', () => {
-    const skill = roteiroAulaSkill({ ...CTX, metaPalavras: 6000, maxObjetivos: 4, correcao: 7 });
+    const skill = roteiroAulaSkill({
+      ...CTX, metaPalavras: 6000, maxObjetivos: 4,
+      correcao: { motivo: 'objetivos-demais', objetivos: 7, max: 4 }
+    });
     expect(skill.user).toContain('sua resposta anterior declarou 7 seções de objetivo');
     expect(skill.user).toContain('máximo é 4');
     expect(skill.user).toContain('não descarte nenhum objetivo');
+  });
+
+  // Só o escopo "por aula" consulta o modelo. No escopo "por objetivo" a
+  // distribuição é mecânica, e pedir ao modelo o que já se sabe só cria
+  // superfície para ele errar.
+  test('sem exemplosDaAula, o roteiro não pede o campo "exemplos"', () => {
+    const skill = roteiroAulaSkill({ ...CTX, metaPalavras: 6000 });
+    expect(skill.user).not.toContain('"exemplos"');
+    expect(skill.user).not.toContain('no TOTAL');
+  });
+
+  test('com exemplosDaAula, pede a distribuição e fixa a soma', () => {
+    const skill = roteiroAulaSkill({ ...CTX, metaPalavras: 6000, exemplosDaAula: 2 });
+    expect(skill.user).toContain('2 exemplo(s) no TOTAL');
+    expect(skill.user).toContain('A SOMA de "exemplos" tem de ser exatamente 2');
+    expect(skill.user).toContain('"exemplos": 0');
+  });
+
+  test('a correção de exemplos diverge da de objetivos', () => {
+    const skill = roteiroAulaSkill({
+      ...CTX, metaPalavras: 6000, exemplosDaAula: 3,
+      correcao: { motivo: 'exemplos-divergentes', exemplos: 5, esperado: 3 }
+    });
+    expect(skill.user).toContain('distribuiu 5 exemplo(s) no total');
+    expect(skill.user).toContain('exatamente 3');
+    expect(skill.user).not.toContain('Agrupe os objetivos correlatos');
+  });
+});
+
+describe('secaoConteudoSkill — artefatos de exemplo', () => {
+  const SECAO = { titulo: 'Laços de repetição', objetivo: 'Usar for e while', tipo: 'teorica' };
+  const BASE = {
+    secao: SECAO, secoesPlanejadas: ['Laços de repetição', 'Síntese'],
+    resumoEscritas: '', metaPalavras: 900,
+    nome: 'Curso de Node.js', duracao: '60', nivel: 'intermediario',
+    publico: 'Devs', aula: { titulo: 'Laços', objetivos: 'Usar laços' }, index: 0, total: 2
+  };
+
+  // É esta propriedade que faz a escolha "0" preservar o comportamento anterior
+  // à mudança: o prompt sai idêntico ao de antes.
+  test('com 0 exemplos, nenhuma instrução de artefato entra no prompt', () => {
+    const skill = secaoConteudoSkill({ ...BASE, exemplos: 0 });
+    expect(skill.user).not.toContain('#### Exemplo');
+    expect(skill.user).toContain('### Exemplos práticos');
+  });
+
+  test('com 2 exemplos, exige os blocos e diz que ficam fora do limite', () => {
+    const skill = secaoConteudoSkill({ ...BASE, exemplos: 2 });
+    expect(skill.user).toContain('#### Exemplo 1');
+    expect(skill.user).toContain('#### Exemplo 2');
+    expect(skill.user).toContain('NÃO contam no limite de 900 palavras');
+    expect(skill.user).toContain('ARTEFATO CONCRETO');
+  });
+
+  // O delimitador tem de servir a qualquer domínio: a cerca de código seria
+  // específica de programação, que é o viés que a mudança veio corrigir.
+  test('a instrução não é específica de programação', () => {
+    const skill = secaoConteudoSkill({ ...BASE, exemplos: 1 });
+    expect(skill.user).toContain('receita');
+    expect(skill.user).toContain('algoritmo');
+  });
+
+  test('síntese e quadro sinótico nunca recebem artefato', () => {
+    for (const tipo of ['sintese', 'sinótico']) {
+      const skill = secaoConteudoSkill({
+        ...BASE, exemplos: 3,
+        secao: { titulo: tipo === 'sintese' ? 'Síntese' : 'Quadro Sinótico', objetivo: '', tipo }
+      });
+      expect(skill.user).not.toContain('#### Exemplo');
+    }
   });
 });

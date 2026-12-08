@@ -22,7 +22,7 @@ const SKILLS = fs.readFileSync(path.join(__dirname, '..', '..', 'skills.js'), 'u
 
 describe('o teto efetivo é limitado por construção', () => {
   test('metaMaxPorObjetivo aplica Math.min com o que cabe, e avisa', () => {
-    const inicio = FONTE.indexOf('function metaMaxPorObjetivo()');
+    const inicio = FONTE.indexOf('function metaMaxPorObjetivo(');
     expect(inicio).toBeGreaterThan(-1);
     const corpo = FONTE.slice(inicio, FONTE.indexOf('\n}', inicio));
 

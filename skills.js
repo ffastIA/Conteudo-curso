@@ -812,11 +812,13 @@ function contextoAulaConteudo({ nome, duracao, nivel, publico, aula, index, tota
  * Etapa 5, 1ª passada — roteiro da aula em JSON: uma seção por objetivo, mais a síntese,
  * com metas de palavras. Lido por `conteudo-secoes.parseRoteiroAula`.
  * @param {Object} dados - `metaPalavras` (meta de palavras de CADA seção de objetivo),
- *   `maxObjetivos` (teto de seções de objetivo), `correcao` (quantos objetivos a tentativa
- *   anterior declarou, para guiar a retentativa) e o contexto de {@link contextoAulaConteudo}.
+ *   `maxObjetivos` (teto de seções de objetivo), `correcao` (o objeto de recusa da tentativa
+ *   anterior, para guiar a retentativa), `exemplosDaAula` (total de exemplos a distribuir no
+ *   escopo "por aula"; `null` no escopo "por objetivo", em que a atribuição é mecânica) e o
+ *   contexto de {@link contextoAulaConteudo}.
  * @returns {Skill}
  */
-const roteiroAulaSkill = ({ metaPalavras, maxObjetivos = 12, correcao, ...ctx }) => ({
+const roteiroAulaSkill = ({ metaPalavras, maxObjetivos = 12, correcao, exemplosDaAula = null, ...ctx }) => ({
   model: modeloConteudo(),
   system:
     'Você é um designer instrucional e especialista técnico. Planeje a estrutura de ' +
@@ -825,8 +827,12 @@ const roteiroAulaSkill = ({ metaPalavras, maxObjetivos = 12, correcao, ...ctx })
     // Mesmo padrão de planLessonsSkill: na retentativa o modelo é informado do que
     // errou e do limite. Sem isso, reenviar o prompt idêntico é a mesma jogada de
     // dados com o mesmo dado — e a segunda recusa rebaixa a aula ao modo legado.
-    (correcao
-      ? `IMPORTANTE: sua resposta anterior declarou ${correcao} seções de objetivo, mas o ` +
+    (correcao?.motivo === 'exemplos-divergentes'
+      ? `IMPORTANTE: sua resposta anterior distribuiu ${correcao.exemplos} exemplo(s) no total, ` +
+        `mas esta aula deve ter exatamente ${correcao.esperado}. Reveja o campo "exemplos" de ` +
+        `cada seção para que a soma bata.\n\n`
+      : correcao?.motivo === 'objetivos-demais'
+      ? `IMPORTANTE: sua resposta anterior declarou ${correcao.objetivos} seções de objetivo, mas o ` +
         `máximo é ${maxObjetivos}. Agrupe os objetivos correlatos em seções mais abrangentes ` +
         `— não descarte nenhum objetivo da aula.\n\n`
       : '') +
@@ -838,8 +844,19 @@ const roteiroAulaSkill = ({ metaPalavras, maxObjetivos = 12, correcao, ...ctx })
     `- Títulos curtos (até 80 caracteres), sem numeração nem pontuação final, específicos do tema.\n` +
     `- Meta aproximada de ${metaPalavras} palavras para CADA seção de objetivo.\n` +
     (ctx.proporcaoTeoricoPratico ? `- Indique em "tipo" se a seção é "teorica" ou "pratica", respeitando a proporção teórico/prático.\n` : '') +
+    // Só no escopo "por aula". No escopo "por objetivo" a distribuição é
+    // determinada e atribuída mecanicamente — perguntar ao modelo o que já se
+    // sabe só cria superfície para ele errar.
+    (exemplosDaAula === null
+      ? ''
+      : `- Esta aula deve conter ${exemplosDaAula} exemplo(s) no TOTAL — artefatos concretos que o ` +
+        `aluno acompanha (um algoritmo, uma receita, um procedimento), no formato próprio da área. ` +
+        `Decida em qual(is) seção(ões) cada um faz mais sentido e declare a quantidade no campo ` +
+        `"exemplos" de cada seção. A SOMA de "exemplos" tem de ser exatamente ${exemplosDaAula}; ` +
+        `use 0 nas seções que não levam exemplo, e nunca na "Síntese" nem no "Quadro Sinótico".\n`) +
     `\nResponda SOMENTE com este JSON:\n` +
-    `{"secoes": [{"titulo": "string", "objetivo": "o que esta seção cobre", "tipo": "teorica|pratica|sintese|sinótico"}]}` +
+    `{"secoes": [{"titulo": "string", "objetivo": "o que esta seção cobre", "tipo": "teorica|pratica|sintese|sinótico"` +
+    (exemplosDaAula === null ? '' : `, "exemplos": 0`) + `}]}` +
     (ctx.pesquisaDossie || '') +
     nivelBlock(ctx.nivel) +
     pedagCtxBlock(ctx.metodologia, ctx.bnccContext) +
@@ -867,6 +884,40 @@ const ESCOPO_DA_SECAO =
   '- Continue de onde as seções anteriores pararam; não redefina conceitos já definidos nelas.\n';
 
 /**
+ * Instrução dos artefatos de exemplo da seção, ou string vazia quando nenhum foi
+ * pedido.
+ *
+ * Um "exemplo" aqui é um ARTEFATO que o aluno acompanha — algoritmo, receita,
+ * procedimento, cláusula —, não a analogia em prosa que a subseção já continha.
+ * O cabeçalho `#### Exemplo N` é o delimitador porque é contável e serve a
+ * qualquer domínio; uma cerca de código (três crases) seria específica de
+ * programação, que é o viés que esta mudança veio corrigir.
+ *
+ * Com zero exemplos a função devolve `''` e o prompt fica idêntico ao de antes
+ * desta mudança — é o que faz a escolha "0" preservar o comportamento anterior.
+ * @param {number} quantidade - Artefatos pedidos para a seção.
+ * @param {number} metaPalavras - Meta de prosa, citada para deixar claro que os
+ *   artefatos têm orçamento à parte e não disputam esse limite.
+ * @returns {string}
+ * @example
+ * blocoExemplos(0, 900); // ''
+ */
+function blocoExemplos(quantidade, metaPalavras) {
+  const n = Math.max(0, Math.round(Number(quantidade) || 0));
+  if (!n) return '';
+  return `\n\nEXEMPLOS DESTA SEÇÃO — ${n} ${n === 1 ? 'exemplo' : 'exemplos'}:\n` +
+    `- Dentro de "### Exemplos práticos", inclua ${n} ${n === 1 ? 'bloco' : 'blocos'} ` +
+    `${n === 1 ? 'iniciado' : 'iniciados'} por "#### Exemplo 1"${n > 1 ? `, "#### Exemplo 2"${n > 2 ? ', e assim por diante' : ''}` : ''}, ` +
+    `cada um com um título curto após o número.\n` +
+    `- Cada bloco é um ARTEFATO CONCRETO que o aluno acompanha passo a passo, no formato ` +
+    `próprio da área desta aula: um algoritmo em programação, uma receita em culinária, ` +
+    `um procedimento, um cálculo resolvido, uma cláusula. NÃO é uma analogia nem um ` +
+    `parágrafo explicativo — esses continuam no texto corrido da subseção.\n` +
+    `- Os blocos de exemplo NÃO contam no limite de ${metaPalavras} palavras: esse limite ` +
+    `é da prosa, e o orçamento da resposta já reserva espaço para eles à parte.`;
+}
+
+/**
  * Etapa 5, 2ª passada — redige uma seção da aula, com o dossiê de fontes e um teto de
  * saída por seção (não por aula inteira). O tipo da seção (`sinótico`, `sintese` ou
  * `conteudo`) governa o formato e os elementos de fechamento permitidos.
@@ -874,13 +925,20 @@ const ESCOPO_DA_SECAO =
  * @param {{titulo: string, objetivo: string, tipo: string}} dados.secao - Seção a escrever.
  * @param {Object[]} dados.secoesPlanejadas - Todas as seções do roteiro.
  * @param {string} dados.resumoEscritas - Resumo do que já foi escrito nas seções anteriores.
- * @param {number} dados.metaPalavras - Meta de palavras da seção.
+ * @param {number} dados.metaPalavras - Meta de palavras da seção (só a prosa; os
+ *   artefatos de exemplo têm orçamento próprio e não contam nela).
+ * @param {number} [dados.exemplos=0] - Quantos artefatos de exemplo esta seção deve
+ *   conter. Com 0, nenhuma instrução de artefato é emitida e a subseção de exemplos
+ *   segue como sempre foi: analogias e casos em prosa.
  * @returns {Skill}
  */
-const secaoConteudoSkill = ({ secao, secoesPlanejadas, resumoEscritas, metaPalavras, ...ctx }) => {
+const secaoConteudoSkill = ({ secao, secoesPlanejadas, resumoEscritas, metaPalavras, exemplos = 0, ...ctx }) => {
   const tipo = tipoDaSecao(secao);
   const sintese = tipo === 'sintese';
   const sinótico = tipo === 'sinótico';
+  // Síntese e quadro sinótico consolidam o que já foi ensinado: não introduzem
+  // artefato novo, por mais que o escopo escolhido peça exemplos.
+  const qtdExemplos = (sintese || sinótico) ? 0 : Math.max(0, Math.round(Number(exemplos) || 0));
   return {
     model: modeloConteudo(),
     system:
@@ -914,7 +972,7 @@ const secaoConteudoSkill = ({ secao, secoesPlanejadas, resumoEscritas, metaPalav
         ? `Consolide em tópicos o que o instrutor deve garantir que os alunos compreendam ao final da aula.`
         : `Depois use as subseções "### Fundamentação técnica" (definições, princípios, terminologia correta), ` +
           `"### Exemplos práticos" (exemplos, analogias e casos reais do mercado) e ` +
-          `"### Erros comuns e pontos de atenção".`)
+          `"### Erros comuns e pontos de atenção".` + blocoExemplos(qtdExemplos, metaPalavras))
   };
 };
 
@@ -923,20 +981,41 @@ const secaoConteudoSkill = ({ secao, secoesPlanejadas, resumoEscritas, metaPalav
  * Recebe as mesmas regras de escopo da geração original para que a reescrita não perca
  * nem invente elementos de fechamento da aula.
  * @param {Object} dados - `secao`, `textoAtual`, `metaPalavras`, `palavrasAtuais`, `aulaTitulo`,
- *   `nivel`, `metodologia`, `bnccContext`, `orientacoes` e a posição da aula no curso
+ *   `nivel`, `metodologia`, `bnccContext`, `orientacoes`, `exemplos` (quantos artefatos a seção
+ *   declarou), `exemplosPresentes` (quantos ela entregou) e a posição da aula no curso
  *   (`index`, `total`).
  * @returns {Skill}
  */
-const expandirSecaoSkill = ({ secao, textoAtual, metaPalavras, palavrasAtuais, aulaTitulo, nivel, metodologia, bnccContext, orientacoes, index, total }) => ({
+const expandirSecaoSkill = ({ secao, textoAtual, metaPalavras, palavrasAtuais, aulaTitulo, nivel, metodologia, bnccContext, orientacoes, index, total, exemplos = 0, exemplosPresentes = 0 }) => {
+  const pedidos = Math.max(0, Math.round(Number(exemplos) || 0));
+  const presentes = Math.max(0, Math.round(Number(exemplosPresentes) || 0));
+  const faltam = Math.max(0, pedidos - presentes);
+  const curta = palavrasAtuais < metaPalavras;
+  return {
   model: modeloConteudo(),
   system:
     'Você é um especialista técnico e educador. Aprofunde uma seção de material didático ' +
     'sem mudar seu escopo. Responda em português.' + NIVEL_PESO_ALTO,
   user:
-    `A seção "${secao.titulo}" da aula "${aulaTitulo}" ficou curta (${palavrasAtuais} palavras; a meta é ` +
-    `cerca de ${metaPalavras}). Reescreva-a de forma mais aprofundada: mais explicação dos princípios, ` +
-    `exemplos práticos adicionais, casos reais e erros comuns — mantendo o escopo, o título ` +
-    `"## ${secao.titulo}" e as subseções existentes. Devolva a seção COMPLETA reescrita, sem comentários.\n\n` +
+    (curta
+      ? `A seção "${secao.titulo}" da aula "${aulaTitulo}" ficou curta (${palavrasAtuais} palavras de prosa; a meta é ` +
+        `cerca de ${metaPalavras}). Reescreva-a de forma mais aprofundada: mais explicação dos princípios, ` +
+        `casos reais e erros comuns — mantendo o escopo, o título `
+      : `A seção "${secao.titulo}" da aula "${aulaTitulo}" precisa ser completada. Reescreva-a mantendo o escopo, o título `) +
+    `"## ${secao.titulo}" e as subseções existentes. Devolva a seção COMPLETA reescrita, sem comentários.\n` +
+    // A contagem que marca a seção como curta já exclui os artefatos, então a
+    // falta de prosa nunca está neles. Antes este prompt pedia "exemplos
+    // práticos adicionais" e inflava justamente a parte que não era o problema.
+    (faltam
+      ? `FALTAM ${faltam} exemplo(s): a seção deve ter ${pedidos} bloco(s) "#### Exemplo N" dentro de ` +
+        `"### Exemplos práticos", e tem ${presentes}. Cada bloco é um ARTEFATO CONCRETO que o aluno ` +
+        `acompanha passo a passo, no formato próprio da área (um algoritmo, uma receita, um ` +
+        `procedimento) — não uma analogia nem um parágrafo explicativo. Esses blocos NÃO contam ` +
+        `no limite de palavras.\n`
+      : pedidos
+      ? `PRESERVE os ${pedidos} bloco(s) "#### Exemplo N" como estão — eles não entram na contagem ` +
+        `de palavras e não é neles que falta texto. Não acrescente exemplos novos.\n`
+      : '') + `\n` +
     `Seção atual:\n${textoAtual}` +
     ESCOPO_DA_SECAO +
     nivelBlock(nivel) +
@@ -944,7 +1023,8 @@ const expandirSecaoSkill = ({ secao, textoAtual, metaPalavras, palavrasAtuais, a
     orientacoesBlock(orientacoes, { escopo: 'secao' }) +
     orientacoesRegras(orientacoes, secao) +
     estruturaFixaBlock({ index, total }, secao)
-});
+  };
+};
 
 // ── Avaliação sobre o conteúdo integral (change avaliacao-conteudo-integral) ──
 // Map: cada seção da aula é avaliada com os 5 critérios da rubrica. Reduce: uma

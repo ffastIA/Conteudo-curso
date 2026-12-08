@@ -38,8 +38,12 @@ const GRUPOS = [
 ];
 
 // Valores numéricos de exemplo (somas como `index + 1` precisam de número).
+// `exemplos` e `exemplosDaAula` entram aqui com valor > 0 de propósito: com 0 (ou
+// com o proxy de texto, que vira NaN) as instruções de artefato somem do prompt e
+// o catálogo documentaria um comportamento que não é o padrão do produto.
 const NUMEROS = { index: 0, i: 0, aulaIndex: 0, indice: 0, total: 8, numAulas: 8, carga: 40, duracao: 90,
-  metaPalavras: 2700, palavrasAtuais: 1500, ano: new Date().getFullYear() };
+  metaPalavras: 2700, palavrasAtuais: 1500, exemplos: 1, exemplosDaAula: 1, exemplosPresentes: 0,
+  ano: new Date().getFullYear() };
 
 // Valor de exemplo que se comporta como texto, objeto ou lista e aparece como {{caminho}}.
 function exemplo(caminho) {
