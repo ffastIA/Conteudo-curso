@@ -70,7 +70,7 @@ Acesse: [http://localhost:3000](http://localhost:3000)
 ├── PROJECT.md           — guia canônico de arquitetura e convenções
 ├── openspec/            — configuração, changes e specs canônicas (openspec/specs/)
 ├── public/
-│   ├── index.html        — Frontend HTML (Etapas 0–10, formulários, log panels)
+│   ├── index.html        — Frontend HTML (Etapas 0–7 e 2.5, formulários, log panels)
 │   ├── app.js             — Frontend JS (SSE streaming, BNCC UI, navegação entre etapas)
 │   ├── markdown.js        — análise e renderização de Markdown (também usada no .docx)
 │   └── style.css
