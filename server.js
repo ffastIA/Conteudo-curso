@@ -737,8 +737,14 @@ app.use('/api', verificarOrigem);
 // cortada), as etapas que dependem do conteúdo não rodam — a aula precisa ser
 // regenerada antes (GET /api/conteudo?aulas=N). Rotas SSE respondem com o evento
 // `error`; as demais, com 409.
+// `/api/finalizar-conteudo` e `/api/export/conteudo` entram aqui porque são as
+// rotas que produzem o entregável que o usuário leva embora — proteger só as
+// etapas intermediárias deixava passar justamente o arquivo final. Os demais
+// exports (ementa, pesquisa, planos) NÃO entram: precisam funcionar com aula
+// incompleta, senão não há como diagnosticar nem retomar.
 app.use([
-  '/api/qualidade', '/api/ppc', '/api/revisao-qualidade', '/api/aplicar-melhorias'
+  '/api/qualidade', '/api/ppc', '/api/revisao-qualidade', '/api/aplicar-melhorias',
+  '/api/finalizar-conteudo', '/api/export/conteudo'
 ], (req, res, next) => {
   const sess = getSession(req, res);
   const incompletas = aulasIncompletas(sess);
@@ -3186,12 +3192,29 @@ app.get('/api/plano-aula', async (req, res) => {
       }
       if (client.disconnected) break;
       fullText += r.texto;
+      if (r.truncada) {
+        // Resposta cortada por limite de tokens: o parcial fica registrado para
+        // diagnóstico, mas NUNCA no .txt oficial — senão a aula truncada vira o
+        // plano definitivo, a execução seguinte a pula pelo cache, e o trecho
+        // cortado é injetado no prompt de conteúdo de todas as demais aulas.
+        // Mesmo princípio de /api/conteudo, que manda o truncado para o .partial.
+        fs.writeFileSync(`${arquivoAula(i)}.partial`, r.texto, 'utf-8');
+        logger.warn(`[plano-aula] Aula ${i + 1} cortada por limite de tokens — não gravada como pronta.`);
+        send(res, { type: 'warning', text: `Plano da aula ${i + 1} cortado por limite de tokens — execute a etapa de novo para completá-lo.` });
+        continue;
+      }
       // Grava a aula assim que termina: é o ponto de retomada se o servidor cair.
       fs.writeFileSync(arquivoAula(i), r.texto, 'utf-8');
     }
     if (client.disconnected) return;
 
-    const aulasFaltando = aulas.some((_, i) => !fs.existsSync(arquivoAula(i)));
+    // Existir não basta: um arquivo vazio (escrita interrompida, disco cheio,
+    // processo morto no meio) contaria como aula pronta e a etapa consolidaria
+    // sem ela.
+    const aulaPronta = (i) => {
+      try { return fs.readFileSync(arquivoAula(i), 'utf-8').trim().length > 0; } catch { return false; }
+    };
+    const aulasFaltando = aulas.some((_, i) => !aulaPronta(i));
     if (!aulasFaltando) {
       sess.planoAula = fullText;
       await persistStage(sess, 'plano_de_aula', 'Plano de Aula', fullText);

@@ -220,6 +220,17 @@ describe('truncamento: continuação automática e aula incompleta', () => {
       expect(erro.message).toMatch(/Conteúdo incompleto.*aula\(s\) 01/);
     }
     expect((await ag.post('/api/aplicar-melhorias')).status).toBe(409);
+
+    // As rotas que produzem o entregável que o usuário leva embora também são
+    // barradas — proteger só as etapas intermediárias deixava passar justamente
+    // o arquivo final (change conteudo-parcial-nunca-vira-entregavel).
+    expect((await ag.post('/api/finalizar-conteudo')).status).toBe(409);
+    expect((await ag.post('/api/export/conteudo')).status).toBe(409);
+
+    // Mas o que serve para diagnosticar e retomar continua aberto: bloquear o
+    // export do plano de aula impediria o usuário de entender o que aconteceu.
+    expect((await ag.post('/api/export/plano-aula')).status).not.toBe(409);
+
     expect(OpenAI.__getMock()).not.toHaveBeenCalled();
 
     // o usuário decide (aumentar o limite) e regenera só a aula 1 (?aulas=1): libera o fluxo
