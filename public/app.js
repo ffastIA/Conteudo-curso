@@ -1478,6 +1478,12 @@ async function executarPreview(aulaIdx = 0) {
     onDone(_texto, msg) {
       document.getElementById('btnConteudo').disabled = false;
       state._previewFullText = msg?.fullText || '';
+      // "Aprovar e Gerar Todas as Aulas" se desabilita ao ser clicado, como trava
+      // contra duplo clique. A trava tem de ser levantada aqui: sem isto, quem
+      // aprovou uma prévia e depois pediu outra (ou voltou à etapa) recebia o
+      // botão de aprovação já morto, sem nada na tela explicando por quê — e só
+      // recarregar a página devolvia a etapa.
+      document.getElementById('btnAprovarPreview').disabled = false;
       document.getElementById('previewAcoes').style.display = '';
     },
     onError() {
