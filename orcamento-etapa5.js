@@ -2,8 +2,7 @@
 
 /**
  * @module orcamento-etapa5
- *
- * A camada que lê o ambiente e o combina com o módulo puro `conteudo-secoes.js`,
+ * @description A camada que lê o ambiente e o combina com o módulo puro `conteudo-secoes.js`,
  * produzindo os números que dimensionam a Etapa 5: teto de tokens por aula,
  * fatores de nível, teto de objetivos, teto de palavras por objetivo e a escolha
  * de exemplos do criador do curso.
