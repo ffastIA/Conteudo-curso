@@ -126,3 +126,20 @@ describe('urlSegura', () => {
     }
   });
 });
+
+describe('o painel de fontes não chama domínio de terceiro', () => {
+  // Aqui a asserção de texto é legítima: o que se quer provar É a ausência da
+  // string. A versão anterior buscava um favicon de 16px em
+  // google.com/s2/favicons, uma requisição por fonte — ou seja, mandava ao
+  // Google a sequência de domínios pesquisados, que é o tema do curso em
+  // elaboração. Era a única requisição a terceiro da interface.
+  test('public/app.js não busca favicon no Google', () => {
+    // Comentários fora antes de buscar: o comentário que explica POR QUE o
+    // favicon saiu cita o endereço, e seria absurdo que registrar o motivo
+    // derrubasse o teste. O que se afirma aqui é que nenhum CÓDIGO chama o
+    // domínio.
+    const semComentarios = FONTE.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    expect(semComentarios).not.toContain('s2/favicons');
+    expect(semComentarios).not.toContain('google.com');
+  });
+});

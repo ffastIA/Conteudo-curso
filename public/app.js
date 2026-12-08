@@ -722,17 +722,17 @@ function executarPesquisa({ semBusca = false } = {}) {
       const list = document.getElementById('sitesList');
       container.style.display = 'block';
 
-      const domain = new URL(site.url).hostname;
       const item = document.createElement('div');
       item.className = 'site-item';
+      // Sem favicon de terceiro: a versão anterior buscava o ícone em
+      // google.com/s2/favicons, uma requisição por fonte, o que mandava ao
+      // Google a sequência de domínios pesquisados — ou seja, o tema do curso em
+      // elaboração. Numa ferramenta local-first isso não se paga por um ícone de
+      // 16px. Era a única requisição a terceiro que a interface fazia, e é por
+      // isso que a CSP pôde fechar `img-src` em `'self' data:`.
       item.innerHTML =
-        `<img src="https://www.google.com/s2/favicons?sz=16&domain=${escHtml(domain)}" alt="">` +
         `<a href="${escHtml(urlSegura(site.url))}" target="_blank" rel="noopener">${escHtml(site.title || site.url)}</a>`;
       list.appendChild(item);
-      // Era `onerror=` inline: com a CSP nenhum handler inline executa, nem os
-      // criados por innerHTML. Sem isto, um favicon que falhe mostraria o ícone
-      // de imagem quebrada em vez de sumir.
-      item.querySelector('img')?.addEventListener('error', function () { this.style.display = 'none'; });
     },
     onDone() {
       document.getElementById('searchActions').style.display = 'flex';
