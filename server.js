@@ -980,7 +980,6 @@ function replaceLessonBlock(fullText, index, novoCorpo) {
   return antes + headingLine + '\n\n' + (novoCorpo || '').trim() + (depois ? '\n\n' + depois : '\n');
 }
 
-// ── Template do roteiro de vídeo (Etapa 9) ──────────────────────────────────
 /**
  * Extrai (e remove) as linhas "> ⚠️ ALERTA DE ESCOPO:" de uma seção realinhada —
  * os alertas vão apenas para o relatório de melhorias, nunca para o plano persistido.
@@ -1587,7 +1586,6 @@ function courseScrDir(sess) {
   return dir;
 }
 
-// Subpasta dos vídeos de avatar gerados (Etapa 10) — criada sob demanda no
 // Abre o diálogo nativo de seleção de pasta do Windows a partir do processo do
 // servidor (necessário porque navegadores não expõem caminhos absolutos de
 // pastas ao JavaScript da página). Só faz sentido para uso local, com servidor
