@@ -124,6 +124,12 @@ Acesse: [http://localhost:3000](http://localhost:3000)
 
 - Estado da sessão mantido em memória, identificado por cookie `sessionId`
   (HttpOnly), com restauração a partir do disco via `/api/carregar-projeto`.
+- Toda resposta leva `Content-Security-Policy` com `script-src 'self'`,
+  `frame-ancestors 'none'` e `object-src 'none'`, mais `X-Content-Type-Options`
+  e `Referrer-Policy`. Como nenhum script inline executa, as ações dos botões
+  vêm de `data-acao`/`data-arg` no HTML e de um ouvinte delegado em
+  `public/app.js` — nunca de `onclick=`. Botão novo precisa estar no mapa
+  `ACOES`, e um teste falha se não estiver.
 - Cada etapa que gera conteúdo persiste em disco tanto o texto (`.txt`,
   memória para as próximas etapas) quanto o entregável (`.docx`),
   na pasta do projeto (`scr/` para os `.txt`/`.json`).
