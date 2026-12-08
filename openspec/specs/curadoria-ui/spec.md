@@ -33,13 +33,15 @@ de temas, controles de seleção e filtros.
 
 ### Requirement: Confirmação das decisões de curadoria
 O sistema SHALL persistir as decisões humanas de curadoria em `catalogo_temas.json` e registrar
-em `revisao_log.json` ao confirmar.
+em `curadoria_log.json` ao confirmar. O arquivo SHALL ser próprio da curadoria: o
+`revisao_log.json` pertence à revisão de qualidade (Etapa 5★), guarda um objeto e é
+sobrescrito por ela.
 
 #### Scenario: Confirmação bem-sucedida
 - **WHEN** o usuário clica em "Confirmar Temas" após fazer suas seleções
 - **THEN** o frontend envia `POST /api/curadoria/confirmar` com `{ temas: [{ id, selecionado, nivel, motivo_exclusao? }] }`
 - **THEN** o backend atualiza `scr/catalogo_temas.json` com os valores recebidos
-- **THEN** o backend acrescenta entrada em `scr/revisao_log.json` com timestamp e resumo das decisões
+- **THEN** o backend acrescenta entrada em `scr/curadoria_log.json` com timestamp e resumo das decisões
 - **THEN** o frontend exibe confirmação de sucesso e habilita o botão de Etapa 3
 
 #### Scenario: Confirmação sem nenhum tema selecionado bloqueada

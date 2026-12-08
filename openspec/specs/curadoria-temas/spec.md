@@ -66,7 +66,7 @@ O sistema SHALL apresentar a UI de curadoria (step25) após a consolidação, pa
 #### Scenario: Confirmação grava decisão
 - **WHEN** o usuário clica em "Confirmar temas"
 - **THEN** `catalogo_temas.json` é atualizado com `selecionado`, `nivel` final e `motivo_exclusao`
-- **THEN** a decisão é registrada em `revisao_log.json` (timestamp e mudanças em relação à sugestão original)
+- **THEN** a decisão é registrada em `curadoria_log.json` (timestamp e mudanças em relação à sugestão original)
 
 ### Requirement: Plano de ensino condicionado ao catálogo aprovado
 `/api/plano-ensino` SHALL exigir que `catalogo_temas.json` exista e tenha ao menos um tema com `selecionado: true` antes de gerar o plano. O prompt do plano recebe a lista de temas aprovados (ids, nível, evidências) em vez do texto corrido da pesquisa.

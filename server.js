@@ -835,6 +835,47 @@ function headersDeSeguranca(_req, res, next) {
 app.use(headersDeSeguranca);
 app.use(express.static(path.join(__dirname, 'public')));
 
+/**
+ * Envolve um handler de rota para que a rejeição da promessa vire `next(err)`.
+ *
+ * O Express 4 captura `throw` síncrono, mas NÃO a rejeição de um handler
+ * `async`: ela sobe como `unhandledRejection` e o Node 22 derruba o processo —
+ * levando consigo todas as sessões em memória, isto é, o progresso de quem
+ * estiver no meio de uma geração. Um defeito de uma linha numa rota virava
+ * perda total do estado do servidor (foi o caso do `log.push` da curadoria).
+ *
+ * Handler de erro (4 parâmetros) passa intacto: envolvê-lo o tiraria da posição
+ * de tratador que o Express identifica pela aridade.
+ * @param {Function} handler - Handler registrado numa rota.
+ * @returns {Function} O mesmo handler, com a rejeição encaminhada ao `next`.
+ */
+function envolverAsync(handler) {
+  if (typeof handler !== 'function' || handler.length >= 4) return handler;
+  return function handlerProtegido(req, res, next) {
+    let resultado;
+    try {
+      resultado = handler(req, res, next);
+    } catch (err) {
+      next(err);
+      return;
+    }
+    if (resultado && typeof resultado.catch === 'function') resultado.catch(next);
+  };
+}
+
+// Instalado AQUI, antes do primeiro `app.get`/`app.post`: só as rotas
+// registradas depois deste ponto ficam protegidas.
+for (const metodo of ['get', 'post', 'put', 'patch', 'delete']) {
+  const registrar = app[metodo].bind(app);
+  app[metodo] = (...args) => {
+    // `app.get('nome')` com um argumento é o LEITOR de configuração do Express,
+    // não registro de rota.
+    if (args.length < 2) return registrar(...args);
+    const [rota, ...handlers] = args;
+    return registrar(rota, ...handlers.map(envolverAsync));
+  };
+}
+
 // ── Sessões em memória ──────────────────────────────────────────────────────
 const sessions = {};
 
@@ -2999,6 +3040,36 @@ app.get('/api/curadoria/consolidar', async (req, res) => {
   }
 });
 
+/**
+ * Lê o log de decisões da curadoria (`scr/curadoria_log.json`).
+ *
+ * Arquivo PRÓPRIO, e não o `revisao_log.json`: aquele é da revisão de qualidade
+ * (Etapa 5★), tem outro formato — um objeto `{ geradoEm, …, aulas }` — e
+ * `registrarRevisaoLog()` o sobrescreve inteiro. Compartilhar o nome quebrava
+ * nos dois sentidos: com a Etapa 5★ já executada, o `push` do array estourava
+ * (`TypeError` dentro de handler async, servidor derrubado e "erro de fetch" na
+ * tela); na ordem inversa, a Etapa 5★ apagava o registro da curadoria.
+ *
+ * Adota o conteúdo legado quando o `revisao_log.json` guarda um ARRAY: só a
+ * curadoria gravava array ali, então o histórico dos projetos anteriores à
+ * separação não se perde. O arquivo legado fica onde está, intocado.
+ * @param {string} scrDir - Pasta `scr/` do projeto.
+ * @returns {Object[]} Entradas já registradas, ou lista vazia.
+ * @example
+ * const log = lerLogCuradoria(courseScrDir(sess));
+ */
+function lerLogCuradoria(scrDir) {
+  try {
+    const lido = JSON.parse(fs.readFileSync(path.join(scrDir, 'curadoria_log.json'), 'utf-8'));
+    if (Array.isArray(lido)) return lido;
+  } catch { /* ausente ou ilegível: começa vazio */ }
+  try {
+    const legado = JSON.parse(fs.readFileSync(path.join(scrDir, 'revisao_log.json'), 'utf-8'));
+    if (Array.isArray(legado)) return legado;
+  } catch { /* sem legado da curadoria */ }
+  return [];
+}
+
 // POST /api/curadoria/confirmar: salva decisões de curadoria do usuário
 app.post('/api/curadoria/confirmar', async (req, res) => {
   const sess = getSession(req, res);
@@ -3034,9 +3105,9 @@ app.post('/api/curadoria/confirmar', async (req, res) => {
   fs.writeFileSync(catalogoPath, JSON.stringify(catalogo, null, 2), 'utf-8');
 
   // task 4.4 — log de decisão
-  const logPath = path.join(courseScrDir(sess), 'revisao_log.json');
-  let log = [];
-  try { log = JSON.parse(fs.readFileSync(logPath, 'utf-8')); } catch { /* ausente */ }
+  const scrDir = courseScrDir(sess);
+  const logPath = path.join(scrDir, 'curadoria_log.json');
+  const log = lerLogCuradoria(scrDir);
   const temasSelecionados = (catalogo.temas || []).filter(t => t.selecionado);
   log.push({
     timestamp: new Date().toISOString(),
@@ -6699,6 +6770,38 @@ else:
   });
 }
 
+// ── Último recurso: erro que nenhuma rota tratou ───────────────────────────
+/**
+ * Transforma em resposta o erro que escapou de uma rota, em vez de deixar o
+ * processo morrer. Registrado por último, depois de todas as rotas.
+ * @param {Error} err
+ * @param {express.Request} req
+ * @param {express.Response} res
+ * @param {express.NextFunction} _next - Exigido pelo Express para reconhecer o tratador.
+ * @returns {void}
+ */
+function erroNaoTratado(err, req, res, _next) {
+  logger.error(`[erro-nao-tratado] ${req.method} ${req.originalUrl}: ${err?.stack || err?.message || err}`);
+  if (res.headersSent) {
+    // SSE já em curso: o cliente espera eventos, não JSON — avisa pelo próprio
+    // stream, que é o contrato das rotas SSE (ver spec sse-error-contract).
+    if (String(res.getHeader('Content-Type') || '').includes('text/event-stream')) {
+      try { send(res, { type: 'error', message: 'Erro interno do servidor.' }); } catch { /* stream já fechado */ }
+    }
+    try { res.end(); } catch { /* stream já fechado */ }
+    return;
+  }
+  res.status(500).json({ error: 'Erro interno do servidor.' });
+}
+app.use(erroNaoTratado);
+
+// Rede de segurança para a rejeição que não nasce numa rota (callback de
+// timer, por exemplo): registra e segue. Derrubar o processo apagaria as
+// sessões em memória de todos os projetos abertos.
+process.on('unhandledRejection', (motivo) => {
+  logger.error(`[rejeicao-nao-tratada] ${motivo?.stack || motivo?.message || motivo}`);
+});
+
 // ── Start ───────────────────────────────────────────────────────────────────
 const PORT = process.env.PORT || 3000;
 if (require.main === module) {
@@ -6722,6 +6825,8 @@ if (require.main === module) {
 
 module.exports = app;
 module.exports.slugify = slugify;
+module.exports.envolverAsync = envolverAsync;
+module.exports.lerLogCuradoria = lerLogCuradoria;
 module.exports.hostDeBind = hostDeBind;
 module.exports.buildDocx = buildDocx;
 module.exports.limparSessoesInativas = limparSessoesInativas;
