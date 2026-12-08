@@ -23,6 +23,15 @@ const META_PALAVRAS_MAX = 6000;   // teto pedagógico da aula
 const META_PALAVRAS_MIN = 800;
 const PALAVRAS_POR_MINUTO = 30;   // densidade de texto por minuto de aula
 
+/**
+ * Multiplicadores da meta por nível do curso: material básico é mais enxuto,
+ * avançado é mais denso. Eram literais dentro de `estimarMetaPalavrasAula`,
+ * ao lado dos números que já haviam sido nomeados — calibração pedagógica
+ * escondida no meio de uma expressão.
+ * @type {{basico: number, avancado: number, padrao: number}}
+ */
+const FATORES_NIVEL = { basico: 0.9, avancado: 1.15, padrao: 1 };
+
 // Conversão palavra→token: ~1,5 token por palavra em português, mais a
 // sobrecarga de Markdown (cabeçalhos, marcadores, cercas de código). Ponto de
 // partida a ser calibrado com `usage` real — ver scripts/calibrar-fator-tokens.js.
@@ -171,6 +180,8 @@ function parseRoteiroAula(resposta, { primeiraAula = false } = {}) {
  * @param {number} [aula.metaMax=6000] - Teto de palavras por aula.
  * @param {number} [aula.metaMin=800] - Piso de palavras por aula.
  * @param {number} [aula.palavrasPorMinuto=30] - Densidade de texto por minuto de aula.
+ * @param {{basico: (number|undefined), avancado: (number|undefined), padrao: (number|undefined)}} [aula.fatoresNivel]
+ *   Multiplicadores por nível; o que vier é mesclado sobre os padrões.
  * @returns {number}
  * @example
  * estimarMetaPalavrasAula({ duracao: 90, nivel: 'avançado' });              // => 3105
@@ -180,11 +191,15 @@ function estimarMetaPalavrasAula({
   duracao, nivel,
   metaMax = META_PALAVRAS_MAX,
   metaMin = META_PALAVRAS_MIN,
-  palavrasPorMinuto = PALAVRAS_POR_MINUTO
+  palavrasPorMinuto = PALAVRAS_POR_MINUTO,
+  fatoresNivel = FATORES_NIVEL
 } = {}) {
   const minutos = Number(duracao) > 0 ? Number(duracao) : 60;
   const n = norm(nivel);
-  const fator = n.startsWith('basic') || n.startsWith('inic') ? 0.9 : n.startsWith('avanc') ? 1.15 : 1;
+  const f = { ...FATORES_NIVEL, ...fatoresNivel };
+  const fator = n.startsWith('basic') || n.startsWith('inic') ? f.basico
+    : n.startsWith('avanc') ? f.avancado
+      : f.padrao;
   return Math.max(metaMin, Math.min(metaMax, Math.round(minutos * palavrasPorMinuto * fator)));
 }
 
@@ -425,6 +440,6 @@ module.exports = {
   verificarCompletude, caudaAberta, blocoDeCodigoAberto, ehSintese, ehMesmoTitulo,
   tipoDaSecao, limparFechamentosForaDeEscopo, FATOR_MINIMO,
   orcamentoDeSaida, palavrasQueCabem, cabeNoTeto,
-  META_PALAVRAS_MAX, META_PALAVRAS_MIN, PALAVRAS_POR_MINUTO,
+  META_PALAVRAS_MAX, META_PALAVRAS_MIN, PALAVRAS_POR_MINUTO, FATORES_NIVEL,
   TOKENS_POR_PALAVRA, MARGEM_ORCAMENTO, TETO_SAIDA_PADRAO
 };

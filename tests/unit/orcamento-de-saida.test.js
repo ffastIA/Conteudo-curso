@@ -114,6 +114,33 @@ describe('estimarMetaPalavrasAula com limites configuráveis', () => {
     expect(c.estimarMetaPalavrasAula({ duracao: 60, nivel: 'intermediario', palavrasPorMinuto: 20 })).toBe(1200);
   });
 
+  test('o piso é configurável', () => {
+    expect(c.estimarMetaPalavrasAula({ duracao: 5, nivel: 'basico', metaMin: 400 })).toBe(400);
+  });
+
+  test('os multiplicadores de nível são configuráveis', () => {
+    expect(c.estimarMetaPalavrasAula({ duracao: 60, nivel: 'avancado', fatoresNivel: { avancado: 1.5 } })).toBe(2700);
+    expect(c.estimarMetaPalavrasAula({ duracao: 60, nivel: 'basico', fatoresNivel: { basico: 0.5 } })).toBe(900);
+  });
+
+  test('definir um nível não zera os demais — o objeto é mesclado', () => {
+    // Substituir em vez de mesclar faria `basico` virar undefined e a meta NaN.
+    const soAvancado = { avancado: 1.5 };
+    expect(c.estimarMetaPalavrasAula({ duracao: 60, nivel: 'basico', fatoresNivel: soAvancado })).toBe(1620);
+    expect(c.estimarMetaPalavrasAula({ duracao: 60, nivel: 'intermediario', fatoresNivel: soAvancado })).toBe(1800);
+  });
+
+  test('os fatores de nível estão nomeados e exportados, não inline', () => {
+    expect(c.FATORES_NIVEL).toEqual({ basico: 0.9, avancado: 1.15, padrao: 1 });
+    const fs = require('fs');
+    const path = require('path');
+    const corpo = fs.readFileSync(path.join(__dirname, '..', '..', 'conteudo-secoes.js'), 'utf-8')
+      .match(/function estimarMetaPalavrasAula\([\s\S]*?\n}/)[0];
+    // Os literais 0.9 e 1.15 estavam aqui dentro, num ternário — calibração
+    // pedagógica escondida no meio de uma expressão.
+    expect(corpo).not.toMatch(/0\.9|1\.15/);
+  });
+
   test('o módulo continua puro — não lê o ambiente', () => {
     const fs = require('fs');
     const path = require('path');

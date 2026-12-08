@@ -412,6 +412,19 @@ const ORCAMENTO = {
  * quando limita, para que a diferença não seja silenciosa.
  * @returns {number}
  */
+/**
+ * Multiplicadores da meta por nível, lidos do ambiente. Só sobrescreve o que
+ * vier definido — os demais níveis mantêm o padrão.
+ * @returns {{basico: number, avancado: number, padrao: number}}
+ */
+function fatoresNivelDoAmbiente() {
+  return {
+    basico: Number(process.env.FATOR_NIVEL_BASICO) || conteudoSecoes.FATORES_NIVEL.basico,
+    avancado: Number(process.env.FATOR_NIVEL_AVANCADO) || conteudoSecoes.FATORES_NIVEL.avancado,
+    padrao: Number(process.env.FATOR_NIVEL_PADRAO) || conteudoSecoes.FATORES_NIVEL.padrao
+  };
+}
+
 function metaMaxPorAula() {
   const pedido = Number(process.env.META_PALAVRAS_MAX) || conteudoSecoes.META_PALAVRAS_MAX;
   const cabe = conteudoSecoes.palavrasQueCabem(ORCAMENTO.teto, ORCAMENTO);
@@ -427,8 +440,9 @@ const MAX_CONTINUACOES_MELHORIA = 2;
 
 // Uma reescrita de aula tende a crescer: a melhoria quase sempre acrescenta
 // explicação, exemplo ou caso. Usado para decidir se a aula INTEIRA caberia
-// numa resposta antes de o prompt autorizar essa reescrita.
-const FATOR_EXPANSAO_REESCRITA = 1.3;
+// numa resposta antes de o prompt autorizar essa reescrita — subir este valor
+// torna a autorização mais rara e o patch por seção mais frequente.
+const FATOR_EXPANSAO_REESCRITA = Number(process.env.FATOR_EXPANSAO_REESCRITA) || 1.3;
 
 /**
  * Erros da governança de custo (pausa por orçamento, disjuntor): nunca são retentados nem
@@ -4652,7 +4666,9 @@ app.get('/api/conteudo', async (req, res) => {
     const metaPalavrasAula = conteudoSecoes.estimarMetaPalavrasAula({
       duracao, nivel,
       metaMax: metaMaxPorAula(),
-      palavrasPorMinuto: Number(process.env.PALAVRAS_POR_MINUTO) || conteudoSecoes.PALAVRAS_POR_MINUTO
+      metaMin: Number(process.env.META_PALAVRAS_MIN) || conteudoSecoes.META_PALAVRAS_MIN,
+      palavrasPorMinuto: Number(process.env.PALAVRAS_POR_MINUTO) || conteudoSecoes.PALAVRAS_POR_MINUTO,
+      fatoresNivel: fatoresNivelDoAmbiente()
     });
     send(res, {
       type: 'progress',

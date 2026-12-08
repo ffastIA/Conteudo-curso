@@ -170,6 +170,14 @@ consegue produzir um pedido que não caiba. Com os padrões: 6.000 × 1,8 × 1,2
 | `MAX_TOKENS_AULA` | 16000 | teto de saída do modelo (gpt-4o-mini não entrega mais) |
 | `TOKENS_POR_PALAVRA` | 1.8 | conversão; medido em 1,547 na linha de base |
 | `MARGEM_ORCAMENTO` | 1.25 | folga sobre o pedido |
+| `META_PALAVRAS_MIN` | 800 | piso por aula |
+| `FATOR_NIVEL_BASICO` / `_AVANCADO` / `_PADRAO` | 0.9 / 1.15 / 1 | calibração pedagógica por nível; definir um não altera os outros |
+| `FATOR_EXPANSAO_REESCRITA` | 1.3 | quanto se espera que a aula cresça ao ser reescrita; decide se a Etapa 6 autoriza reescrita integral |
+
+O critério para o que é parametrizável: **se o número responde "quão grande", é
+parâmetro; se responde "de que forma", é desenho.** Por isso `PESO_SINTESE`
+(0,5), `MAX_SECOES` (12) e `FATOR_MINIMO` (0,8) continuam fixos — eles descrevem
+a estrutura da geração por seções, não a calibração de tamanho.
 
 As funções puras ficam em `conteudo-secoes.js` (`orcamentoDeSaida`,
 `palavrasQueCabem`, `cabeNoTeto`), e `node scripts/calibrar-fator-tokens.js`
