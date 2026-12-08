@@ -3,14 +3,14 @@
  * @description Funções puras da fundamentação do conteúdo em pesquisa: agrupamento
  * das aulas por módulo, seleção de achados e fontes por aula (IDs `[F#]` locais à
  * aula), verificação mecânica de citações, montagem do bloco de referências e
- * limpeza do texto para slides, roteiros e vídeo. Sem I/O e sem chamadas à OpenAI.
+ * limpeza do texto da aula gerada sem pesquisa. Sem I/O e sem chamadas à OpenAI.
  */
 'use strict';
 
 // Funções puras da fundamentação do conteúdo em pesquisa (change
 // conteudo-fundamentado-em-pesquisa): módulos do curso, seleção de achados e
 // fontes por aula (IDs [F#] locais à aula), verificação mecânica de citações,
-// bloco de referências e limpeza do texto para slides/roteiros/vídeo.
+// bloco de referências e limpeza do texto da aula gerada sem pesquisa.
 // Sem I/O e sem chamadas à OpenAI.
 
 /**
@@ -283,8 +283,14 @@ function removerMarcadoresFonte(texto) {
 }
 
 /**
- * Prepara o texto da aula para slides, roteiros e vídeo: sem seção de referências
- * e sem marcadores `[F#]`.
+ * Tira do texto da aula o que só faz sentido com dossiê: a seção de
+ * referências e os marcadores `[F#]`.
+ *
+ * Usada no modo `sem_web` (aula gerada sem pesquisa), onde o modelo pode ter
+ * imitado a forma das citações sem ter fonte nenhuma por trás — marcador que
+ * não resolve para fonte engana mais do que a ausência dele. O nome é de
+ * quando os consumidores eram slides, roteiro e vídeo-avatar, etapas removidas
+ * em `6a2470d`.
  * @param {string} texto
  * @returns {string}
  */
