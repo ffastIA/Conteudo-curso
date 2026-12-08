@@ -155,7 +155,7 @@ describe('desconexão no meio da aula preserva o que já foi escrito', () => {
     expect(gravacoes.length).toBeGreaterThan(0);
     expect(corpo.match(/!preview\) guardarParcialAula\(|!preview\)\s*\n?\s*guardarParcialAula\(/g) || [])
       .toHaveLength(gravacoes.length);
-    expect(FONTE).toContain('metaPalavrasAula, preview });'); // a rota propaga o flag
+    expect(FONTE).toContain('metaPalavrasObjetivo, preview });'); // a rota propaga o flag
   });
 
   test('a rota registra a desconexão com a aula e o tempo de rota aberta', () => {

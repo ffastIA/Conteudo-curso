@@ -21,8 +21,8 @@ const FONTE = fs.readFileSync(path.join(__dirname, '..', '..', 'server.js'), 'ut
 const SKILLS = fs.readFileSync(path.join(__dirname, '..', '..', 'skills.js'), 'utf-8');
 
 describe('o teto efetivo é limitado por construção', () => {
-  test('metaMaxPorAula aplica Math.min com o que cabe, e avisa', () => {
-    const inicio = FONTE.indexOf('function metaMaxPorAula()');
+  test('metaMaxPorObjetivo aplica Math.min com o que cabe, e avisa', () => {
+    const inicio = FONTE.indexOf('function metaMaxPorObjetivo()');
     expect(inicio).toBeGreaterThan(-1);
     const corpo = FONTE.slice(inicio, FONTE.indexOf('\n}', inicio));
 
@@ -35,7 +35,7 @@ describe('o teto efetivo é limitado por construção', () => {
   });
 
   test('nenhum valor de ambiente produz pedido acima do teto', () => {
-    // Propriedade: para qualquer META_PALAVRAS_MAX, o efetivo cabe.
+    // Propriedade: para qualquer PALAVRAS_MAX_POR_OBJETIVO, o efetivo cabe.
     const efetivo = (pedido) => Math.min(pedido, conteudoSecoes.palavrasQueCabem());
     for (const pedido of [800, 6000, 7111, 7112, 20000, 999999]) {
       expect(conteudoSecoes.orcamentoDeSaida(efetivo(pedido)))
@@ -45,8 +45,8 @@ describe('o teto efetivo é limitado por construção', () => {
 
   test('os três tetos vêm do ambiente, com os valores atuais como padrão', () => {
     expect(FONTE).toContain("Number(process.env.MAX_TOKENS_AULA) || conteudoSecoes.TETO_SAIDA_PADRAO");
-    expect(FONTE).toContain("Number(process.env.META_PALAVRAS_MAX) || conteudoSecoes.META_PALAVRAS_MAX");
-    expect(FONTE).toContain("Number(process.env.PALAVRAS_POR_MINUTO) || conteudoSecoes.PALAVRAS_POR_MINUTO");
+    expect(FONTE).toContain("Number(process.env.PALAVRAS_MAX_POR_OBJETIVO) || conteudoSecoes.PALAVRAS_MAX_POR_OBJETIVO");
+    expect(FONTE).toContain("Number(process.env.META_PALAVRAS_MIN) || conteudoSecoes.META_PALAVRAS_MIN");
   });
 });
 
@@ -62,10 +62,10 @@ describe('o orçamento de cada chamada deriva da meta', () => {
     expect(trecho).toContain('conteudoSecoes.orcamentoDeSaida(s.meta, ORCAMENTO)');
   });
 
-  test('a passada única deriva da meta da aula quando a recebe', () => {
+  test('a passada única deriva da meta por objetivo quando a recebe', () => {
     const inicio = FONTE.indexOf('async function gerarAulaPassadaUnica(');
     const corpo = FONTE.slice(inicio, FONTE.indexOf('} catch (err) {', inicio));
-    expect(corpo).toContain('conteudoSecoes.orcamentoDeSaida(metaPalavrasAula, ORCAMENTO)');
+    expect(corpo).toContain('conteudoSecoes.orcamentoDeSaida(metaPalavrasObjetivo, ORCAMENTO)');
   });
 });
 

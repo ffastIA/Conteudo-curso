@@ -62,79 +62,125 @@ describe('cabeNoTeto — usada pela Etapa 6 antes de montar o prompt', () => {
 });
 
 describe('A INVARIANTE: nenhum pedido da Etapa 5 excede o teto do modelo', () => {
-  // Teste de propriedade. A garantia depende de META_PALAVRAS_MAX (6.000) e do
-  // teto de saída (16.000) serem números independentes, em arquivos diferentes,
-  // que não se conhecem. É isto que os amarra.
-  test('para toda combinação de duração, nível e nº de seções', () => {
-    const duracoes = [15, 30, 45, 60, 90, 120, 180, 240, 480, 1440];
+  // Teste de propriedade. A garantia depende de PALAVRAS_MAX_POR_OBJETIVO
+  // (6.000) e do teto de saída (16.000) serem números independentes, em
+  // arquivos diferentes, que não se conhecem. É isto que os amarra.
+  //
+  // A duração saiu da conta: o dimensionamento é por objetivo. O que varia aqui
+  // é o teto configurado, o nível e o tipo de seção.
+  test('para toda combinação de teto, nível e tipo de seção', () => {
+    const tetos = [800, 1200, 3000, 6000, c.palavrasQueCabem()];
     const niveis = ['basico', 'iniciante', 'intermediario', 'avancado', 'avançado', undefined];
     const quantidades = [1, 2, 3, 5, 8, 12];
 
-    for (const duracao of duracoes) {
+    for (const maxPorObjetivo of tetos) {
       for (const nivel of niveis) {
-        const meta = c.estimarMetaPalavrasAula({ duracao, nivel });
-        expect(meta).toBeLessThanOrEqual(c.META_PALAVRAS_MAX);
+        const meta = c.metaPorObjetivo({ nivel, maxPorObjetivo });
+        expect(meta).toBeLessThanOrEqual(Math.max(maxPorObjetivo, c.META_PALAVRAS_MIN));
 
         for (const n of quantidades) {
           const secoes = Array.from({ length: n }, (_, i) =>
             ({ titulo: i === n - 1 && n > 1 ? 'Síntese' : `Seção ${i + 1}` }));
-          for (const metaSecao of c.distribuirMetaPalavras(meta, secoes)) {
-            expect(c.orcamentoDeSaida(metaSecao)).toBeLessThan(c.TETO_SAIDA_PADRAO);
+          for (const metaSecao of c.metasPorSecao(meta, secoes)) {
+            // `toBeLessThanOrEqual`, não `toBeLessThan`: palavrasQueCabem() é a
+            // fronteira exata — no teto, o orçamento IGUALA o limite do modelo,
+            // e isso satisfaz a invariante ("não excede").
+            expect(c.orcamentoDeSaida(metaSecao)).toBeLessThanOrEqual(c.TETO_SAIDA_PADRAO);
           }
         }
       }
     }
   });
 
-  test('o pior caso concebível — a aula inteira numa seção só — ainda cabe', () => {
-    expect(c.orcamentoDeSaida(c.META_PALAVRAS_MAX)).toBe(13500);
-    expect(c.orcamentoDeSaida(c.META_PALAVRAS_MAX)).toBeLessThan(c.TETO_SAIDA_PADRAO);
+  test('o pior caso concebível — uma seção no teto por objetivo — ainda cabe', () => {
+    expect(c.orcamentoDeSaida(c.PALAVRAS_MAX_POR_OBJETIVO)).toBe(13500);
+    expect(c.orcamentoDeSaida(c.PALAVRAS_MAX_POR_OBJETIVO)).toBeLessThan(c.TETO_SAIDA_PADRAO);
   });
 
-  test('o teto de palavras configurado nunca pode exceder o que cabe', () => {
+  // O total da aula NÃO é limitado — ele cresce com o número de objetivos, e é
+  // justamente esse o ponto do modelo. A invariante é por CHAMADA, e cada
+  // seção é uma chamada: 12 objetivos geram 12 pedidos de 6.000, não um de
+  // 72.000.
+  test('o total da aula cresce com os objetivos, sem violar a invariante por chamada', () => {
+    const meta = c.metaPorObjetivo({ nivel: 'intermediario' });
+    const doze = Array.from({ length: 12 }, (_, i) => ({ titulo: `Objetivo ${i + 1}` }));
+    const metas = c.metasPorSecao(meta, doze);
+    expect(metas.reduce((a, b) => a + b, 0)).toBe(72000);
+    for (const m of metas) expect(c.orcamentoDeSaida(m)).toBeLessThan(c.TETO_SAIDA_PADRAO);
+  });
+
+  test('o teto por objetivo configurado nunca pode exceder o que cabe', () => {
     // É o `Math.min` do server.js que garante isso em runtime; aqui se prova
     // que o PADRÃO já satisfaz a relação, sem depender dele.
-    expect(c.META_PALAVRAS_MAX).toBeLessThanOrEqual(c.palavrasQueCabem());
+    expect(c.PALAVRAS_MAX_POR_OBJETIVO).toBeLessThanOrEqual(c.palavrasQueCabem());
   });
 });
 
-describe('estimarMetaPalavrasAula com limites configuráveis', () => {
-  // ESTE é o único teste que fixa o padrão de produto. Mudá-lo é uma decisão
-  // deliberada; os demais usam densidade explícita e não se movem com ela.
-  test('o padrão de produto: uma aula de 60 min mira o teto de 6.000 palavras', () => {
-    expect(c.PALAVRAS_POR_MINUTO).toBe(100);
-    expect(c.estimarMetaPalavrasAula({ duracao: 60, nivel: 'intermediario' })).toBe(6000);
-    expect(c.estimarMetaPalavrasAula({ duracao: 30, nivel: 'intermediario' })).toBe(3000);
-    // Acima de 60 min a duração deixa de diferenciar: tudo bate no teto.
-    expect(c.estimarMetaPalavrasAula({ duracao: 120, nivel: 'intermediario' })).toBe(6000);
-    expect(c.estimarMetaPalavrasAula({ duracao: 5, nivel: 'basico' })).toBe(800); // piso
+describe('metaPorObjetivo — dimensionamento por objetivo de aprendizagem', () => {
+  // ESTE é o único teste que fixa o padrão de produto. Mudá-lo é decisão
+  // deliberada; os demais passam o teto explicitamente e não se movem com ela.
+  test('o padrão de produto: 6.000 palavras por objetivo', () => {
+    expect(c.PALAVRAS_MAX_POR_OBJETIVO).toBe(6000);
+    expect(c.metaPorObjetivo({ nivel: 'intermediario' })).toBe(6000);
+    expect(c.metaPorObjetivo({ nivel: 'basico' })).toBe(5400);
+    // Como o parâmetro é um MÁXIMO, o fator de nível só reduz: avançado
+    // (×1,15) bate no teto e empata com intermediário. Para diferenciar no
+    // topo, baixa-se o máximo.
+    expect(c.metaPorObjetivo({ nivel: 'avancado' })).toBe(6000);
   });
 
-  // Os demais fixam a FÓRMULA, com densidade explícita.
-  const ppm = 30;
+  test('a duração da aula não entra na conta', () => {
+    // O modelo anterior derivava o tamanho de minutos × densidade. Agora a
+    // duração é irrelevante: ela governa o ritmo da aula, não o volume do
+    // material de apoio.
+    const assinatura = Object.keys(c.metaPorObjetivo).length;
+    expect(assinatura).toBeLessThanOrEqual(1); // só o objeto de opções
+    expect(c.metaPorObjetivo({ nivel: 'medio', duracao: 15 }))
+      .toBe(c.metaPorObjetivo({ nivel: 'medio', duracao: 600 }));
+  });
 
   test('um teto menor limita a meta', () => {
-    expect(c.estimarMetaPalavrasAula({ duracao: 300, nivel: 'medio', metaMax: 4000, palavrasPorMinuto: ppm })).toBe(4000);
+    expect(c.metaPorObjetivo({ nivel: 'medio', maxPorObjetivo: 1200 })).toBe(1200);
+    expect(c.metaPorObjetivo({ nivel: 'basico', maxPorObjetivo: 1000 })).toBe(900);
   });
 
-  test('a densidade por minuto é configurável', () => {
-    expect(c.estimarMetaPalavrasAula({ duracao: 60, nivel: 'intermediario', palavrasPorMinuto: 20 })).toBe(1200);
-  });
-
-  test('o piso é configurável', () => {
-    expect(c.estimarMetaPalavrasAula({ duracao: 5, nivel: 'basico', metaMin: 400, palavrasPorMinuto: ppm })).toBe(400);
+  test('o piso é configurável e vence o teto quando conflitam', () => {
+    expect(c.metaPorObjetivo({ nivel: 'basico', maxPorObjetivo: 300 })).toBe(800);   // piso padrão
+    expect(c.metaPorObjetivo({ nivel: 'basico', maxPorObjetivo: 300, metaMin: 200 })).toBe(270);
   });
 
   test('os multiplicadores de nível são configuráveis', () => {
-    expect(c.estimarMetaPalavrasAula({ duracao: 60, nivel: 'avancado', fatoresNivel: { avancado: 1.5 }, palavrasPorMinuto: ppm })).toBe(2700);
-    expect(c.estimarMetaPalavrasAula({ duracao: 60, nivel: 'basico', fatoresNivel: { basico: 0.5 }, palavrasPorMinuto: ppm })).toBe(900);
+    expect(c.metaPorObjetivo({ nivel: 'basico', maxPorObjetivo: 2000, fatoresNivel: { basico: 0.5 } })).toBe(1000);
+    expect(c.metaPorObjetivo({ nivel: 'avancado', maxPorObjetivo: 2000, fatoresNivel: { avancado: 0.75 } })).toBe(1500);
   });
 
   test('definir um nível não zera os demais — o objeto é mesclado', () => {
     // Substituir em vez de mesclar faria `basico` virar undefined e a meta NaN.
-    const soAvancado = { avancado: 1.5 };
-    expect(c.estimarMetaPalavrasAula({ duracao: 60, nivel: 'basico', fatoresNivel: soAvancado, palavrasPorMinuto: ppm })).toBe(1620);
-    expect(c.estimarMetaPalavrasAula({ duracao: 60, nivel: 'intermediario', fatoresNivel: soAvancado, palavrasPorMinuto: ppm })).toBe(1800);
+    const soAvancado = { avancado: 0.75 };
+    expect(c.metaPorObjetivo({ nivel: 'basico', maxPorObjetivo: 2000, fatoresNivel: soAvancado })).toBe(1800);
+    expect(c.metaPorObjetivo({ nivel: 'medio', maxPorObjetivo: 2000, fatoresNivel: soAvancado })).toBe(2000);
+  });
+
+  test('metasPorSecao aplica o peso do tipo, sem repartir um total', () => {
+    const metas = c.metasPorSecao(6000, [
+      { titulo: 'Quadro Sinótico', tipo: 'sinótico' },
+      { titulo: 'Objetivo A' },
+      { titulo: 'Objetivo B' },
+      { titulo: 'Síntese' }
+    ]);
+    // Sinótico e síntese consolidam: metade. Objetivos: a meta cheia.
+    expect(metas).toEqual([3000, 6000, 6000, 3000]);
+  });
+
+  test('acrescentar um objetivo AUMENTA o material, em vez de diluí-lo', () => {
+    // É o defeito central do modelo anterior: a aula mais ambiciosa saía mais
+    // rasa em cada ponto, porque reparticionava um bolo fixo.
+    const meta = c.metaPorObjetivo({ nivel: 'intermediario' });
+    const dois = c.metasPorSecao(meta, [{ titulo: 'A' }, { titulo: 'B' }, { titulo: 'Síntese' }]);
+    const cinco = c.metasPorSecao(meta, [{ titulo: 'A' }, { titulo: 'B' }, { titulo: 'C' }, { titulo: 'D' }, { titulo: 'E' }, { titulo: 'Síntese' }]);
+    expect(cinco[0]).toBe(dois[0]);                        // cada objetivo mantém sua meta
+    expect(cinco.reduce((a, b) => a + b, 0))
+      .toBeGreaterThan(dois.reduce((a, b) => a + b, 0));   // e o total cresce
   });
 
   test('os fatores de nível estão nomeados e exportados, não inline', () => {
@@ -142,7 +188,7 @@ describe('estimarMetaPalavrasAula com limites configuráveis', () => {
     const fs = require('fs');
     const path = require('path');
     const corpo = fs.readFileSync(path.join(__dirname, '..', '..', 'conteudo-secoes.js'), 'utf-8')
-      .match(/function estimarMetaPalavrasAula\([\s\S]*?\n}/)[0];
+      .match(/function metaPorObjetivo\([\s\S]*?\n}/)[0];
     // Os literais 0.9 e 1.15 estavam aqui dentro, num ternário — calibração
     // pedagógica escondida no meio de uma expressão.
     expect(corpo).not.toMatch(/0\.9|1\.15/);

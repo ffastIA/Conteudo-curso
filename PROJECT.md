@@ -156,17 +156,20 @@ uma de 2.160 estourava com 3% de margem — e seções grandes acontecem por des
 sempre que a aula é longa e tem poucos objetivos, porque `roteiroAulaSkill` cria
 uma seção por objetivo.
 
-A conta fecha por construção. `estimarMetaPalavrasAula` limita a aula a
-`META_PALAVRAS_MAX` e `distribuirMetaPalavras` apenas reparte, então nenhuma
-seção pede mais que o teto da aula; e o teto efetivo é sempre
+A conta fecha por construção. `metaPorObjetivo` limita cada objetivo a
+`PALAVRAS_MAX_POR_OBJETIVO`, e `metasPorSecao` só aplica pesos ≤ 1, então
+nenhuma seção pede mais que esse teto; e o teto efetivo é sempre
 `min(configurado, palavrasQueCabem(teto do modelo))` — nenhum valor de ambiente
 consegue produzir um pedido que não caiba. Com os padrões: 6.000 × 1,8 × 1,25 =
 13.500 < 16.000.
 
+A invariante é **por chamada**, e cada seção é uma chamada. Por isso o total da
+aula pode crescer sem limite com o número de objetivos — 12 objetivos geram 12
+pedidos de 6.000, nunca um de 72.000.
+
 | Variável | Padrão | O que controla |
 |---|---|---|
-| `PALAVRAS_POR_MINUTO` | 100 | tamanho das aulas em geral; com 100 uma aula de 60 min mira o teto de 6.000, e acima disso a duração deixa de diferenciar |
-| `META_PALAVRAS_MAX` | 6000 | teto por aula; só age acima de ~200 min |
+| `PALAVRAS_MAX_POR_OBJETIVO` | 6000 | tamanho do material; cada objetivo de aprendizagem mira este valor. A duração da aula **não** entra na conta |
 | `MAX_TOKENS_AULA` | 16000 | teto de saída do modelo (gpt-4o-mini não entrega mais) |
 | `TOKENS_POR_PALAVRA` | 1.8 | conversão; medido em 1,547 na linha de base |
 | `MARGEM_ORCAMENTO` | 1.25 | folga sobre o pedido |
@@ -174,17 +177,27 @@ consegue produzir um pedido que não caiba. Com os padrões: 6.000 × 1,8 × 1,2
 | `FATOR_NIVEL_BASICO` / `_AVANCADO` / `_PADRAO` | 0.9 / 1.15 / 1 | calibração pedagógica por nível; definir um não altera os outros |
 | `FATOR_EXPANSAO_REESCRITA` | 1.3 | quanto se espera que a aula cresça ao ser reescrita; decide se a Etapa 6 autoriza reescrita integral |
 
-**Efeito conhecido do padrão atual.** Medido na linha de base, o modelo entrega
-entre 264 e 681 palavras por seção. Com `PALAVRAS_POR_MINUTO=100`, uma aula de
-60 min com 3 seções mira 2.400/2.400/1.200 — acima do que o modelo escreve numa
-chamada. Consequência: as seções são marcadas `curta`, disparam a passada de
-expansão (+1 chamada cada) e crescem, mas tendem a não alcançar a meta. O estado
-`curta` deixa de distinguir aulas boas de ruins enquanto a meta estiver muito
-acima da capacidade por chamada.
+**Dimensionamento por objetivo, não por duração.** O roteiro cria uma seção por
+objetivo de aprendizagem, então é o objetivo que determina quanto material é
+preciso; o relógio governa o ritmo da exposição, não o volume do apoio ao
+instrutor. Síntese e quadro sinótico pesam metade, por consolidarem em vez de
+ensinar conteúdo novo.
 
-Isso é escolha de produto, feita com o dado à vista: o objetivo é material mais
-denso, e `curta` passa a significar "não chegou à ambição declarada", não
-"ficou defeituosa". Para voltar ao comportamento anterior, `PALAVRAS_POR_MINUTO=30`.
+O modelo anterior (`minutos × densidade`, repartido entre as seções) tinha o
+efeito perverso de a aula **mais ambiciosa** sair **mais rasa** em cada ponto:
+60 min com 2 objetivos dava 900 por objetivo; com 5 objetivos, 360. Agora o
+total da aula é consequência de quantos objetivos ela tem.
+
+**Efeito conhecido do padrão atual.** Medido na linha de base, o modelo entrega
+entre 264 e 681 palavras por seção, contra a meta de 6.000. As seções serão
+marcadas `curta`, dispararão a passada de expansão (+1 chamada cada) e crescem,
+mas tendem a não alcançar a meta. O estado `curta` deixa de distinguir aula boa
+de ruim enquanto a meta estiver acima da capacidade por chamada — passa a
+significar "não chegou à ambição declarada", não "ficou defeituosa".
+
+Isso é escolha de produto, feita com o dado à vista. Para material mais enxuto,
+baixar `PALAVRAS_MAX_POR_OBJETIVO` (720 reproduz o dimensionamento anterior de
+uma aula de 60 min com 3 seções).
 
 O critério para o que é parametrizável: **se o número responde "quão grande", é
 parâmetro; se responde "de que forma", é desenho.** Por isso `PESO_SINTESE`

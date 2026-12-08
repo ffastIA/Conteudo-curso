@@ -425,11 +425,11 @@ function fatoresNivelDoAmbiente() {
   };
 }
 
-function metaMaxPorAula() {
-  const pedido = Number(process.env.META_PALAVRAS_MAX) || conteudoSecoes.META_PALAVRAS_MAX;
+function metaMaxPorObjetivo() {
+  const pedido = Number(process.env.PALAVRAS_MAX_POR_OBJETIVO) || conteudoSecoes.PALAVRAS_MAX_POR_OBJETIVO;
   const cabe = conteudoSecoes.palavrasQueCabem(ORCAMENTO.teto, ORCAMENTO);
   if (pedido > cabe) {
-    logger.warn(`[conteudo] META_PALAVRAS_MAX=${pedido} não cabe no teto de saída (${ORCAMENTO.teto} tokens); usando ${cabe}.`);
+    logger.warn(`[conteudo] PALAVRAS_MAX_POR_OBJETIVO=${pedido} não cabe no teto de saída (${ORCAMENTO.teto} tokens); usando ${cabe}.`);
     return cabe;
   }
   return pedido;
@@ -4360,16 +4360,16 @@ function comTituloDaSecao(texto, titulo) {
  * `conteudo-secoes.limparFechamentosForaDeEscopo` remove, antes e depois da expansão,
  * o que o modelo tiver escrito fora de escopo — avisando o cliente por evento `warning`.
  * @param {Object} dados - `res`, `sess`, `client`, `ctxSkill` (contexto comum da skill),
- *   `aula`, `metaPalavrasAula` e `preview` (pré-visualização não grava nada em disco,
+ *   `aula`, `metaPalavrasObjetivo` e `preview` (pré-visualização não grava nada em disco,
  *   nem o texto parcial de uma aula interrompida).
  * @returns {Promise<Object>} Texto da aula, seções e resultado da verificação de completude.
  */
-async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalavrasAula, preview = false }) {
+async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalavrasObjetivo, preview = false }) {
   const i = ctxSkill.index;
   send(res, { type: 'progress', message: `Aula ${i + 1}: planejando as seções...` });
   let plano = null;
   for (let tentativa = 1; tentativa <= 2 && !plano; tentativa++) {
-    const sk = skills.roteiroAulaSkill({ ...ctxSkill, metaPalavras: metaPalavrasAula });
+    const sk = skills.roteiroAulaSkill({ ...ctxSkill, metaPalavras: metaPalavrasObjetivo });
     const comp = await chamarOpenAI('chat', {
       model: sk.model,
       max_tokens: 1500,
@@ -4381,7 +4381,7 @@ async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalav
   }
   if (!plano) return null;
 
-  const metas = conteudoSecoes.distribuirMetaPalavras(metaPalavrasAula, plano);
+  const metas = conteudoSecoes.metasPorSecao(metaPalavrasObjetivo, plano);
   // `tipo` precisa chegar à skill: é ele que define o formato da seção e quais
   // elementos de fechamento ela pode ter (sem ele, toda seção vira "síntese da aula").
   const secoes = plano.map((s, n) => ({ titulo: s.titulo, objetivo: s.objetivo, tipo: s.tipo, meta: metas[n], texto: '', truncada: false }));
@@ -4487,14 +4487,14 @@ async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalav
  * @param {Object} dados - `res`, `sess`, `client` e `ctxSkill`.
  * @returns {Promise<Object>} Texto da aula e resultado da verificação de completude.
  */
-async function gerarAulaPassadaUnica({ res, sess, client, ctxSkill, metaPalavrasAula }) {
+async function gerarAulaPassadaUnica({ res, sess, client, ctxSkill, metaPalavrasObjetivo }) {
   const skill = skills.conteudoSkill(ctxSkill);
   let r;
   try {
     // Mesmo princípio do modo por seções: o orçamento vem da meta da aula. Sem
     // meta (chamador legado que não a informa), cai no teto do modelo.
-    const maxTokens = metaPalavrasAula
-      ? conteudoSecoes.orcamentoDeSaida(metaPalavrasAula, ORCAMENTO)
+    const maxTokens = metaPalavrasObjetivo
+      ? conteudoSecoes.orcamentoDeSaida(metaPalavrasObjetivo, ORCAMENTO)
       : MAX_TOKENS_AULA;
     r = await gerarComContinuacao(res, skill, sess, client, { maxTokens, nome: 'conteudo.aula', governar: true });
   } catch (err) {
@@ -4661,13 +4661,13 @@ app.get('/api/conteudo', async (req, res) => {
     }
     if (refazer) sess.estadoAulas = {};
     sess.estadoAulas = sess.estadoAulas || {};
-    // O teto de palavras vem do ambiente, mas nunca acima do que cabe no
-    // orçamento de saída — `metaMaxPorAula()` aplica o `Math.min` e avisa.
-    const metaPalavrasAula = conteudoSecoes.estimarMetaPalavrasAula({
-      duracao, nivel,
-      metaMax: metaMaxPorAula(),
+    // Dimensionado POR OBJETIVO, não pela duração: o roteiro cria uma seção por
+    // objetivo de aprendizagem. O teto vem do ambiente, mas nunca acima do que
+    // cabe no orçamento de saída — `metaMaxPorObjetivo()` aplica o `Math.min`.
+    const metaPalavrasObjetivo = conteudoSecoes.metaPorObjetivo({
+      nivel,
+      maxPorObjetivo: metaMaxPorObjetivo(),
       metaMin: Number(process.env.META_PALAVRAS_MIN) || conteudoSecoes.META_PALAVRAS_MIN,
-      palavrasPorMinuto: Number(process.env.PALAVRAS_POR_MINUTO) || conteudoSecoes.PALAVRAS_POR_MINUTO,
       fatoresNivel: fatoresNivelDoAmbiente()
     });
     send(res, {
@@ -4756,12 +4756,12 @@ app.get('/api/conteudo', async (req, res) => {
         resultado = await governanca.emUnidade(sess, { tipo: 'aula', numero: i + 1, estimativaUsd: estimativaDaAula(sess) }, async () => {
           let r = null;
           if (conteudoModo() === 'secoes') {
-            r = await gerarAulaPorSecoes({ res: resAula, sess, client, ctxSkill, aula, metaPalavrasAula, preview });
+            r = await gerarAulaPorSecoes({ res: resAula, sess, client, ctxSkill, aula, metaPalavrasObjetivo, preview });
             if (!r) {
               send(res, { type: 'warning', text: `Aula ${i + 1}: o roteiro das seções veio inválido — gerando em passada única.` });
             }
           }
-          return r || gerarAulaPassadaUnica({ res: resAula, sess, client, ctxSkill, metaPalavrasAula });
+          return r || gerarAulaPassadaUnica({ res: resAula, sess, client, ctxSkill, metaPalavrasObjetivo });
         });
       } catch (err) {
         if (!preview && err?.code === 'DISJUNTOR_DISPARADO') {

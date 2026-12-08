@@ -1,5 +1,13 @@
 # Plan 008: Reconhecer a seção de síntese pelo `tipo`, não pelo título
 
+> **ATENÇÃO (2026-12-08)**: `distribuirMetaPalavras`, citada neste plano, foi
+> substituída por `metasPorSecao` na troca do dimensionamento por duração pelo
+> dimensionamento por objetivo. A função nova já resolve o peso por
+> `tipoDaSecao` em vez de por título — que era metade do que este plano
+> propunha, e inclui agora o quadro sinótico. Reavalie o escopo antes de
+> executar: provavelmente restou só o ponto de `ehSintese` em
+> `verificarCompletude`.
+
 > **Executor instructions**: Siga este plano passo a passo. Rode todo comando de
 > verificação e confirme o resultado esperado antes de ir ao próximo passo. Se
 > ocorrer qualquer item de "STOP conditions", pare e reporte — não improvise.

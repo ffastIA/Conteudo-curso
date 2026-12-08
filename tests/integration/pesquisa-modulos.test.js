@@ -37,7 +37,7 @@ beforeAll(() => {
 afterAll(() => {
   process.env.PESQUISA_MODULOS_OBRIGATORIA = 'false';
   delete process.env.CONTEUDO_MODO;  // volta ao padrão da suíte (`secoes`)
-  delete process.env.PALAVRAS_POR_MINUTO;
+  delete process.env.PALAVRAS_MAX_POR_OBJETIVO;
   jest.restoreAllMocks();
 });
 
@@ -325,9 +325,9 @@ describe('conteúdo fundamentado: dossiê, citações [F#] e referências', () =
     process.env.CONTEUDO_MODO = 'secoes';
     // As fixtures abaixo têm 1300 e 650 palavras, dimensionadas para a meta de
     // ~720 por seção. O que está sob teste é o dossiê e as citações [F#], não o
-    // tamanho escolhido para o produto — fixar a densidade mantém o teste
-    // estável quando PALAVRAS_POR_MINUTO for ajustado.
-    process.env.PALAVRAS_POR_MINUTO = '30';
+    // tamanho escolhido para o produto — fixar o teto mantém o teste estável
+    // quando PALAVRAS_MAX_POR_OBJETIVO for ajustado.
+    process.env.PALAVRAS_MAX_POR_OBJETIVO = '720';
     const ag = await comPesquisaModulos();
     const palavras = (n) => Array.from({ length: n }, () => 'conteudo').join(' ');
     OpenAI.__setResponses([

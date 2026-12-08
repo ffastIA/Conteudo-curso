@@ -1,7 +1,7 @@
 'use strict';
 
 const {
-  contarPalavras, parseRoteiroAula, estimarMetaPalavrasAula, distribuirMetaPalavras,
+  contarPalavras, parseRoteiroAula, metaPorObjetivo, metasPorSecao,
   verificarCompletude, caudaAberta, blocoDeCodigoAberto,
   tipoDaSecao, limparFechamentosForaDeEscopo
 } = require('../../conteudo-secoes');
@@ -171,19 +171,20 @@ describe('metas de palavras', () => {
   // A FÓRMULA, com densidade explícita: estes casos continuam válidos quando
   // PALAVRAS_POR_MINUTO for ajustado como decisão de produto. O padrão em si é
   // fixado por um teste só, em tests/unit/orcamento-de-saida.test.js.
-  test('cresce com a duração e o nível, respeitando limites', () => {
-    const ppm = 30;
-    expect(estimarMetaPalavrasAula({ duracao: 60, nivel: 'intermediario', palavrasPorMinuto: ppm })).toBe(1800);
-    expect(estimarMetaPalavrasAula({ duracao: 60, nivel: 'basico', palavrasPorMinuto: ppm })).toBe(1620);
-    expect(estimarMetaPalavrasAula({ duracao: 60, nivel: 'avançado', palavrasPorMinuto: ppm })).toBe(2070);
-    expect(estimarMetaPalavrasAula({ duracao: 5, palavrasPorMinuto: ppm })).toBe(800);     // piso
-    expect(estimarMetaPalavrasAula({ duracao: 600, palavrasPorMinuto: ppm })).toBe(6000);  // teto
-    expect(estimarMetaPalavrasAula({ palavrasPorMinuto: ppm })).toBe(1800);                // padrão 60 min
+  test('varia com o nível, respeitando teto e piso', () => {
+    const max = 2000;
+    expect(metaPorObjetivo({ nivel: 'intermediario', maxPorObjetivo: max })).toBe(2000);
+    expect(metaPorObjetivo({ nivel: 'basico', maxPorObjetivo: max })).toBe(1800);
+    expect(metaPorObjetivo({ nivel: 'avançado', maxPorObjetivo: max })).toBe(2000); // teto: o fator só reduz
+    expect(metaPorObjetivo({ maxPorObjetivo: 300 })).toBe(800);                     // piso
   });
 
-  test('distribui pelas seções com a síntese pesando metade', () => {
-    const metas = distribuirMetaPalavras(1000, [{ titulo: 'A seção' }, { titulo: 'B seção' }, { titulo: 'Síntese' }]);
-    expect(metas).toEqual([400, 400, 200]);
+  test('aplica o peso do tipo: síntese e sinótico pesam metade', () => {
+    const metas = metasPorSecao(1000, [
+      { titulo: 'A seção' }, { titulo: 'B seção' },
+      { titulo: 'Quadro Sinótico', tipo: 'sinótico' }, { titulo: 'Síntese' }
+    ]);
+    expect(metas).toEqual([1000, 1000, 500, 500]);
   });
 });
 

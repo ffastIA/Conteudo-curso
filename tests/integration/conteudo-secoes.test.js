@@ -45,14 +45,14 @@ beforeAll(() => {
   // As fixtures deste arquivo (SEC1/SEC2/SEC3) são textos curtos, escritos para
   // uma meta de ~720 palavras por seção. O que está sob teste é o MECANISMO da
   // geração por seções — roteiro, ordem, continuação, estado —, não o tamanho
-  // escolhido para o produto. Fixar a densidade aqui mantém estes testes
-  // estáveis quando PALAVRAS_POR_MINUTO for ajustado.
-  process.env.PALAVRAS_POR_MINUTO = '30';
+  // escolhido para o produto. Fixar o teto aqui mantém estes testes estáveis
+  // quando PALAVRAS_MAX_POR_OBJETIVO for ajustado.
+  process.env.PALAVRAS_MAX_POR_OBJETIVO = '720';
 });
 
 afterAll(() => {
   delete process.env.CONTEUDO_MODO;  // volta ao padrão da suíte, que agora é `secoes`
-  delete process.env.PALAVRAS_POR_MINUTO;
+  delete process.env.PALAVRAS_MAX_POR_OBJETIVO;
   jest.restoreAllMocks();
 });
 
@@ -115,10 +115,10 @@ describe('geração por seções (duas passadas)', () => {
     // intermediário a aula mira 1.800 palavras, repartidas 720/720/360 — a
     // síntese pesa metade. Os orçamentos acompanham: 1620/1620/810.
     const conteudoSecoes = require('../../conteudo-secoes');
-    const metasEsperadas = conteudoSecoes.distribuirMetaPalavras(
-      // Mesma densidade que o beforeAll fixou — sem ela, este cálculo usaria o
+    const metasEsperadas = conteudoSecoes.metasPorSecao(
+      // Mesmo teto que o beforeAll fixou — sem ele, este cálculo usaria o
       // padrão do módulo e divergiria do que o servidor aplicou.
-      conteudoSecoes.estimarMetaPalavrasAula({ duracao: 60, nivel: 'intermediario', palavrasPorMinuto: 30 }),
+      conteudoSecoes.metaPorObjetivo({ nivel: 'intermediario', maxPorObjetivo: 720 }),
       [{ titulo: 'Variáveis em JavaScript' }, { titulo: 'Funções em JavaScript' }, { titulo: 'Síntese' }]
     );
     c.slice(1).forEach((secao, k) => {

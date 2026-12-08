@@ -13,21 +13,28 @@
 
 const MAX_SECOES = 12;
 const FATOR_MINIMO = 0.8; // abaixo de 80% da meta a seção é considerada curta
-const PESO_SINTESE = 0.5; // a síntese é mais curta que as seções de objetivo
 
-// ── Tamanho da aula e orçamento de saída ─────────────────────────────────────
-// Eram literais soltos dentro de estimarMetaPalavrasAula. Nomeados aqui porque
-// META_PALAVRAS_MAX sustenta a garantia de que nenhum pedido excede o teto do
-// modelo, e um número invisível não pode sustentar garantia nenhuma.
-const META_PALAVRAS_MAX = 6000;   // teto pedagógico da aula
+// Seções que consolidam em vez de ensinar conteúdo novo pedem menos texto que
+// uma seção de objetivo. O sinótico é revisão da aula anterior; a síntese
+// fecha a atual.
+const PESO_SINTESE = 0.5;
+const PESO_SINOTICO = 0.5;
+
+// ── Tamanho do material e orçamento de saída ─────────────────────────────────
+// Constantes nomeadas, e não literais soltos numa expressão, porque
+// PALAVRAS_MAX_POR_OBJETIVO sustenta a garantia de que nenhum pedido excede o
+// teto do modelo — e um número invisível não pode sustentar garantia nenhuma.
+//
+// O tamanho do material é dimensionado POR OBJETIVO DE APRENDIZAGEM, não pela
+// duração da aula. O roteiro cria uma seção por objetivo, então é o objetivo —
+// não o relógio — que determina quanto material é preciso.
+//
+// Substituiu PALAVRAS_POR_MINUTO em 2026-12-08. O modelo anterior derivava o
+// tamanho de `minutos × densidade` e repartia esse total entre as seções, o que
+// produzia o efeito perverso de a aula MAIS ambiciosa sair MAIS rasa em cada
+// ponto: 60 min com 2 objetivos dava 900 por objetivo; com 5 objetivos, 360.
+const PALAVRAS_MAX_POR_OBJETIVO = 6000;
 const META_PALAVRAS_MIN = 800;
-
-// 100 palavras por minuto faz uma aula de 60 min mirar exatamente o teto de
-// 6.000 — escolha do dono do produto em 2026-12-08, para material de apoio mais
-// denso. Consequência a conhecer: acima de 60 min toda aula bate no teto, então
-// a duração deixa de diferenciar o tamanho. Abaixo disso ainda diferencia
-// (30 min = 3.000). Era 30, que dava 1.800 numa aula de 60 min.
-const PALAVRAS_POR_MINUTO = 100;
 
 /**
  * Multiplicadores da meta por nível do curso: material básico é mais enxuto,
@@ -173,41 +180,40 @@ function parseRoteiroAula(resposta, { primeiraAula = false } = {}) {
 }
 
 /**
- * Calcula a meta total de palavras de uma aula: `palavrasPorMinuto` × minutos,
- * ajustada pelo nível (básico ×0,9; avançado ×1,15) e limitada a
- * [`META_PALAVRAS_MIN`, `META_PALAVRAS_MAX`].
+ * Meta de palavras de UM objetivo de aprendizagem, ajustada pelo nível do curso
+ * (básico ×0,9; avançado ×1,15) e limitada a [`META_PALAVRAS_MIN`, `maxPorObjetivo`].
+ *
+ * **A duração da aula não entra na conta.** O roteiro cria uma seção por
+ * objetivo, então é o objetivo que determina quanto material é preciso; o
+ * relógio determina o ritmo da exposição, não o volume do apoio ao instrutor.
  *
  * Os limites são parâmetros, não constantes fixas: quem chama (o `server.js`)
  * pode baixá-los a partir do ambiente **e do que cabe no orçamento de saída**.
  * Este módulo não lê `process.env` — ver o `@module` no topo.
- * @param {Object} [aula]
- * @param {number} [aula.duracao=60] - Duração da aula em minutos.
- * @param {string} [aula.nivel] - Nível do curso.
- * @param {number} [aula.metaMax=6000] - Teto de palavras por aula.
- * @param {number} [aula.metaMin=800] - Piso de palavras por aula.
- * @param {number} [aula.palavrasPorMinuto=30] - Densidade de texto por minuto de aula.
- * @param {{basico: (number|undefined), avancado: (number|undefined), padrao: (number|undefined)}} [aula.fatoresNivel]
+ * @param {Object} [opcoes]
+ * @param {string} [opcoes.nivel] - Nível do curso.
+ * @param {number} [opcoes.maxPorObjetivo=6000] - Teto de palavras por objetivo.
+ * @param {number} [opcoes.metaMin=800] - Piso de palavras por objetivo.
+ * @param {{basico: (number|undefined), avancado: (number|undefined), padrao: (number|undefined)}} [opcoes.fatoresNivel]
  *   Multiplicadores por nível; o que vier é mesclado sobre os padrões.
  * @returns {number}
  * @example
- * estimarMetaPalavrasAula({ duracao: 60, nivel: 'intermediario' });         // => 6000 (no teto)
- * estimarMetaPalavrasAula({ duracao: 30, nivel: 'intermediario' });         // => 3000
- * estimarMetaPalavrasAula({ duracao: 300, nivel: 'medio', metaMax: 4000 }); // => 4000
+ * metaPorObjetivo({ nivel: 'intermediario' });                    // => 6000
+ * metaPorObjetivo({ nivel: 'basico' });                           // => 5400
+ * metaPorObjetivo({ nivel: 'medio', maxPorObjetivo: 1200 });      // => 1200
  */
-function estimarMetaPalavrasAula({
-  duracao, nivel,
-  metaMax = META_PALAVRAS_MAX,
+function metaPorObjetivo({
+  nivel,
+  maxPorObjetivo = PALAVRAS_MAX_POR_OBJETIVO,
   metaMin = META_PALAVRAS_MIN,
-  palavrasPorMinuto = PALAVRAS_POR_MINUTO,
   fatoresNivel = FATORES_NIVEL
 } = {}) {
-  const minutos = Number(duracao) > 0 ? Number(duracao) : 60;
   const n = norm(nivel);
   const f = { ...FATORES_NIVEL, ...fatoresNivel };
   const fator = n.startsWith('basic') || n.startsWith('inic') ? f.basico
     : n.startsWith('avanc') ? f.avancado
       : f.padrao;
-  return Math.max(metaMin, Math.min(metaMax, Math.round(minutos * palavrasPorMinuto * fator)));
+  return Math.max(metaMin, Math.min(maxPorObjetivo, Math.round(maxPorObjetivo * fator)));
 }
 
 /**
@@ -270,15 +276,27 @@ function cabeNoTeto(metaPalavras, teto = TETO_SAIDA_PADRAO, { fator = TOKENS_POR
 }
 
 /**
- * Distribui a meta total de palavras entre as seções; a síntese pesa metade das demais.
- * @param {number} total - Meta total da aula.
- * @param {Array<{titulo: string}>} secoes - Seções do roteiro.
+ * Meta de palavras de cada seção, aplicando o peso do tipo sobre a meta de um
+ * objetivo: seção de conteúdo pesa 1; síntese e quadro sinótico pesam metade,
+ * porque consolidam em vez de ensinar conteúdo novo.
+ *
+ * **Não reparte um total** — é o oposto do modelo anterior
+ * (`distribuirMetaPalavras`), em que a aula tinha um bolo fixo e cada seção
+ * recebia uma fatia. Repartir fazia a aula mais ambiciosa sair mais rasa em
+ * cada ponto; aqui o total da aula é consequência de quantos objetivos ela tem.
+ * @param {number} metaObjetivo - Meta de um objetivo, de {@link metaPorObjetivo}.
+ * @param {Array<{titulo: string, tipo: (string|undefined)}>} secoes - Seções do roteiro.
  * @returns {number[]} Meta de cada seção, na mesma ordem.
+ * @example
+ * metasPorSecao(6000, [{ titulo: 'A' }, { titulo: 'B' }, { titulo: 'Síntese' }]);
+ * // => [6000, 6000, 3000]  (total da aula: 15.000)
  */
-function distribuirMetaPalavras(total, secoes) {
-  const pesos = secoes.map(s => (ehSintese(s.titulo) ? PESO_SINTESE : 1));
-  const soma = pesos.reduce((a, b) => a + b, 0) || 1;
-  return secoes.map((s, i) => Math.round((total * pesos[i]) / soma));
+function metasPorSecao(metaObjetivo, secoes) {
+  const peso = (s) => {
+    const tipo = tipoDaSecao(s);
+    return tipo === 'sintese' ? PESO_SINTESE : tipo === 'sinótico' ? PESO_SINOTICO : 1;
+  };
+  return (secoes || []).map(s => Math.round(metaObjetivo * peso(s)));
 }
 
 /**
@@ -443,10 +461,11 @@ function limparFechamentosForaDeEscopo(secoes, { ultimaAula = false } = {}) {
 }
 
 module.exports = {
-  contarPalavras, parseRoteiroAula, estimarMetaPalavrasAula, distribuirMetaPalavras,
+  contarPalavras, parseRoteiroAula, metaPorObjetivo, metasPorSecao,
   verificarCompletude, caudaAberta, blocoDeCodigoAberto, ehSintese, ehMesmoTitulo,
   tipoDaSecao, limparFechamentosForaDeEscopo, FATOR_MINIMO,
   orcamentoDeSaida, palavrasQueCabem, cabeNoTeto,
-  META_PALAVRAS_MAX, META_PALAVRAS_MIN, PALAVRAS_POR_MINUTO, FATORES_NIVEL,
+  PALAVRAS_MAX_POR_OBJETIVO, META_PALAVRAS_MIN, FATORES_NIVEL,
+  PESO_SINTESE, PESO_SINOTICO,
   TOKENS_POR_PALAVRA, MARGEM_ORCAMENTO, TETO_SAIDA_PADRAO
 };
