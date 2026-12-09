@@ -7,7 +7,14 @@ código §8, gaps priorizados §9, non-goals §10).
 ## Comandos
 - `npm test` — suíte Jest (deve ficar verde antes e depois de qualquer mudança)
 - `npm run test:coverage` — cobertura com gate de 70% de linhas
-- `node server.js` — sobe em http://localhost:3000 (requer `.env`, ver `.env.example`)
+- `node server.js` — sobe em http://localhost:3000 (requer `.env`, ver `.env.example`).
+  **Nunca gere curso com `node --watch server.js`**: o `--watch` reinicia o
+  processo a cada toque em `server.js` ou em qualquer módulo que ele `require`,
+  inclusive um toque do OneDrive sincronizando a pasta. No meio de uma geração
+  isso mata a sessão (que vive só em memória) e derruba o SSE com "Erro de
+  conexão com o servidor". No Windows o filho morre sem sinal e sem evento
+  `exit`: não escreve nada em `falhas.log`, então a queda parece um crash sem
+  rastro. Para desenvolver com recarga, pare antes de iniciar uma etapa geradora.
 - `npm run lint:docs` — confere os comentários JSDoc (deve terminar sem avisos)
 - `npm run docs` — regenera o catálogo de prompts e o site da documentação
   (`docs/api`, ou a pasta que `DOCS_API_DIR` indicar — útil quando o repositório

@@ -478,6 +478,15 @@ passa a ser um ciclo supervisionado pelo revisor humano:
 ### Sessão (in-memory)
 - Identificada por cookie HttpOnly `sessionId` (`SameSite=Lax`)
 - **Perdida ao reiniciar o servidor** (Gap G04) e descartada após 12 h sem uso
+- **Por isso, nunca rode uma geração sob `node --watch server.js`.** O `--watch`
+  reinicia o processo a cada alteração em `server.js` ou em qualquer módulo
+  `require`d — e "alteração" inclui o OneDrive reescrevendo o arquivo ao
+  sincronizar a pasta, sem que ninguém tenha editado nada. O efeito é
+  indistinguível de uma queda: a sessão some, o SSE fecha com "Erro de conexão
+  com o servidor" e, no Windows, o processo filho é encerrado sem sinal e sem
+  evento `exit` — não dá tempo de escrever em `falhas.log`. Um `falhas.log`
+  vazio depois de uma "queda" é, portanto, informação: o processo foi morto de
+  fora, não morreu sozinho
 - `readMemory(sess, nome)` lê `.txt` do disco para restaurar etapas em sessões novas
 - **Nenhuma etapa geradora roda com a sessão vazia**: `barrarSemProjeto` (SSE) e
   `barrarSemProjetoJson` recusam antes de chamar o modelo, com `semProjeto: true`
