@@ -99,8 +99,10 @@
 - [x] 8.3 Teste do rótulo por origem e do alerta
 
 ## 9. Estimativa e documentação
-- [ ] 9.1 A estimativa das Etapas 2 e 2.5 reflete a chamada de economia e as
-  consultas extra dos objetivos — **em aberto, escopo além desta change**:
+- [x] 9.1 A estimativa das Etapas 2 e 2.5 reflete a chamada de economia e as
+  consultas extra dos objetivos — **resolvido por delegação**: virou a change
+  `estimativa-das-etapas-2-e-2-5`, criada em 09/12/2026 por decisão do usuário.
+  O diagnóstico que levou a isso fica registrado aqui:
   `GET /api/estimativa` só calcula `unidades` para `pesquisa-modulos`, `conteudo`
   e `revisao`. A Etapa 2 não tem perfil em `custo.PERFIS`, e os perfis
   `curadoria-extracao`/`curadoria-consolidacao` existem mas nenhuma rota os
