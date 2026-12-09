@@ -348,15 +348,20 @@ function mostrarCustoEtapa(panel, msg) {
  * @param {function(): void} [opcoes.onRetomar] - Reexecuta a etapa depois de o usuário
  *   decidir sobre uma pausa de orçamento ou um disparo do disjuntor. Sem ele, a etapa
  *   precisa ser acionada de novo manualmente.
- * @param {function(): void} [opcoes.aoReconectar] - Refaz a chamada depois de uma queda
- *   de conexão. Só as etapas que o servidor sabe retomar devem passar isto; sem ele, a
- *   queda vira erro definitivo, como antes.
+ * @param {function(number): void} [opcoes.aoReconectar] - Refaz a chamada depois de uma
+ *   queda de conexão, recebendo o número da tentativa. Sem ele, a queda vira erro
+ *   definitivo. Passar isto não exige que o servidor retome de onde parou: basta que
+ *   repetir a chamada seja seguro (a prévia, por exemplo, refaz a aula inteira).
+ * @param {string} [opcoes.dicaReconexaoEsgotada] - O que dizer quando as tentativas
+ *   acabam. O padrão aponta para "↻ Retomar geração", que só existe na Etapa 5.
  * @param {number} [opcoes.tentativaAtual=0] - Quedas consecutivas já ocorridas, propagado
  *   pela própria reconexão. Zera ao primeiro evento recebido, para que uma geração longa
  *   com quedas espaçadas não esgote o teto.
  * @returns {EventSource}
  */
-function streamSSE(url, { logPanel, resultEl, onSite, onDone, onError, onDivergencia, onRetomar, aoReconectar, tentativaAtual = 0 }) {
+function streamSSE(url, { logPanel, resultEl, onSite, onDone, onError, onDivergencia, onRetomar, aoReconectar,
+  tentativaAtual = 0,
+  dicaReconexaoEsgotada = 'Confira se o servidor está no ar e use "↻ Retomar geração" para continuar de onde parou.' }) {
   const resultArea = document.getElementById(resultEl);
   resultArea.innerHTML = '';
   resultArea.classList.add('active');
@@ -471,7 +476,7 @@ function streamSSE(url, { logPanel, resultEl, onSite, onDone, onError, onDiverge
 
     if (!aoReconectar || quedas >= MAX_RECONEXOES) {
       errLog(logPanel, aoReconectar
-        ? `Conexão perdida ${MAX_RECONEXOES} vezes seguidas. Confira se o servidor está no ar e use "↻ Retomar geração" para continuar de onde parou.`
+        ? `Conexão perdida ${MAX_RECONEXOES} vezes seguidas. ${dicaReconexaoEsgotada}`
         : 'Erro de conexão com o servidor.');
       if (onError) onError('Erro de conexão');
       return;
@@ -1494,12 +1499,18 @@ function precisaPreview() {
 }
 
 /**
- * Gera a prévia de uma aula para aprovação do instrutor antes da geração completa.
- * Antes, grava as orientações do instrutor no servidor (`POST /api/orientacoes`).
+ * Gera a prévia de uma aula para aprovação do instrutor. Antes, grava as orientações
+ * do instrutor no servidor (`POST /api/orientacoes`).
+ *
+ * Se a conexão cair, a prévia é refeita sozinha (até `MAX_RECONEXOES` quedas
+ * seguidas) — do início, porque nada dela é gravado no projeto.
  * @param {number} [aulaIdx=0] - Índice 0-based da aula usada na prévia.
+ * @param {Object} [opcoes]
+ * @param {number} [opcoes.tentativa=0] - Quedas consecutivas já ocorridas. Acima de
+ *   zero indica reconexão automática: o log continua e o orçamento não é reconfirmado.
  * @returns {Promise<void>}
  */
-async function executarPreview(aulaIdx = 0) {
+async function executarPreview(aulaIdx = 0, { tentativa = 0 } = {}) {
   try {
     await fetch('/api/orientacoes', {
       method: 'POST',
@@ -1509,16 +1520,28 @@ async function executarPreview(aulaIdx = 0) {
   } catch { /* falha silenciosa — preview tenta mesmo assim */ }
   document.getElementById('previewCard').style.display = '';
   document.getElementById('previewAcoes').style.display = 'none';
-  document.getElementById('resultPreview').innerHTML = '';
   document.getElementById('btnConteudo').disabled = true;
-  if (!(await confirmarEstimativa('conteudo'))) {
-    document.getElementById('btnConteudo').disabled = false;
-    return;
+  // Reconexão não repete a confirmação de orçamento: o usuário já autorizou esta
+  // prévia, e perguntar de novo a cada queda transformaria a retomada em entrevista.
+  if (!tentativa) {
+    document.getElementById('resultPreview').innerHTML = '';
+    if (!(await confirmarEstimativa('conteudo'))) {
+      document.getElementById('btnConteudo').disabled = false;
+      return;
+    }
   }
-  const logPanel = initLog('logPreview');
+  const logPanel = tentativa ? document.getElementById('logPreview') : initLog('logPreview');
+  if (tentativa) addLog(logPanel, '↻ Reconectando ao servidor — a prévia recomeça do início (ela não grava nada para retomar).');
   streamSSE(`/api/conteudo?preview=1&aulaIdx=${aulaIdx}`, {
     logPanel,
     resultEl: 'resultPreview',
+    tentativaAtual: tentativa,
+    // A prévia não persiste nada: reconectar refaz a mesma aula do zero. Vale a
+    // pena mesmo assim — uma queda de conexão (um restart do servidor, por
+    // exemplo) matava a etapa inteira e obrigava a reabrir o modal e escolher a
+    // aula de novo. Servidor fora do ar falha sem custo: não há chamada ao modelo.
+    aoReconectar: (n) => executarPreview(aulaIdx, { tentativa: n }),
+    dicaReconexaoEsgotada: 'Confira se o servidor está no ar e peça a prévia de novo.',
     onRetomar: () => executarPreview(aulaIdx), // mesma aula: não reabre o modal de seleção
     onDone(_texto, msg) {
       document.getElementById('btnConteudo').disabled = false;

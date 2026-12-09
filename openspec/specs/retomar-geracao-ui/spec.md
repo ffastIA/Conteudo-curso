@@ -48,13 +48,25 @@ nova conexão receber o primeiro evento, de modo que uma geração longa com
 quedas espaçadas não esgote o teto.
 
 Esgotadas as tentativas, o cliente SHALL registrar erro com orientação, chamar
-`onError` e parar — SHALL NOT continuar tentando indefinidamente.
+`onError` e parar — SHALL NOT continuar tentando indefinidamente. A orientação
+SHALL ser a da etapa que abriu o stream: só a Etapa 5 tem "↻ Retomar geração"
+para oferecer.
+
+A reconexão SHALL valer também para a pré-visualização de aula, que refaz a
+mesma aula do início por não gravar nada no projeto. A reconexão SHALL NOT
+repetir a confirmação de orçamento nem limpar o log da etapa: o usuário já
+autorizou aquela execução.
 
 #### Scenario: Queda durante a geração é retomada sozinha
 - **WHEN** a conexão cai durante a Etapa 5 e ainda há tentativas disponíveis
 - **THEN** o log exibe aviso informando a espera e o número da tentativa
 - **AND** a chamada é refeita após a espera
 - **AND** o spinner da última linha de progresso é encerrado
+
+#### Scenario: Queda durante a pré-visualização é retomada sozinha
+- **WHEN** a conexão cai durante a pré-visualização de uma aula e ainda há tentativas
+- **THEN** a mesma aula é refeita do início, sem reabrir a escolha da aula-modelo
+- **AND** o orçamento não é reconfirmado e o log da prévia continua
 
 #### Scenario: Backoff cresce e satura
 - **WHEN** quedas consecutivas ocorrem

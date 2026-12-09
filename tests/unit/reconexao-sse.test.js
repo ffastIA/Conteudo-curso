@@ -83,3 +83,34 @@ describe('parametrosDaRetomada', () => {
     expect(parametrosDaRetomada()).toEqual({});
   });
 });
+
+describe('a pré-visualização também sobrevive a uma queda', () => {
+  // Uma queda de conexão (um restart do servidor no meio, por exemplo) matava a
+  // prévia inteira — "Erro de conexão com o servidor" — e obrigava a reabrir o
+  // modal e escolher a aula de novo. A geração de conteúdo já reconectava.
+  const PREVIA = FONTE.slice(
+    FONTE.indexOf('async function executarPreview('),
+    FONTE.indexOf('\n}', FONTE.indexOf('async function executarPreview('))
+  );
+
+  test('executarPreview passa aoReconectar, repetindo a MESMA aula', () => {
+    expect(PREVIA).toMatch(/aoReconectar:\s*\(n\)\s*=>\s*executarPreview\(aulaIdx,\s*\{\s*tentativa:\s*n\s*\}\)/);
+    expect(PREVIA).toMatch(/tentativaAtual:\s*tentativa/);
+  });
+
+  test('a reconexão não reconfirma o orçamento nem apaga o log', () => {
+    expect(PREVIA).toMatch(/if \(!tentativa\) \{[\s\S]*confirmarEstimativa\('conteudo'\)/);
+    expect(PREVIA).toMatch(/tentativa \? document\.getElementById\('logPreview'\) : initLog\('logPreview'\)/);
+  });
+
+  test('a dica de tentativas esgotadas não manda retomar o que a prévia não grava', () => {
+    expect(PREVIA).toMatch(/dicaReconexaoEsgotada: 'Confira se o servidor está no ar e peça a prévia de novo\.'/);
+    expect(PREVIA).not.toMatch(/Retomar geração/);
+  });
+
+  test('streamSSE usa a dica de quem chamou, com o padrão da Etapa 5', () => {
+    const assinatura = FONTE.slice(FONTE.indexOf('function streamSSE(url, {'), FONTE.indexOf('const resultArea'));
+    expect(assinatura).toMatch(/dicaReconexaoEsgotada = 'Confira se o servidor está no ar e use "↻ Retomar geração" para continuar de onde parou\.'/);
+    expect(FONTE).toMatch(/Conexão perdida \$\{MAX_RECONEXOES\} vezes seguidas\. \$\{dicaReconexaoEsgotada\}/);
+  });
+});
