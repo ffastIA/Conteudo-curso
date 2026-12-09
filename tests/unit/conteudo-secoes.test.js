@@ -317,6 +317,17 @@ describe('verificarCompletude', () => {
     expect(r.motivos.join(' ')).toMatch(/síntese não está no final/);
   });
 
+  // A síntese é reconhecida pelo TIPO, como no roteiro. O modelo pode batizá-la
+  // "Reflexão sobre a Aplicação no Cotidiano"; condenar a aula pelo nome da seção
+  // joga fora uma geração inteira que estava correta.
+  test('última seção tipada como síntese fecha a aula, qualquer que seja o título', () => {
+    const s = secoes();
+    s[2] = { titulo: 'Reflexão sobre a Aplicação no Cotidiano', tipo: 'sintese', texto: palavras(50), meta: 50 };
+    const r = verificarCompletude({ secoes: s });
+    expect(r.motivos.join(' ')).not.toMatch(/síntese não está no final/);
+    expect(r.estado).toBe('completa');
+  });
+
   test('modo de passada única: só truncamento, código e cauda abertos são avaliados', () => {
     expect(verificarCompletude({ texto: 'Texto curto e fechado.' }).estado).toBe('completa');
     expect(verificarCompletude({ texto: 'Texto cortado no meio de' }).estado).toBe('incompleta');

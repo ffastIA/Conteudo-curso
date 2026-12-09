@@ -600,8 +600,13 @@ function verificarCompletude({ texto, secoes = null, truncada = false }) {
       if (pedidos > 0 && contarExemplos(s.texto) < pedidos) semExemplos.push(s.titulo);
     }
     if (ausentes.length) motivos.push(`seções ausentes: ${ausentes.join(', ')}`);
+    // Pelo TIPO, não pelo título: `parseRoteiroAula` já garantiu que a última
+    // seção é a síntese usando `tipoDaSecao`, que aceita o `tipo` declarado pelo
+    // modelo qualquer que seja o nome. Conferir aqui pelo título fazia as duas
+    // verificações discordarem — uma aula inteira era reprovada porque o modelo
+    // chamou o fecho de "Reflexão sobre Aplicação no Cotidiano".
     const ultima = secoes[secoes.length - 1];
-    if (ultima && !ehSintese(ultima.titulo)) motivos.push('a síntese não está no final da aula');
+    if (ultima && tipoDaSecao(ultima) !== 'sintese') motivos.push('a síntese não está no final da aula');
   }
   const codigoAberto = blocoDeCodigoAberto(textoFinal);
   if (codigoAberto) motivos.push('bloco de código aberto no final');

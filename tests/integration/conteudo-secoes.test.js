@@ -428,6 +428,28 @@ Artefato.`;
   });
 });
 
+// O roteiro aceita a seção de fecho pelo `tipo` que o modelo declarou — e por
+// isso NÃO acrescenta uma síntese extra. A verificação precisa fazer a mesma
+// pergunta, senão a aula sai inteira e é reprovada pelo nome da própria seção.
+describe('síntese reconhecida pelo tipo, não pelo título', () => {
+  test('aula fecha completa com a seção de fecho batizada pelo modelo', async () => {
+    const ag = await sessaoComPlano();
+    const roteiro = JSON.stringify({ secoes: [
+      { titulo: 'Variáveis em JavaScript', objetivo: 'Declarar variáveis', tipo: 'teorica' },
+      { titulo: 'Funções em JavaScript', objetivo: 'Criar funções', tipo: 'pratica' },
+      { titulo: 'Reflexão sobre a Aplicação no Cotidiano', objetivo: 'Consolidar', tipo: 'sintese' }
+    ] });
+    OpenAI.__setResponses([roteiro, SEC1, SEC2, sec('Reflexão sobre a Aplicação no Cotidiano', 400)]);
+
+    const eventos = await sse(ag, '/api/conteudo');
+
+    expect(chamadas()).toHaveLength(4); // roteiro + 3 seções: nenhuma "Síntese" extra foi planejada
+    const done = eventos.find(e => e.type === 'done');
+    expect(done.estadoAulas['01'].estado).toBe('completa');
+    expect(eventos.some(e => e.type === 'warning' && /síntese não está no final/.test(e.text))).toBe(false);
+  });
+});
+
 describe('extractLessonBlock sem truncamento, por número do cabeçalho', () => {
   async function comPlano(textoPlano) {
     const ag = await sessaoComPlano();

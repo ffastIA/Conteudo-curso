@@ -49,11 +49,18 @@ Se após as continuações a aula continuar incompleta, o sistema SHALL marcá-l
 - **THEN** essas rotas respondem normalmente, porque são o que permite diagnosticar e retomar
 
 ### Requirement: Verificação mecânica de completude
-O sistema SHALL verificar, independentemente do modelo, se todas as seções planejadas estão presentes, se síntese e referências estão ao final, se não há bloco de código ou lista abertos e se a contagem de palavras atinge o mínimo da meta; abaixo do mínimo, uma passada de expansão SHALL refazer apenas as seções curtas. A seção que declarou exemplos e entregou menos SHALL entrar na mesma passada, e a aula SHALL ficar `curta` por isso — não `incompleta`, que é reservada a saída quebrada. O evento de progresso da expansão SHALL dizer por qual dos dois motivos a seção está sendo refeita, ou pelos dois.
+O sistema SHALL verificar, independentemente do modelo, se todas as seções planejadas estão presentes, se síntese e referências estão ao final, se não há bloco de código ou lista abertos e se a síntese ao final é reconhecida pelo TIPO da seção (e não pelo seu título,
+sob pena de as duas verificações discordarem) e se a contagem de palavras atinge
+o mínimo da meta; abaixo do mínimo, uma passada de expansão SHALL refazer apenas as seções curtas. A seção que declarou exemplos e entregou menos SHALL entrar na mesma passada, e a aula SHALL ficar `curta` por isso — não `incompleta`, que é reservada a saída quebrada. O evento de progresso da expansão SHALL dizer por qual dos dois motivos a seção está sendo refeita, ou pelos dois.
 
 #### Scenario: Seção ausente
 - **WHEN** uma seção planejada não aparece no texto
 - **THEN** a aula é marcada incompleta ou a seção é regenerada
+
+#### Scenario: Síntese com nome escolhido pelo modelo
+- **WHEN** a última seção é do tipo síntese mas tem título sem a palavra "síntese"
+- **THEN** a aula fecha normalmente, porque a posição da síntese é conferida pelo
+  tipo da seção — o mesmo critério que o roteiro usou para colocá-la no fim
 
 #### Scenario: Seção curta
 - **WHEN** uma seção tem menos palavras que o mínimo da meta
