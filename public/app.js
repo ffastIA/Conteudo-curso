@@ -1472,8 +1472,11 @@ function corpoDasOrientacoes() {
 }
 
 /**
- * Indica se a prévia da primeira aula precisa ser aprovada antes de gerar o conteúdo
- * (primeira geração, ou ajustes da Etapa 5 alterados desde a aprovação).
+ * Indica se a prévia aprovada **não representa** o que será gerado agora: nunca
+ * houve aprovação, ou os ajustes da Etapa 5 mudaram desde ela.
+ *
+ * Desde que "Gerar conteúdo de todas as aulas" passou a gerar direto, isto não
+ * bloqueia mais nada — vira uma linha de aviso no log da etapa.
  *
  * A escolha de exemplos entra na comparação pelo mesmo motivo das orientações:
  * mudar de 1 para 3 artefatos muda o material tanto quanto mudar o tom, e a
@@ -1567,6 +1570,14 @@ async function executarConteudo({ aulas = null, refazer = false, tentativa = 0 }
   // próprio aviso da queda, dando a impressão de que tudo recomeçou do zero.
   const logPanel = tentativa ? document.getElementById('logConteudo') : initLog('logConteudo');
   if (tentativa) addLog(logPanel, '↻ Reconectando ao servidor e retomando de onde parou...');
+  // A prévia deixou de ser obrigatória, mas quem mudou as orientações depois de
+  // aprová-la merece saber que o exemplo aprovado não representa mais o que vai
+  // ser gerado — aviso, não bloqueio.
+  else if (precisaPreview()) {
+    addLog(logPanel, state.previewAprovado
+      ? '💡 As orientações mudaram desde a prévia aprovada — o conteúdo seguirá as orientações atuais.'
+      : '💡 Gerando sem prévia aprovada. Use "Pré-visualizar Estilo das Aulas" se quiser conferir o estilo numa aula antes.');
+  }
   document.getElementById('btnConteudo').disabled = true;
 
   const query = aulas?.length ? `?aulas=${aulas.join(',')}` : (refazer ? '?refazer=1' : '');
@@ -1680,10 +1691,13 @@ document.getElementById('btnCancelarModalAula').addEventListener('click', () => 
 document.getElementById('btnPrevisualizar').addEventListener('click', () => {
   abrirModalSelecionarAula((idx) => executarPreview(idx));
 });
-document.getElementById('btnConteudo').addEventListener('click', () => {
-  if (precisaPreview()) abrirModalSelecionarAula((idx) => executarPreview(idx));
-  else executarConteudo();
-});
+// "Gerar conteúdo de todas as aulas" gera todas as aulas, em sequência, a partir
+// da primeira. Antes ele desviava para o modal de escolha da aula-modelo enquanto
+// nenhuma aula existisse: com qualquer falha no meio (um disparo do disjuntor,
+// por exemplo) nenhuma aula ficava pronta, e o botão devolvia ao mesmo modal —
+// um ciclo sem saída. A pré-visualização continua disponível no botão ao lado,
+// como escolha de quem quer conferir o estilo antes de gastar com o curso todo.
+document.getElementById('btnConteudo').addEventListener('click', () => executarConteudo());
 document.getElementById('btnConteudoRefazer').addEventListener('click', () => {
   if (confirm('Refazer o conteúdo de TODAS as aulas, inclusive as já completas?')) executarConteudo({ refazer: true });
 });

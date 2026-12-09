@@ -217,19 +217,22 @@ describe('alerta e pausa', () => {
 });
 
 describe('calibração da estimativa', () => {
+  // Estes casos medem o fator POR CHAMADA (o que escala a reserva de uma chamada).
+  // O fator por UNIDADE, que escala a estimativa de uma aula inteira, tem suíte
+  // própria em `calibracao-por-unidade.test.js`: os dois escopos não se misturam.
   test('o fator acompanha a razão real/estimado e fica entre 0,5× e 3×', () => {
     const G = novo({ env: { ORCAMENTO_MAX_USD: '100' } });
     const sess = sessao();
     for (let i = 0; i < 8; i++) chamar(G, sess, 'conteudo', CUSTO_BASE * 1.2);
-    const f = G.fatorCalibracao(sess, 'conteudo');
+    const f = G.fatorCalibracao(sess, 'conteudo', 'chamada');
     expect(f).toBeGreaterThan(1.1);
     expect(f).toBeLessThan(1.25);
     for (let i = 0; i < 30; i++) chamar(G, sess, 'conteudo', CUSTO_BASE * 10);
-    expect(G.fatorCalibracao(sess, 'conteudo')).toBe(3);
+    expect(G.fatorCalibracao(sess, 'conteudo', 'chamada')).toBe(3);
     const G2 = novo({ env: { ORCAMENTO_MAX_USD: '100' } });
     const s2 = sessao();
     for (let i = 0; i < 30; i++) chamar(G2, s2, 'conteudo', CUSTO_BASE * 0.01);
-    expect(G2.fatorCalibracao(s2, 'conteudo')).toBe(0.5);
+    expect(G2.fatorCalibracao(s2, 'conteudo', 'chamada')).toBe(0.5);
   });
 
   test('a reserva seguinte usa o fator calibrado', () => {
@@ -237,7 +240,7 @@ describe('calibração da estimativa', () => {
     const sess = sessao();
     for (let i = 0; i < 12; i++) chamar(G, sess, 'conteudo', CUSTO_BASE * 2);
     const r = G.antes(sess, 'conteudo', PARAMS);
-    expect(r.valor).toBeCloseTo(r.base * G.fatorCalibracao(sess, 'conteudo'), 8);
+    expect(r.valor).toBeCloseTo(r.base * G.fatorCalibracao(sess, 'conteudo', 'chamada'), 8);
     expect(r.valor).toBeGreaterThan(CUSTO_BASE * 1.7);
   });
 
@@ -508,7 +511,7 @@ describe('gatilhos do disjuntor', () => {
   test('custo: a aula que passa de 2× a estimativa interrompe na chamada seguinte', async () => {
     const G = novo();
     const sess = sessao();
-    await G.emUnidade(sess, { tipo: 'aula', numero: 5, estimativaUsd: 0.05 }, async () => {
+    await G.emUnidade(sess, { tipo: 'aula', numero: 5, estimativaBaseUsd: 0.05 }, async () => {
       chamar(G, sess, 'conteudo', 0.11);
       let erro;
       try { G.antes(sess, 'conteudo', PARAMS); } catch (e) { erro = e; }
@@ -522,7 +525,7 @@ describe('gatilhos do disjuntor', () => {
   test('custo: abaixo do fator não dispara; DISJUNTOR_FATOR_CUSTO muda o limite', async () => {
     const G = novo({ env: { DISJUNTOR_FATOR_CUSTO: '3' } });
     const sess = sessao();
-    await G.emUnidade(sess, { tipo: 'aula', numero: 1, estimativaUsd: 0.05 }, async () => {
+    await G.emUnidade(sess, { tipo: 'aula', numero: 1, estimativaBaseUsd: 0.05 }, async () => {
       chamar(G, sess, 'conteudo', 0.11);
       expect(() => G.antes(sess, 'conteudo', PARAMS)).not.toThrow();
     });
@@ -642,12 +645,12 @@ describe('gatilhos do disjuntor', () => {
     G.disparar(sess, 'custo', { unidade: 'aula 7', valores: {} });
     G.ajustar(sess, { decisao: 'continuar' });
 
-    await G.emUnidade(sess, { tipo: 'aula', numero: 7, estimativaUsd: 0.05 }, async () => {
+    await G.emUnidade(sess, { tipo: 'aula', numero: 7, estimativaBaseUsd: 0.05 }, async () => {
       chamar(G, sess, 'conteudo', 0.11); // muito acima de 2× a estimativa
       expect(() => G.antes(sess, 'conteudo', PARAMS)).not.toThrow();
     });
 
-    await G.emUnidade(sess, { tipo: 'aula', numero: 8, estimativaUsd: 0.05 }, async () => {
+    await G.emUnidade(sess, { tipo: 'aula', numero: 8, estimativaBaseUsd: 0.05 }, async () => {
       chamar(G, sess, 'conteudo', 0.11);
       let erro;
       try { G.antes(sess, 'conteudo', PARAMS); } catch (e) { erro = e; }

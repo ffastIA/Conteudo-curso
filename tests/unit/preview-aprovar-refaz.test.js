@@ -77,3 +77,40 @@ describe('trava de duplo clique do botão de aprovar a prévia', () => {
     expect(trecho).toContain("getElementById('btnAprovarPreview').disabled = false");
   });
 });
+
+describe('"Gerar conteúdo de todas as aulas" gera, não pergunta', () => {
+  /** Corpo do handler de clique de um botão, recortado de `app.js`. */
+  function handlerDe(botao) {
+    const ini = APP.indexOf(`document.getElementById('${botao}').addEventListener('click'`);
+    expect(ini).toBeGreaterThan(-1);
+    return APP.slice(ini, APP.indexOf('\n});', ini) + 4);
+  }
+
+  // Antes, o botão desviava para o modal de escolha da aula-modelo enquanto
+  // nenhuma aula existisse. Com uma falha no meio (um disparo do disjuntor)
+  // nenhuma aula ficava pronta e o botão devolvia ao mesmo modal: ciclo fechado.
+  test('o botão chama executarConteudo e não abre o modal de aula-modelo', () => {
+    const h = handlerDe('btnConteudo');
+    expect(h).toMatch(/executarConteudo\(\)/);
+    expect(h).not.toMatch(/abrirModalSelecionarAula/);
+    expect(h).not.toMatch(/precisaPreview/);
+  });
+
+  test('a pré-visualização continua sendo uma escolha, no botão próprio', () => {
+    expect(handlerDe('btnPrevisualizar')).toMatch(/abrirModalSelecionarAula/);
+  });
+
+  test('aprovar a prévia segue disparando a geração de todas as aulas', () => {
+    expect(handlerDe('btnAprovarPreview')).toMatch(/executarConteudo\(/);
+  });
+
+  // A prévia deixou de bloquear, mas quem mudou as orientações depois de aprovar
+  // precisa saber que o exemplo aprovado não representa mais o que será gerado.
+  test('a geração avisa no log quando a prévia aprovada não vale mais', () => {
+    const ini = APP.indexOf('async function executarConteudo(');
+    const corpo = APP.slice(ini, APP.indexOf('\n}', ini));
+    expect(corpo).toMatch(/precisaPreview\(\)/);
+    expect(corpo).toMatch(/orientações mudaram desde a prévia aprovada/);
+    expect(corpo).toMatch(/sem prévia aprovada/);
+  });
+});

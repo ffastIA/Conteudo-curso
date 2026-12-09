@@ -612,7 +612,13 @@ function tratarEventoOrcamento(msg, logPanel) {
     return () => decidirPausaOrcamento(msg, logPanel);
   }
   if (msg.type === 'disjuntor') {
-    warnLog(logPanel, 'Disjuntor acionado — a etapa foi interrompida para você decidir.');
+    // `pendente` é um disparo ANTERIOR que ninguém resolveu: a etapa nem chegou a
+    // rodar. Dizer "acionado" aqui fazia a unidade do disparo velho (ex.: "aula 2")
+    // aparecer no log de uma execução que estava em outra aula, como se tivesse
+    // disparado de novo.
+    warnLog(logPanel, msg.pendente
+      ? 'Esta etapa não começou: um disparo anterior do disjuntor ainda espera sua decisão.'
+      : 'Disjuntor acionado — a etapa foi interrompida para você decidir.');
     return () => decidirDisjuntor(msg, logPanel);
   }
   return null;

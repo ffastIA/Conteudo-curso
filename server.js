@@ -4646,7 +4646,13 @@ function guardarParcialAula(sess, numeroAula, texto) {
 }
 
 /**
- * Estimativa (esperada, calibrada) do custo de UMA aula de conteúdo, para o gatilho de custo do disjuntor.
+ * Estimativa do custo de UMA aula de conteúdo, **sem calibração** — é a base que
+ * `governanca.emUnidade` usa para medir o erro da estimativa e para o gatilho de
+ * custo do disjuntor (que aplica o fator por conta própria, uma vez só).
+ *
+ * Aplicar o fator aqui era aplicá-lo duas vezes em bases diferentes: o fator vinha
+ * da razão medida por CHAMADA e encolhia a estimativa da AULA inteira até o piso
+ * 0,5, fazendo o disjuntor disparar em toda aula por aritmética própria.
  * @param {Object} sess
  * @returns {number} US$.
  */
@@ -4655,8 +4661,7 @@ function estimativaDaAula(sess) {
     const modelo = governanca.modeloDoPapel(sess, 'redacao', skills.modeloConteudo());
     const est = custo.estimarEtapa('conteudo', {
       unidades: 1,
-      modelos: { pesquisa: governanca.modeloDoPapel(sess, 'pesquisa', skills.modeloPesquisa()), economia: modelo },
-      fator: governanca.fatorCalibracao(sess, 'conteudo')
+      modelos: { pesquisa: governanca.modeloDoPapel(sess, 'pesquisa', skills.modeloPesquisa()), economia: modelo }
     });
     return est?.custoUsd?.esperado || 0;
   } catch { return 0; }
@@ -5205,7 +5210,7 @@ app.get('/api/conteudo', async (req, res) => {
       let resultado = null;
       try {
         // A unidade de trabalho mede o custo real da aula contra a estimativa (gatilho de custo do disjuntor).
-        resultado = await governanca.emUnidade(sess, { tipo: 'aula', numero: i + 1, estimativaUsd: estimativaDaAula(sess) }, async () => {
+        resultado = await governanca.emUnidade(sess, { etapa: 'conteudo', tipo: 'aula', numero: i + 1, estimativaBaseUsd: estimativaDaAula(sess) }, async () => {
           let r = null;
           if (conteudoModo() === 'secoes') {
             r = await gerarAulaPorSecoes({ res: resAula, sess, client, ctxSkill, aula, metaPalavrasObjetivo, exemplos, preview });

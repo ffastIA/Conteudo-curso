@@ -26,7 +26,7 @@ Aplicação web que **automatiza a criação de material didático completo** pa
 | 2.5 | Curadoria de Temas | `GET /api/curadoria/extrair` (SSE), `GET /api/curadoria/consolidar` (SSE), `POST /api/curadoria/confirmar`, `GET /api/curadoria/pesquisa-complementar` (SSE) | ✅ Implementado |
 | 3 | Plano de ensino | `GET /api/plano-ensino` (SSE) — exige catálogo de temas aprovado | ✅ Implementado |
 | 4 | Plano de aulas | `GET /api/plano-aula` (SSE) | ✅ Implementado |
-| 5 | Conteúdo por aula | `GET /api/conteudo` (SSE), `POST /api/conteudo/preview/aprovar` (aprova a pré-visualização de uma aula antes da geração completa; grava `scr/preview_aprovado.txt`) | ✅ Implementado |
+| 5 | Conteúdo por aula | `GET /api/conteudo` (SSE), `POST /api/conteudo/preview/aprovar` (aprova a pré-visualização de uma aula; **opcional** — gerar todas as aulas não passa por ela, ver capability `aula-preview`; grava `scr/preview_aprovado.txt`) | ✅ Implementado |
 | 5★/6 | Revisão de qualidade + Aplicação de melhorias | `GET /api/revisao-qualidade` (SSE), `POST /api/aplicar-melhorias`, `GET /api/aplicar-melhorias/confirmar` (SSE) | ✅ Implementado |
 | 7 | Agente de Qualidade Pedagógica + PPC | `GET /api/qualidade` (SSE), `GET /api/ppc` (SSE) | ✅ Implementado |
 
@@ -364,6 +364,8 @@ relatorioQualidade    string        (Agente de Qualidade, Etapa 7)
 inputs                object        (inputs do usuário por etapa — topicos, limite, ajustesEnsino, observacoesAula)
 custoProjetoUsd       number        (custo acumulado do projeto; também em projeto.json)
 uso                   object        (governança de custo, espelho de scr/uso.json: gasto por dia/etapa/modelo, calibração da
+                                     estimativa POR ESCOPO — `chamada` escala a reserva de uma chamada, `unidade` escala a
+                                     estimativa de uma aula inteira, e um nunca é usado no lugar do outro (ver cost-estimation),
                                      estimativa, tetos ajustados, perfil, modelosEscolhidos (modelo por papel escolhido na tela), pausa, disjuntor e puladas; ver docs/governanca-de-custo.md)
 ultimoAcesso          number        (epoch ms — sessões inativas por mais de 12 h são descartadas)
 ```

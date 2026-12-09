@@ -403,7 +403,23 @@ function criarGovernanca({
 
   const liberar = (token) => { if (token) reservas.delete(token); };
 
-  const fatorDe = (uso, etapa) => limitar(Number(uso.calibracao?.[etapa]?.fator) || 1, FATOR_MIN, FATOR_MAX);
+  /**
+   * Fator de calibração de uma etapa, **só se tiver sido medido no escopo pedido**.
+   *
+   * Um fator medido por chamada não escala a estimativa de uma aula inteira, e
+   * vice-versa: fora do seu escopo ele vale 1 (sem informação é melhor que
+   * informação de outra base). Era o cruzamento dos dois que deflacionava a
+   * estimativa por aula até o piso e fazia o disjuntor disparar sozinho.
+   * @param {Object} uso - Estado de uso da sessão.
+   * @param {string} etapa
+   * @param {string} [escopo='chamada'] - `'chamada'` ou `'unidade'`.
+   * @returns {number} Fator entre `FATOR_MIN` e `FATOR_MAX`, ou 1.
+   */
+  function fatorDe(uso, etapa, escopo = 'chamada') {
+    const c = uso.calibracao?.[etapa];
+    if (!c || (c.escopo || 'chamada') !== escopo) return 1;
+    return limitar(Number(c.fator) || 1, FATOR_MIN, FATOR_MAX);
+  }
 
   // ── Pausa ───────────────────────────────────────────────────────────────────
   /**
@@ -483,11 +499,18 @@ function criarGovernanca({
    * @param {string} motivo
    * @param {?string} unidade
    * @param {Object} valores
+   * @param {Object} [opcoes]
+   * @param {boolean} [opcoes.pendente=false] - A etapa foi BARRADA por um disparo
+   *   anterior, em vez de disparar agora. Sem essa distinção, a tela repetia o
+   *   rótulo da unidade antiga ("aula 2") no log de uma execução que estava na
+   *   aula 1, e o disparo velho passava por novo.
    * @returns {string}
    */
-  function mensagemDisjuntor(motivo, unidade, valores) {
+  function mensagemDisjuntor(motivo, unidade, valores, { pendente = false } = {}) {
     const onde = unidade ? ` em ${unidade}` : '';
-    const fim = ' Decida na tela (aumentar o limite, trocar o perfil ou pular) e execute a etapa de novo.';
+    const fim = pendente
+      ? ' Esta etapa não começou: há um disparo ANTERIOR esperando sua decisão (aumentar o limite, trocar o perfil ou pular).'
+      : ' Decida na tela (aumentar o limite, trocar o perfil ou pular) e execute a etapa de novo.';
     switch (motivo) {
       case 'custo': return `Disjuntor: o custo${onde} (US$ ${Number(valores.custoUsd || 0).toFixed(4)}) passou de ${valores.fator}× a estimativa (US$ ${Number(valores.estimativaUsd || 0).toFixed(4)}).${fim}`;
       case 'erro_repetido': return `Disjuntor: o mesmo erro (${valores.codigo}) se repetiu ${valores.vezes} vezes seguidas${onde}.${fim}`;
@@ -501,18 +524,44 @@ function criarGovernanca({
   // ── Unidades de trabalho (aula/módulo) ──────────────────────────────────────
   /**
    * Executa `fn` como uma unidade de trabalho (aula ou módulo), acumulando o custo dela
-   * para o gatilho de custo do disjuntor.
+   * para o gatilho de custo do disjuntor e calibrando a estimativa ao final.
+   *
+   * `estimativaBaseUsd` é a estimativa **sem** calibração: é ela que serve de
+   * referência para medir o erro (custo real ÷ estimativa) no mesmo escopo em que
+   * a estimativa é usada. O fator é aplicado aqui, uma vez, para o disjuntor —
+   * quem chama não deve aplicá-lo de novo.
    * @param {Object} sess
    * @param {Object} [unidade]
+   * @param {string} [unidade.etapa='conteudo'] - Etapa a que a unidade pertence.
    * @param {string} [unidade.tipo='aula']
    * @param {?number} [unidade.numero=null]
-   * @param {number} [unidade.estimativaUsd=0] - Custo esperado da unidade.
+   * @param {number} [unidade.estimativaBaseUsd=0] - Custo esperado da unidade, sem calibração.
    * @param {function(): *} fn
-   * @returns {*} O retorno de `fn`.
+   * @returns {Promise<*>} O retorno de `fn`.
+   * @example
+   * await governanca.emUnidade(sess, { numero: 2, estimativaBaseUsd: 0.0186 }, () => gerarAula());
    */
-  function emUnidade(sess, { tipo = 'aula', numero = null, estimativaUsd = 0 } = {}, fn) {
-    const store = { tipo, numero, estimativaUsd, custo: 0, rotulo: numero !== null ? `${tipo} ${numero}` : tipo };
-    return unidadeAls.run(store, fn);
+  function emUnidade(sess, { etapa = 'conteudo', tipo = 'aula', numero = null, estimativaBaseUsd = 0 } = {}, fn) {
+    const base = Number(estimativaBaseUsd) || 0;
+    const store = {
+      etapa, tipo, numero, estimativaBaseUsd: base,
+      estimativaUsd: arred(base * fatorDe(usoDe(sess), etapa, 'unidade'), 6),
+      custo: 0, rotulo: numero !== null ? `${tipo} ${numero}` : tipo
+    };
+    return unidadeAls.run(store, async () => {
+      const resultado = await fn();
+      // Só o caminho de sucesso calibra: unidade interrompida (disjuntor, queda do
+      // cliente) tem custo parcial, e aprender com ele empurraria a estimativa para
+      // baixo justamente por causa da interrupção. Unidade liberada por decisão
+      // `continuar` também não ensina: ela é uma exceção pontual autorizada, e
+      // deixá-la subir o fator afrouxaria a proteção das demais — o oposto do que
+      // essa decisão promete.
+      if (base > 0 && store.custo > 0 && !unidadeLiberada(sess, store.rotulo)) {
+        calibrarEscopo(usoDe(sess), etapa, store.custo / base, 'unidade');
+        gravarUso(sess);
+      }
+      return resultado;
+    });
   }
 
   /**
@@ -620,8 +669,8 @@ function criarGovernanca({
   function bloqueioPendente(sess) {
     const uso = usoDe(sess);
     if (!uso.disjuntor || uso.disjuntor.resolvido) return null;
-    emitir({ type: 'disjuntor', motivo: uso.disjuntor.motivo, unidade: uso.disjuntor.unidade, valores: uso.disjuntor.valores, opcoes: ['aumentar-limite', 'trocar-perfil', 'pular'] });
-    const err = new Error(mensagemDisjuntor(uso.disjuntor.motivo, uso.disjuntor.unidade, uso.disjuntor.valores));
+    emitir({ type: 'disjuntor', motivo: uso.disjuntor.motivo, unidade: uso.disjuntor.unidade, valores: uso.disjuntor.valores, pendente: true, opcoes: ['aumentar-limite', 'trocar-perfil', 'pular'] });
+    const err = new Error(mensagemDisjuntor(uso.disjuntor.motivo, uso.disjuntor.unidade, uso.disjuntor.valores, { pendente: true }));
     err.code = 'DISJUNTOR_DISPARADO';
     err.detalhes = uso.disjuntor;
     return err;
@@ -679,14 +728,42 @@ function criarGovernanca({
       };
     }
     const real = custoUsd - tarifaUsd;
-    if (base > 0 && real > 0) {
-      const c = uso.calibracao[etapa] || { fator: 1, n: 0 };
-      c.fator = arred(limitar(c.fator * (1 - ALFA_CALIBRACAO) + (real / base) * ALFA_CALIBRACAO, FATOR_MIN, FATOR_MAX), 4);
-      c.n += 1;
-      uso.calibracao[etapa] = c;
-    }
     const unidade = unidadeAls.getStore();
     if (unidade) unidade.custo += custoUsd;
+    // Etapa dividida em unidades (aula) calibra no FIM da unidade, não aqui: o
+    // fator aprendido por chamada não serve para escalar a estimativa de uma
+    // unidade inteira, que soma várias chamadas. Misturar as duas bases foi o
+    // que prendeu `conteudo` no piso 0,5 — metade da estimativa por aula — e
+    // fez o disjuntor disparar em toda aula, por aritmética própria.
+    if (unidade) return;
+    if (base > 0 && real > 0) calibrarEscopo(uso, etapa, real / base, 'chamada');
+  }
+
+  /**
+   * Atualiza o fator de calibração de uma etapa com uma razão real/estimado.
+   *
+   * O `escopo` diz contra o que a razão foi medida — `'chamada'` (uma chamada ao
+   * modelo) ou `'unidade'` (uma aula inteira). Os dois não se misturam: ao mudar
+   * de escopo o fator **recomeça do neutro** (1), em vez de puxar a média de
+   * valores que mediam outra coisa. É isso que descarta, na primeira aula, o
+   * fator por chamada gravado no `uso.json` de projetos anteriores a esta
+   * separação — em um deles, `conteudo` estava preso no piso 0,5.
+   * @param {Object} uso - Estado de uso da sessão.
+   * @param {string} etapa
+   * @param {number} razao - Custo real dividido pelo estimado, no mesmo escopo.
+   * @param {string} escopo - `'chamada'` ou `'unidade'`.
+   * @returns {void}
+   * @example
+   * calibrarEscopo(uso, 'conteudo', 0.0193 / 0.0186, 'unidade'); // fator ≈ 1,04
+   */
+  function calibrarEscopo(uso, etapa, razao, escopo) {
+    if (!(razao > 0)) return;
+    const anterior = uso.calibracao[etapa];
+    const c = anterior && anterior.escopo === escopo ? anterior : { fator: 1, n: 0, escopo };
+    c.fator = arred(limitar(c.fator * (1 - ALFA_CALIBRACAO) + razao * ALFA_CALIBRACAO, FATOR_MIN, FATOR_MAX), 4);
+    c.n += 1;
+    c.escopo = escopo;
+    uso.calibracao[etapa] = c;
   }
 
   /**
@@ -1049,7 +1126,9 @@ function criarGovernanca({
     gatilhoContinuacoes, gatilhoSemGanho, gatilhoLimiteCiclos, bloqueioPendente, limitesDisjuntor, disparar,
     disjuntorPendente: (sess) => !!(usoDe(sess).disjuntor && !usoDe(sess).disjuntor.resolvido),
     // internos expostos para testes
-    fatorCalibracao: (sess, etapa) => fatorDe(usoDe(sess), etapa),
+    // `estimarEtapa` estima UNIDADES: o padrão aqui é o fator medido por unidade.
+    // Passe `'chamada'` para o fator que escala a reserva de UMA chamada.
+    fatorCalibracao: (sess, etapa, escopo = 'unidade') => fatorDe(usoDe(sess), etapa, escopo),
     _tetosDe: tetosDe, _reservas: reservas
   };
 }

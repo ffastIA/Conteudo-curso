@@ -5,8 +5,14 @@ Permitir ao usuário visualizar e aprovar um exemplo de aula gerado com os parâ
 
 ## Requirements
 
-### Requirement: Preview de aula antes da geração completa
-O sistema SHALL gerar uma pré-visualização da primeira aula via SSE antes de iniciar a geração de todas as aulas, quando nenhuma aula foi previamente gerada para o projeto.
+### Requirement: Preview de aula como escolha, não como porta
+O sistema SHALL oferecer a pré-visualização de uma aula via SSE em um comando próprio, e SHALL NOT exigi-la para gerar o conteúdo: "Gerar conteúdo de todas as aulas" SHALL iniciar a geração de todas as aulas em sequência, a partir da primeira, com as orientações atuais da Etapa 5.
+
+Exigi-la fechava um ciclo sem saída: com qualquer interrupção no meio (um disparo do disjuntor, por exemplo) nenhuma aula ficava pronta, e o botão de gerar devolvia ao modal de escolha da aula-modelo, indefinidamente. Quando a prévia aprovada não representa mais o que será gerado — nunca houve aprovação, ou as orientações mudaram desde ela — o sistema SHALL avisar no log da etapa, sem bloquear.
+
+#### Scenario: Gerar todas as aulas não pede aula-modelo
+- **WHEN** o usuário aciona "Gerar conteúdo de todas as aulas" sem nenhuma aula gerada e sem prévia aprovada
+- **THEN** a geração começa pela aula 1 e segue em sequência, e o log registra que está gerando sem prévia aprovada
 
 #### Scenario: Preview é gerado sem persistir arquivos
 - WHEN o cliente chama `GET /api/conteudo?preview=1`

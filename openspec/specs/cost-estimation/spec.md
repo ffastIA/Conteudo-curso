@@ -29,7 +29,7 @@ Quando algum teto de orçamento estiver definido (`ORCAMENTO_MAX_USD`, `ORCAMENT
 - **THEN** nenhuma trava é aplicada
 
 ### Requirement: Estimativa calibrada com o uso real
-O sistema SHALL calibrar a estimativa por etapa multiplicando-a por um fator igual à média móvel da razão entre o custo real e o estimado, atualizada a cada chamada acertada, guardada em `scr/uso.json` e limitada à faixa de 0,5× a 3×. A reserva de orçamento SHALL somar ao estimado calibrado uma margem de segurança configurável (`ORCAMENTO_MARGEM_PCT`, padrão 15). A estimativa prévia (`GET /api/estimativa`) SHALL usar o mesmo fator e SHALL continuar rotulada como estimativa e apresentada em faixa.
+O sistema SHALL calibrar a estimativa por etapa multiplicando-a por um fator igual à média móvel da razão entre o custo real e o estimado, guardada em `scr/uso.json` e limitada à faixa de 0,5× a 3×. O fator SHALL registrar o **escopo** em que foi medido e SHALL ser aplicado apenas nesse escopo: `chamada` (razão de uma chamada acertada, usada para escalar a reserva de uma chamada) ou `unidade` (razão do custo real de uma unidade de trabalho inteira sobre a estimativa dela, usada para escalar `estimarEtapa`). Fora do seu escopo o fator SHALL valer 1. Uma etapa dividida em unidades SHALL calibrar somente no fim de cada unidade concluída, e SHALL NOT calibrar por chamada; unidade interrompida ou liberada pela decisão `continuar` SHALL NOT calibrar. Ao mudar de escopo, o fator SHALL recomeçar do neutro, descartando o valor medido na outra base. A reserva de orçamento SHALL somar ao estimado calibrado uma margem de segurança configurável (`ORCAMENTO_MARGEM_PCT`, padrão 15). A estimativa prévia (`GET /api/estimativa`) SHALL usar o mesmo fator e SHALL continuar rotulada como estimativa e apresentada em faixa.
 
 #### Scenario: Fator ajustado pelo uso
 - **WHEN** as últimas chamadas de uma etapa custaram em média 20% a mais que o estimado
@@ -38,6 +38,14 @@ O sistema SHALL calibrar a estimativa por etapa multiplicando-a por um fator igu
 #### Scenario: Fator limitado
 - **WHEN** uma chamada atípica custa dez vezes o estimado
 - **THEN** o fator de calibração não passa de 3×
+
+#### Scenario: Fator medido por chamada não escala a estimativa de uma aula
+- **WHEN** `scr/uso.json` tem o fator de `conteudo` medido por chamada e uma aula é estimada
+- **THEN** a estimativa da aula usa fator 1, e não o fator por chamada
+
+#### Scenario: Aula concluída calibra pelo custo da aula
+- **WHEN** uma aula estimada em US$ 0,02 termina tendo custado US$ 0,03 em três chamadas
+- **THEN** o fator de `conteudo` é atualizado uma vez, com escopo `unidade`, pela razão 1,5×
 
 #### Scenario: Margem na reserva
 - **WHEN** a estimativa calibrada de uma chamada é US$ 0,10 e a margem é 15%
