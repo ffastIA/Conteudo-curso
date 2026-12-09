@@ -138,6 +138,43 @@ describe('validação de pasta de projeto', () => {
     const res = await request(app).post('/api/carregar-projeto').send({ pasta: d });
     expect(res.status).toBe(400);
   });
+  // O sistema cria `scr/` ao abrir uma pasta; sem este desconto ele recusava a
+  // pasta que ele mesmo sujou, e só restava apagar o `scr/` à mão.
+  test('pasta cujo único conteúdo é um scr/ vazio é aceita', () => {
+    const d = fs.mkdtempSync(path.join(raiz, 'scrvazio-'));
+    fs.mkdirSync(path.join(d, 'scr'));
+    expect(app.validarPastaProjeto(d).ok).toBe(true);
+  });
+  test('scr/ vazio mais outro arquivo continua recusada', () => {
+    const d = fs.mkdtempSync(path.join(raiz, 'scrmais-'));
+    fs.mkdirSync(path.join(d, 'scr'));
+    fs.writeFileSync(path.join(d, 'segredo.txt'), 'x');
+    expect(app.validarPastaProjeto(d).ok).toBe(false);
+  });
+  test('scr/ com arquivos e sem projeto.json continua recusada', () => {
+    const d = fs.mkdtempSync(path.join(raiz, 'scrcheio-'));
+    fs.mkdirSync(path.join(d, 'scr'));
+    fs.writeFileSync(path.join(d, 'scr', 'ementa.txt'), 'x');
+    const v = app.validarPastaProjeto(d);
+    expect(v.ok).toBe(false);
+    expect(v.erro).toMatch(/projeto\.json/);
+  });
+  test('/api/config aceita pasta com scr/ vazio e grava o projeto nela', async () => {
+    const d = fs.mkdtempSync(path.join(raiz, 'scrvazio2-'));
+    fs.mkdirSync(path.join(d, 'scr'));
+    const res = await request(app).post('/api/config').send({
+      nome: 'X', publico: 'p', carga: '2', duracao: '60', nivel: 'basico', objetivos: 'o',
+      modalidade: 'online', proporcaoTeoricoPratico: '40/60', pastaProjeto: d
+    });
+    expect(res.status).toBe(200);
+    expect(fs.existsSync(path.join(d, 'scr', 'projeto.json'))).toBe(true);
+  });
+  test('/api/carregar-projeto aceita pasta com scr/ vazio', async () => {
+    const d = fs.mkdtempSync(path.join(raiz, 'scrvazio3-'));
+    fs.mkdirSync(path.join(d, 'scr'));
+    const res = await request(app).post('/api/carregar-projeto').send({ pasta: d });
+    expect(res.status).toBe(200);
+  });
   test('/api/config recusa pasta arbitrária com 400', async () => {
     const d = fs.mkdtempSync(path.join(raiz, 'arb3-'));
     fs.writeFileSync(path.join(d, 'segredo.txt'), 'x');

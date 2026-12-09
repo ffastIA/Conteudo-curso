@@ -43,11 +43,19 @@ As rotas que alteram estado ou consomem crédito de API SHALL rejeitar com 403 r
 - **THEN** a resposta é 403
 
 ### Requirement: Pastas de projeto validadas
-`/api/carregar-projeto` e `pastaProjeto` SHALL aceitar apenas pasta vazia ou que contenha `scr/projeto.json`, e SHALL registrar no log o caminho aceito.
+`/api/carregar-projeto` e `pastaProjeto` SHALL aceitar apenas pasta vazia ou que contenha `scr/projeto.json`, e SHALL registrar no log o caminho aceito. Uma pasta cujo único conteúdo é um `scr/` **vazio** SHALL ser tratada como pasta vazia, e nenhuma operação de **leitura** SHALL criar `scr/` — é a leitura que sujava a pasta que a validação depois recusava.
 
 #### Scenario: Pasta arbitrária
 - **WHEN** o caminho aponta para uma pasta não vazia sem `scr/projeto.json`
 - **THEN** a resposta é 400 com mensagem clara
+
+#### Scenario: Pasta com apenas um `scr/` vazio
+- **WHEN** o caminho aponta para uma pasta cujo único conteúdo é um `scr/` vazio
+- **THEN** a pasta é aceita
+
+#### Scenario: Leitura de projeto em pasta vazia
+- **WHEN** `/api/carregar-projeto` aponta para uma pasta vazia
+- **THEN** a pasta continua vazia depois da requisição
 
 ### Requirement: Limites de upload e expiração de sessão
 O upload via `multer` SHALL ter limite de tamanho e tipo (`.docx`), e sessões inativas por mais de 12 horas SHALL ser removidas por limpeza periódica.

@@ -491,7 +491,12 @@ Etapa 1 — ver capability `project-folder`); `saídas/{curso-slug}/` só é
 usada como fallback para projetos legados criados antes dessa
 obrigatoriedade. Sem pasta **e** sem nome não há projeto: `courseRootDir`
 lança em vez de cair em `saídas/curso` (`slugify('') === 'curso'`), pasta
-anônima onde cursos de sessões diferentes se misturavam. Entregáveis (`.docx`) ficam na raiz; artefatos
+anônima onde cursos de sessões diferentes se misturavam. **Ler não cria pasta**:
+`scrPath(sess)`/`courseRootPath(sess)` apenas resolvem o caminho e são o que as
+leituras usam; `courseScrDir(sess)`/`courseRootDir(sess)` criam e são para quem
+grava. Até essa separação, abrir uma pasta vazia deixava lá um `scr/` órfão e a
+validação recusava a própria pasta por "não estar vazia" — por isso
+`validarPastaProjeto` também desconta um `scr/` vazio. Entregáveis (`.docx`) ficam na raiz; artefatos
 internos (`.txt`, `.json`) ficam em `{pastaProjeto}/scr/`:
 
 ```

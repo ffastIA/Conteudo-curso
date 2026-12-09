@@ -223,7 +223,11 @@ const disjuntorApi = custo.criarDisjuntor({
 // antes e acerto depois, perfis, papéis de modelo e gatilhos do disjuntor. Os eventos
 // SSE (alerta, pausa, perfil, disjuntor) só saem quando a resposta atual é um stream SSE.
 const governanca = orcamento.criarGovernanca({
-  courseScrDir: (sess) => (sess?.config?.nome || sess?.config?.pastaProjeto ? courseScrDir(sess) : null),
+  // `scrPath`, não `courseScrDir`: a governança consulta este caminho em toda
+  // operação de orçamento, inclusive leitura, e criar a pasta aí deixava um
+  // `scr/` órfão em pasta que o usuário só abriu. Quem grava (`gravarUso`) já
+  // faz o `mkdirSync` por conta própria.
+  courseScrDir: (sess) => (sess?.config?.nome || sess?.config?.pastaProjeto ? scrPath(sess) : null),
   emitir: (evento) => {
     const res = observabilidade.contexto()?.res;
     if (res && !res.writableEnded && String(res.getHeader('Content-Type') || '').includes('text/event-stream')) send(res, evento);
@@ -701,7 +705,7 @@ function escreverPesquisaMeta(sess, meta) {
  */
 function lerPesquisaMeta(sess) {
   try {
-    return JSON.parse(fs.readFileSync(path.join(courseScrDir(sess), 'pesquisa.json'), 'utf-8'));
+    return JSON.parse(fs.readFileSync(path.join(scrPath(sess), 'pesquisa.json'), 'utf-8'));
   } catch { /* ausente ou inválido — cai no legado */ }
   if (readMemory(sess, 'pesquisa')) {
     return { status: 'legado', fonte: 'legado', modelo: null, geradoEm: null, consultas: [], fontes: [], achados: [] };
@@ -1611,11 +1615,19 @@ function slugify(s) {
 }
 
 /**
- * Pasta raiz do projeto (`pastaProjeto`, ou `saídas/{slug}` em projetos legados), criada se não existir.
+ * Caminho da pasta raiz do projeto (`pastaProjeto`, ou `saídas/{slug}` em projetos
+ * legados), **sem criar nada** no disco.
+ *
+ * Esta é a versão para quem só lê. Criar pasta ao ler tem consequência: até esta
+ * separação, abrir uma pasta vazia deixava lá um `scr/` órfão, e a validação
+ * seguinte recusava a própria pasta por "não estar vazia" ({@link validarPastaProjeto}).
  * @param {Object} sess
  * @returns {string}
+ * @throws {Error} Com `semProjeto: true`, se a sessão não tem pasta nem nome.
+ * @example
+ * const arquivo = path.join(scrPath(sess), 'projeto.json'); // leitura: não cria
  */
-function courseRootDir(sess) {
+function courseRootPath(sess) {
   const pasta = String(sess.config?.pastaProjeto || '').trim();
   const nome = String(sess.config?.nome || '').trim();
   // Sem pasta E sem nome não existe projeto: o fallback antigo caía em
@@ -1627,18 +1639,38 @@ function courseRootDir(sess) {
     err.semProjeto = true;
     throw err;
   }
-  const dir = pasta || path.join(SAIDAS_ROOT, slugify(nome));
+  return pasta || path.join(SAIDAS_ROOT, slugify(nome));
+}
+
+/**
+ * Caminho da pasta `scr/` (artefatos internos `.txt`/`.json`), **sem criá-la**.
+ * Use em leitura; para gravar, use {@link courseScrDir}.
+ * @param {Object} sess
+ * @returns {string}
+ */
+function scrPath(sess) {
+  return path.join(courseRootPath(sess), 'scr');
+}
+
+/**
+ * Pasta raiz do projeto, criada se não existir. Use ao **gravar**.
+ * @param {Object} sess
+ * @returns {string}
+ */
+function courseRootDir(sess) {
+  const dir = courseRootPath(sess);
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
 
 /**
- * Pasta `scr/` do projeto (artefatos internos `.txt`/`.json`), criada se não existir.
+ * Pasta `scr/` do projeto, criada se não existir. Use ao **gravar**.
  * @param {Object} sess
  * @returns {string}
  */
 function courseScrDir(sess) {
-  const dir = path.join(courseRootDir(sess), 'scr');
+  const dir = scrPath(sess);
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
@@ -1741,7 +1773,7 @@ function escolherPastaWindows(pastaInicial = null) {
  */
 function readMemory(sess, baseName) {
   try {
-    return fs.readFileSync(path.join(courseScrDir(sess), `${baseName}.txt`), 'utf-8');
+    return fs.readFileSync(path.join(scrPath(sess), `${baseName}.txt`), 'utf-8');
   } catch {
     return '';
   }
@@ -1780,7 +1812,7 @@ function consolidarConteudoDasAulas(aulas = []) {
 function reconstruirAulasApartirDosArquivos(sess) {
   let arquivos;
   try {
-    arquivos = fs.readdirSync(courseScrDir(sess));
+    arquivos = fs.readdirSync(scrPath(sess));
   } catch {
     return [];
   }
@@ -1812,7 +1844,7 @@ function restoreConteudoPorAula(sess) {
 
   if (!sess.aulas?.length && sess.config?.nome) {
     try {
-      const p = JSON.parse(fs.readFileSync(path.join(courseScrDir(sess), 'projeto.json'), 'utf-8'));
+      const p = JSON.parse(fs.readFileSync(path.join(scrPath(sess), 'projeto.json'), 'utf-8'));
       if (p.aulas?.length) {
         sess.aulas = p.aulas;
         if (p.config) Object.assign(sess.config, p.config);
@@ -2272,7 +2304,7 @@ function acumulaTokenUsage(atual, usage, dia) {
  */
 function readTokenUsage(sess) {
   try {
-    return JSON.parse(fs.readFileSync(path.join(courseScrDir(sess), 'token_usage.json'), 'utf-8'));
+    return JSON.parse(fs.readFileSync(path.join(scrPath(sess), 'token_usage.json'), 'utf-8'));
   } catch {
     return null;
   }
@@ -2304,7 +2336,7 @@ function persistTokenUsage(sess, usage) {
  */
 function readScoreHistorico(sess) {
   try {
-    const dados = JSON.parse(fs.readFileSync(path.join(courseScrDir(sess), 'score_historico.json'), 'utf-8'));
+    const dados = JSON.parse(fs.readFileSync(path.join(scrPath(sess), 'score_historico.json'), 'utf-8'));
     return Array.isArray(dados?.ciclos) ? dados : { ciclos: [] };
   } catch {
     return { ciclos: [] };
@@ -2562,8 +2594,18 @@ app.get('/api/ppc', async (req, res) => {
 });
 
 /**
+ * A pasta tem um `scr/` sem nada dentro?
+ * @param {string} pasta - Raiz do projeto.
+ * @returns {boolean} `false` também quando `scr/` não existe ou não é legível.
+ */
+function scrVazio(pasta) {
+  try { return fs.readdirSync(path.join(pasta, 'scr')).length === 0; } catch { return false; }
+}
+
+/**
  * Pasta de projeto aceita: inexistente, vazia, já projeto (scr/projeto.json) ou
- * dentro de saídas/ (legado). Qualquer outra pasta com conteúdo é recusada.
+ * dentro de saídas/ (legado). Um `scr/` vazio não conta como conteúdo (foi o
+ * próprio sistema que o criou). Qualquer outra pasta com conteúdo é recusada.
  * @param {string} dir - Pasta escolhida pelo usuário.
  * @param {Object} [opcoes]
  * @param {string} [opcoes.anterior=''] - Pasta atual do projeto (troca permitida para ela mesma).
@@ -2582,7 +2624,13 @@ function validarPastaProjeto(dir, { anterior = '' } = {}) {
     if (fs.readdirSync(path.join(pasta, 'scr')).some(f => /^projeto\.json\.corrompido-.*\.bak$/.test(f))) return { ok: true, pasta };
   } catch { /* sem scr/ */ }
   if (pasta === SAIDAS_ROOT || pasta.startsWith(SAIDAS_ROOT + path.sep)) return { ok: true, pasta };
-  if (fs.readdirSync(pasta).length === 0) return { ok: true, pasta };
+  // Um `scr/` VAZIO não conta como conteúdo: quem o criou foi o próprio sistema,
+  // ao abrir a pasta. Sem este desconto, a pasta que o sistema sujou era recusada
+  // por ele mesmo ("não está vazia"), e só restava apagar o `scr/` à mão.
+  // `scr/` COM arquivos continua recusado: pasta com conteúdo desconhecido e sem
+  // `projeto.json` exige decisão de quem usa, não adivinhação nossa.
+  const restantes = fs.readdirSync(pasta).filter(f => !(f === 'scr' && scrVazio(pasta)));
+  if (restantes.length === 0) return { ok: true, pasta };
   return {
     ok: false, pasta,
     erro: 'A pasta não está vazia e não é um projeto existente (falta scr/projeto.json). Escolha uma pasta vazia ou a pasta de um projeto.'
@@ -2743,7 +2791,7 @@ app.get('/api/aulas', (req, res) => {
   // servidor), tenta recuperar de projeto.json e, se necessário, dos arquivos de conteúdo.
   if (!sess.aulas?.length && sess.config?.nome) {
     try {
-      const p = JSON.parse(fs.readFileSync(path.join(courseScrDir(sess), 'projeto.json'), 'utf-8'));
+      const p = JSON.parse(fs.readFileSync(path.join(scrPath(sess), 'projeto.json'), 'utf-8'));
       if (p.aulas?.length) {
         sess.aulas = p.aulas;
         if (p.config) Object.assign(sess.config, p.config);
@@ -3177,7 +3225,7 @@ app.get('/api/curadoria/extrair', async (req, res) => {
 app.get('/api/curadoria/consolidar', async (req, res) => {
   const sess = getSession(req, res);
   if (barrarSemProjeto(sess, res)) return;
-  const topicosPath = path.join(courseScrDir(sess), 'topicos_por_pesquisa.json');
+  const topicosPath = path.join(scrPath(sess), 'topicos_por_pesquisa.json');
   // task 3.1 — verificar arquivo de tópicos
   if (!fs.existsSync(topicosPath)) {
     return res.status(400).json({ error: 'Tópicos extraídos não encontrados. Execute a extração antes de consolidar.' });
@@ -3450,7 +3498,7 @@ app.get('/api/plano-ensino', async (req, res) => {
   if (barrarSemProjeto(sess, res)) return;
 
   // tasks 6.1-6.2: catálogo de temas obrigatório
-  const catalogoPath = path.join(courseScrDir(sess), 'catalogo_temas.json');
+  const catalogoPath = path.join(scrPath(sess), 'catalogo_temas.json');
   if (!fs.existsSync(catalogoPath)) {
     return res.status(400).json({ error: 'Catálogo de temas não encontrado. Execute a Curadoria de Temas (Etapa 2.5) antes de gerar o plano de ensino.' });
   }
@@ -3869,7 +3917,7 @@ const PESQUISA_MODULOS_PAUSA_MS = Number(process.env.PESQUISA_MODULOS_PAUSA_MS ?
  */
 function lerPesquisaModulos(sess) {
   try {
-    return JSON.parse(fs.readFileSync(path.join(courseScrDir(sess), 'pesquisa_modulos.json'), 'utf-8'));
+    return JSON.parse(fs.readFileSync(path.join(scrPath(sess), 'pesquisa_modulos.json'), 'utf-8'));
   } catch {
     return null;
   }
@@ -3926,7 +3974,7 @@ const exigePesquisaModulos = (sess) =>
 function lerAulasDoProjeto(sess) {
   if (sess.aulas?.length) return sess.aulas;
   try {
-    const p = JSON.parse(fs.readFileSync(path.join(courseScrDir(sess), 'projeto.json'), 'utf-8'));
+    const p = JSON.parse(fs.readFileSync(path.join(scrPath(sess), 'projeto.json'), 'utf-8'));
     return Array.isArray(p.aulas) ? p.aulas : [];
   } catch {
     return [];
@@ -4343,7 +4391,7 @@ function registrarRevisaoLog(sess, aulasLog, notasPorAula) {
 function notasAulasTexto(sess) {
   let notas = sess.notasAulas;
   if (!notas) {
-    try { notas = JSON.parse(fs.readFileSync(path.join(courseScrDir(sess), 'notas_aulas.json'), 'utf-8')); } catch { notas = null; }
+    try { notas = JSON.parse(fs.readFileSync(path.join(scrPath(sess), 'notas_aulas.json'), 'utf-8')); } catch { notas = null; }
   }
   if (!Array.isArray(notas) || !notas.length) return '';
   return notas.map(n => {
@@ -4926,7 +4974,7 @@ function estadoAulasAtual(sess) {
   let estados = sess?.estadoAulas;
   if (!estados && (sess?.config?.nome || sess?.config?.pastaProjeto)) {
     try {
-      estados = JSON.parse(fs.readFileSync(path.join(courseScrDir(sess), 'projeto.json'), 'utf-8')).estadoAulas;
+      estados = JSON.parse(fs.readFileSync(path.join(scrPath(sess), 'projeto.json'), 'utf-8')).estadoAulas;
     } catch { /* sem projeto.json: nenhuma aula marcada */ }
   }
   return estados || {};
@@ -5044,7 +5092,7 @@ app.get('/api/conteudo', async (req, res) => {
     // Restaura estadoAulas do projeto.json após restart do servidor (sessão em memória vazia).
     if (!preview && !refazer && (!sess.estadoAulas || !Object.keys(sess.estadoAulas).length) && sess.config?.nome) {
       try {
-        const proj = JSON.parse(fs.readFileSync(path.join(courseScrDir(sess), 'projeto.json'), 'utf-8'));
+        const proj = JSON.parse(fs.readFileSync(path.join(scrPath(sess), 'projeto.json'), 'utf-8'));
         if (proj.estadoAulas) sess.estadoAulas = proj.estadoAulas;
       } catch {}
     }
@@ -5513,7 +5561,7 @@ app.post('/api/carregar-projeto', (req, res) => {
 
   // tasks 8.1-8.3: catalogo_temas.json (Etapa 2.5); ausente = null, sem erro.
   try {
-    const catalogoPath = path.join(courseScrDir(sess), 'catalogo_temas.json');
+    const catalogoPath = path.join(scrPath(sess), 'catalogo_temas.json');
     if (fs.existsSync(catalogoPath)) {
       sess.catalogoTemas = JSON.parse(fs.readFileSync(catalogoPath, 'utf-8'));
     } else {
@@ -6066,7 +6114,7 @@ app.post('/api/aplicar-melhorias', upload.single('arquivo'), async (req, res) =>
     const novasObsText = juntarObs(observacoesPorAula);
     if (novasObsText.length > 50) {
       try {
-        const obsAnteriorPath = path.join(courseScrDir(sess), 'observacoes_pendentes.json');
+        const obsAnteriorPath = path.join(scrPath(sess), 'observacoes_pendentes.json');
         if (fs.existsSync(obsAnteriorPath)) {
           const obsAnteriores = JSON.parse(fs.readFileSync(obsAnteriorPath, 'utf-8'));
           const obsAntText = juntarObs(obsAnteriores.aulas || []);
@@ -6523,7 +6571,7 @@ app.get('/api/aplicar-melhorias/confirmar', async (req, res) => {
     try {
       let fontePlano = 'ia';
       try {
-        const p = JSON.parse(fs.readFileSync(path.join(courseScrDir(sess), 'projeto.json'), 'utf-8'));
+        const p = JSON.parse(fs.readFileSync(path.join(scrPath(sess), 'projeto.json'), 'utf-8'));
         fontePlano = p.stages?.['plano_de_aula']?.fonte || 'ia';
       } catch { /* sem projeto.json — trata como ia */ }
 
@@ -7072,6 +7120,9 @@ module.exports.hostDeBind = hostDeBind;
 module.exports.buildDocx = buildDocx;
 module.exports.limparSessoesInativas = limparSessoesInativas;
 module.exports.validarPastaProjeto = validarPastaProjeto;
+// Expostos para os testes checarem a fronteira entre ler (não cria) e gravar (cria).
+module.exports.scrPath = scrPath;
+module.exports.courseScrDir = courseScrDir;
 module.exports.sessions = sessions;
 module.exports.clientAbort = clientAbort;
 module.exports.combineSignals = combineSignals;
