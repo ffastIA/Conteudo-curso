@@ -10,11 +10,12 @@
     "test:coverage": "jest --coverage",
     "env:encrypt": "node scripts/env-crypto.js encrypt",
     "env:decrypt": "node scripts/env-crypto.js decrypt",
-    "docs": "node scripts/gerar-catalogo-prompts.js && jsdoc -c jsdoc.json",
+    "docs": "node scripts/gerar-catalogo-prompts.js && node scripts/gerar-docs-api.js",
     "docs:ver": "node scripts/servir-docs.js",
     "lint:docs": "eslint . --max-warnings 0",
     "docs:prompts": "node scripts/gerar-catalogo-prompts.js",
-    "prepare": "git config core.hooksPath .githooks || exit 0"
+    "prepare": "git config core.hooksPath .githooks || exit 0",
+    "docs:api": "node scripts/gerar-docs-api.js"
   },
   "dependencies": {
     "cookie-parser": "^1.4.6",

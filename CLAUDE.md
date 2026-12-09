@@ -9,7 +9,10 @@ código §8, gaps priorizados §9, non-goals §10).
 - `npm run test:coverage` — cobertura com gate de 70% de linhas
 - `node server.js` — sobe em http://localhost:3000 (requer `.env`, ver `.env.example`)
 - `npm run lint:docs` — confere os comentários JSDoc (deve terminar sem avisos)
-- `npm run docs` — regenera o catálogo de prompts e o site da documentação (`docs/api`);
+- `npm run docs` — regenera o catálogo de prompts e o site da documentação
+  (`docs/api`, ou a pasta que `DOCS_API_DIR` indicar — útil quando o repositório
+  vive dentro de uma pasta sincronizada: o site é gerado, não versionado, e tem
+  milhares de arquivos);
   `npm run docs:ver` abre o site em http://localhost:4000
 
 ## Regras que sempre se aplicam (resumo do PROJECT.md §8/§10)
