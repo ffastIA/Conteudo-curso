@@ -104,6 +104,7 @@ Acesse: [http://localhost:3000](http://localhost:3000)
 | POST   | `/api/orientacoes`                      | Atualiza orientações do instrutor na sessão (sem re-submeter o config completo) |
 | POST   | `/api/conteudo/preview/aprovar`         | Persiste aprovação do preview em `projeto.json` e `scr/preview_aprovado.txt` |
 | GET    | `/api/estimativa`                       | Tokens e custo estimados antes de uma etapa pesada      |
+| GET    | `/api/sessao`                           | Há projeto nesta sessão do servidor (a sessão vive só em memória) |
 | GET    | `/api/tokens`                           | Contadores de tokens consumidos                         |
 | GET    | `/api/consumo`                          | Tokens por modelo e valor em US$ pela tabela de preços, por etapa e dia |
 | GET    | `/api/revisao-qualidade`                | SSE — revisão de qualidade por aula                     |

@@ -1616,7 +1616,18 @@ function slugify(s) {
  * @returns {string}
  */
 function courseRootDir(sess) {
-  const dir = sess.config?.pastaProjeto?.trim() || path.join(SAIDAS_ROOT, slugify(sess.config?.nome));
+  const pasta = String(sess.config?.pastaProjeto || '').trim();
+  const nome = String(sess.config?.nome || '').trim();
+  // Sem pasta E sem nome não existe projeto: o fallback antigo caía em
+  // `saídas/curso` (slugify('') === 'curso'), uma pasta genérica dentro da
+  // própria aplicação. Um curso gerado por sessão vazia ia para lá e sumia de
+  // vista — e, pior, se misturava ao de outra sessão igualmente anônima.
+  if (!pasta && !nome) {
+    const err = new Error(MSG_SEM_PROJETO);
+    err.semProjeto = true;
+    throw err;
+  }
+  const dir = pasta || path.join(SAIDAS_ROOT, slugify(nome));
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
@@ -2022,6 +2033,59 @@ function sseError(res, message) {
   res.end();
 }
 
+/**
+ * Mensagem única de sessão sem projeto. A sessão vive só em memória: reiniciar o
+ * servidor a esvazia sem que a página perceba — o formulário continua preenchido
+ * na tela, e as etapas passavam a gerar com `config` vazia.
+ * @type {string}
+ */
+const MSG_SEM_PROJETO = 'Projeto não configurado nesta sessão — o servidor pode ter sido ' +
+  'reiniciado e a sessão vive só em memória. Carregue o projeto (ou salve a Etapa 1) antes de gerar.';
+
+/**
+ * Há um curso configurado nesta sessão?
+ * @param {Object} sess
+ * @returns {boolean}
+ * @example
+ * if (!temProjeto(sess)) return; // nada a gerar
+ */
+function temProjeto(sess) {
+  return !!String(sess?.config?.nome || '').trim() || !!String(sess?.config?.pastaProjeto || '').trim();
+}
+
+/**
+ * Guarda das rotas SSE geradoras: sem projeto na sessão, emite `error` com
+ * `semProjeto: true` (a interface usa a marca para avisar que a sessão caiu) e
+ * encerra, sem chamar o modelo e sem gravar nada.
+ *
+ * Gerar com `config` vazia não falhava: o modelo inventava nome, duração e aulas,
+ * e o resultado ia parar numa pasta genérica dentro da aplicação.
+ * @param {Object} sess
+ * @param {express.Response} res
+ * @returns {boolean} `true` se a requisição foi barrada (o handler deve retornar).
+ * @example
+ * if (barrarSemProjeto(sess, res)) return;
+ */
+function barrarSemProjeto(sess, res) {
+  if (temProjeto(sess)) return false;
+  if (!res.headersSent) sseHeaders(res);
+  send(res, { type: 'error', message: MSG_SEM_PROJETO, semProjeto: true });
+  res.end();
+  return true;
+}
+
+/**
+ * Mesma guarda para rotas JSON: responde 400 com `semProjeto: true`.
+ * @param {Object} sess
+ * @param {express.Response} res
+ * @returns {boolean} `true` se a requisição foi barrada.
+ */
+function barrarSemProjetoJson(sess, res) {
+  if (temProjeto(sess)) return false;
+  res.status(400).json({ error: MSG_SEM_PROJETO, semProjeto: true });
+  return true;
+}
+
 // ── Contador global de tokens utilizados (todas as etapas/sessões) ─────────
 const tokenUsage = { prompt: 0, completion: 0, total: 0 };
 
@@ -2297,6 +2361,7 @@ app.post('/api/bncc/pular', (req, res) => {
 // ── GET /api/metodologia ─────────────────────────────────────────────────────
 app.get('/api/metodologia', async (req, res) => {
   const sess = getSession(req, res);
+  if (barrarSemProjeto(sess, res)) return;
   const client = clientAbort(res);
   const { nome, publico, carga, duracao, nivel, proporcaoTeoricoPratico, modalidade, objetivos, preRequisitos } = sess.config;
   try {
@@ -2327,6 +2392,7 @@ app.get('/api/metodologia', async (req, res) => {
 // metodologia em disco, seguindo o mesmo padrão das demais etapas.
 app.post('/api/metodologia/confirmar', async (req, res) => {
   const sess = getSession(req, res);
+  if (barrarSemProjetoJson(sess, res)) return;
   if (!sess.metodologia) return res.status(400).json({ error: 'Gere a metodologia antes de confirmar.' });
 
   try {
@@ -2364,6 +2430,7 @@ app.post('/api/metodologia/confirmar', async (req, res) => {
 // ── GET /api/qualidade (SSE) ─────────────────────────────────────────────────
 app.get('/api/qualidade', async (req, res) => {
   const sess = getSession(req, res);
+  if (barrarSemProjeto(sess, res)) return;
   if (!sess.conteudo && !sess.conteudoPorAula?.length) {
     return sseError(res, 'Conclua ao menos a Etapa 5 antes de gerar o relatório de qualidade.');
   }
@@ -2417,6 +2484,7 @@ app.get('/api/qualidade', async (req, res) => {
 // ── GET /api/ppc (SSE) ───────────────────────────────────────────────────────
 app.get('/api/ppc', async (req, res) => {
   const sess = getSession(req, res);
+  if (barrarSemProjeto(sess, res)) return;
   if (!sess.conteudo) {
     return sseError(res, 'Conclua a Etapa 5 antes de gerar o PPC.');
   }
@@ -2557,6 +2625,26 @@ app.post('/api/config', async (req, res) => {
   if (!proporcaoTeoricoPratico) return res.status(400).json({ error: 'O campo proporção teórico/prático é obrigatório.' });
   if (!pastaProjeto?.trim()) return res.status(400).json({ error: 'O campo pasta do projeto é obrigatório.' });
 
+  // Carga e duração decidem o número de aulas do curso inteiro
+  // (`Math.max(1, Math.round(carga * 60 / duracao))`). Sem esta validação,
+  // `carga` vazia virava `Number('') === 0` e o curso inteiro colapsava em UMA
+  // aula, sem erro nenhum: o `max(1, ...)` escondia o dado faltando. Texto não
+  // numérico produzia `NaN`, e `duracao` zero, `Infinity`. Os limites são os
+  // mesmos que o formulário já declara em `public/index.html`.
+  const faixas = [
+    { valor: carga, campo: 'carga horária total', unidade: 'horas', min: 1, max: 999 },
+    { valor: duracao, campo: 'duração por aula', unidade: 'minutos', min: 15, max: 480 }
+  ];
+  for (const f of faixas) {
+    const num = Number(String(f.valor ?? '').trim());
+    if (!String(f.valor ?? '').trim() || !Number.isFinite(num)) {
+      return res.status(400).json({ error: `Informe a ${f.campo} em ${f.unidade} (número entre ${f.min} e ${f.max}).` });
+    }
+    if (num < f.min || num > f.max) {
+      return res.status(400).json({ error: `A ${f.campo} deve ficar entre ${f.min} e ${f.max} ${f.unidade} (recebido: ${num}).` });
+    }
+  }
+
   {
     const pasta = path.resolve(pastaProjeto.trim());
     if (pastaProjeto.includes('..')) return res.status(400).json({ error: 'Caminho inválido: não pode conter "..".' });
@@ -2634,7 +2722,7 @@ app.post('/api/config', async (req, res) => {
 // do que o ganho de precisão do nome.
 app.post('/api/orientacoes', (req, res) => {
   const sess = getSession(req, res);
-  if (!sess.config?.nome) return res.status(400).json({ error: 'Configure o curso antes.' });
+  if (barrarSemProjetoJson(sess, res)) return;
   sess.config.orientacoes = (req.body.orientacoes || '').trim();
   if (req.body.exemplosEscopo !== undefined || req.body.exemplosQtd !== undefined) {
     const e = conteudoSecoes.normalizarExemplos({
@@ -2740,6 +2828,7 @@ async function lerTemasDosObjetivos(sess, client = null) {
 
 app.get('/api/search', async (req, res) => {
   const sess = getSession(req, res);
+  if (barrarSemProjeto(sess, res)) return;
   sseHeaders(res);
   const client = clientAbort(res);
   const { topicos = '', limite = 3, semBusca } = req.query;
@@ -2931,6 +3020,7 @@ app.get('/api/search', async (req, res) => {
 // GET /api/curadoria/extrair (SSE): extrai tópicos de cada consulta da pesquisa
 app.get('/api/curadoria/extrair', async (req, res) => {
   const sess = getSession(req, res);
+  if (barrarSemProjeto(sess, res)) return;
   // task 2.1 — verificar pesquisa.txt
   if (!readMemory(sess, 'pesquisa')) {
     return res.status(400).json({ error: 'Pesquisa não encontrada. Execute a Etapa 2 (Pesquisa Web) antes da curadoria.' });
@@ -3086,6 +3176,7 @@ app.get('/api/curadoria/extrair', async (req, res) => {
 // GET /api/curadoria/consolidar (SSE): consolida tópicos em catálogo único
 app.get('/api/curadoria/consolidar', async (req, res) => {
   const sess = getSession(req, res);
+  if (barrarSemProjeto(sess, res)) return;
   const topicosPath = path.join(courseScrDir(sess), 'topicos_por_pesquisa.json');
   // task 3.1 — verificar arquivo de tópicos
   if (!fs.existsSync(topicosPath)) {
@@ -3196,6 +3287,7 @@ function lerLogCuradoria(scrDir) {
 // POST /api/curadoria/confirmar: salva decisões de curadoria do usuário
 app.post('/api/curadoria/confirmar', async (req, res) => {
   const sess = getSession(req, res);
+  if (barrarSemProjetoJson(sess, res)) return;
   const catalogoPath = path.join(courseScrDir(sess), 'catalogo_temas.json');
 
   // task 4.1 — validar payload
@@ -3250,6 +3342,7 @@ app.post('/api/curadoria/confirmar', async (req, res) => {
 // GET /api/curadoria/pesquisa-complementar (SSE): pesquisa tema faltante
 app.get('/api/curadoria/pesquisa-complementar', async (req, res) => {
   const sess = getSession(req, res);
+  if (barrarSemProjeto(sess, res)) return;
   const catalogoPath = path.join(courseScrDir(sess), 'catalogo_temas.json');
   const temaBruto = String(req.query.tema || '').trim();
 
@@ -3354,6 +3447,7 @@ app.get('/api/curadoria/pesquisa-complementar', async (req, res) => {
 // ── GET /api/plano-ensino (SSE) ─────────────────────────────────────────────
 app.get('/api/plano-ensino', async (req, res) => {
   const sess = getSession(req, res);
+  if (barrarSemProjeto(sess, res)) return;
 
   // tasks 6.1-6.2: catálogo de temas obrigatório
   const catalogoPath = path.join(courseScrDir(sess), 'catalogo_temas.json');
@@ -3461,6 +3555,7 @@ const PLANO_AULA_MAX_TOKENS = Number(process.env.PLANO_AULA_MAX_TOKENS) || 8000;
 
 app.get('/api/plano-aula', async (req, res) => {
   const sess = getSession(req, res);
+  if (barrarSemProjeto(sess, res)) return;
   sseHeaders(res);
   const client = clientAbort(res);
   const pararPing = heartbeatSSE(res); // rota longa: um plano por aula, curso inteiro
@@ -3909,7 +4004,7 @@ app.get('/api/pesquisa-modulos/status', (req, res) => {
 // passam a ser geradas sem citar nem simular referências.
 app.post('/api/pesquisa-modulos/pular', (req, res) => {
   const sess = getSession(req, res);
-  if (!sess.config?.nome && !sess.config?.pastaProjeto) return res.status(400).json({ error: 'Configure o curso (Etapa 1) antes.' });
+  if (barrarSemProjetoJson(sess, res)) return;
   escreverPesquisaModulos(sess, {
     status: 'sem_web', fonte: 'modelo_sem_busca', modelo: null, geradoEm: new Date().toISOString(),
     completo: true, pulada: true, modulos: [], consultas: [], fontes: [], achados: []
@@ -3984,6 +4079,7 @@ app.post('/api/orcamento', (req, res) => {
 // pesquisa_modulos.txt/.docx. Módulo sem nenhuma citação conta como falha.
 app.get('/api/pesquisa-modulos', async (req, res) => {
   const sess = getSession(req, res);
+  if (barrarSemProjeto(sess, res)) return;
   const aulas = lerAulasDoProjeto(sess);
   if (!aulas.length) return sseError(res, 'Conclua a Etapa 4 (plano de aula) antes de pesquisar por módulo.');
   sseHeaders(res);
@@ -4876,8 +4972,14 @@ app.get('/api/conteudo', async (req, res) => {
   // Sessão sem curso configurado: ou a Etapa 1 nunca foi feita, ou o servidor reiniciou e
   // perdeu a sessão (ela vive só em memória). Sem esta recusa a reconexão automática do
   // cliente cairia em planLessons com config vazia, planejando e gerando um curso novo.
-  if (!sess.config?.nome && !sess.config?.pastaProjeto) {
-    return sseError(res, 'A sessão do curso não está mais ativa (o servidor pode ter sido reiniciado). Recarregue a página e reabra o projeto para continuar de onde parou.');
+  if (!temProjeto(sess)) {
+    if (!res.headersSent) sseHeaders(res);
+    send(res, {
+      type: 'error',
+      message: 'A sessão do curso não está mais ativa (o servidor pode ter sido reiniciado). Recarregue a página e reabra o projeto para continuar de onde parou.',
+      semProjeto: true
+    });
+    return res.end();
   }
   if (exigePesquisaModulos(sess)) {
     return sseError(res, 'Antes de gerar o conteúdo, faça a pesquisa por módulo (ou escolha "gerar sem pesquisa por módulo").');
@@ -5201,7 +5303,7 @@ app.get('/api/conteudo', async (req, res) => {
 // grava o texto de exemplo em scr/preview_aprovado.txt e persiste o estado em projeto.json.
 app.post('/api/conteudo/preview/aprovar', async (req, res) => {
   const sess = getSession(req, res);
-  if (!sess.config?.nome) return res.status(400).json({ error: 'Projeto sem nome — configure o curso antes de aprovar.' });
+  if (barrarSemProjetoJson(sess, res)) return;
   const { textoPreview = '' } = req.body;
   sess.previewAprovado = {
     aprovadoEm: new Date().toISOString(),
@@ -5214,6 +5316,19 @@ app.post('/api/conteudo/preview/aprovar', async (req, res) => {
   }
   saveProject(sess);
   res.json({ ok: true });
+});
+
+// ── GET /api/sessao — há projeto nesta sessão do servidor? ─────────────────
+// A sessão vive só em memória: reiniciar o servidor a esvazia, e a página aberta
+// continua mostrando o formulário preenchido. Sem esta consulta o usuário só
+// descobre ao ver o resultado — um curso inventado pelo modelo.
+app.get('/api/sessao', (req, res) => {
+  const sess = getSession(req, res);
+  res.json({
+    configurado: temProjeto(sess),
+    nome: sess.config?.nome || null,
+    pastaProjeto: sess.config?.pastaProjeto || null
+  });
 });
 
 // ── GET /api/tokens — contador global + histórico persistido do projeto ────
@@ -5725,6 +5840,7 @@ function buildDocx(config, stepLabel, content, sites = []) {
 // informativo e gera relatório com espaço para observações do revisor humano.
 app.get('/api/revisao-qualidade', async (req, res) => {
   const sess = getSession(req, res);
+  if (barrarSemProjeto(sess, res)) return;
   restoreConteudoPorAula(sess);
   if (!sess.conteudoPorAula?.length) {
     return sseError(res, 'Conclua a Etapa 5 antes de gerar a revisão de qualidade.');
@@ -6037,6 +6153,7 @@ function buildAuditSection(metricasPorAula) {
 // Aplica as melhorias por aula (aplicarMelhoriasSkill, sem busca web).
 app.get('/api/aplicar-melhorias/confirmar', async (req, res) => {
   const sess = getSession(req, res);
+  if (barrarSemProjeto(sess, res)) return;
 
   restoreConteudoPorAula(sess);
   if (!sess.conteudoPorAula?.length) {
@@ -6610,6 +6727,7 @@ app.get('/api/aplicar-melhorias/confirmar', async (req, res) => {
 // ── POST /api/finalizar-conteudo — Etapa 6 (gera documento final) ────────────
 app.post('/api/finalizar-conteudo', async (req, res) => {
   const sess = getSession(req, res);
+  if (barrarSemProjetoJson(sess, res)) return;
 
   const conteudo = sess.conteudo || readMemory(sess, 'conteudo');
   if (!conteudo) {

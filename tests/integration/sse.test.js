@@ -28,6 +28,21 @@ function criarCatalogo(pastaProjeto) {
   fs.writeFileSync(path.join(scrDir, 'catalogo_temas.json'), CATALOGO_DEFAULT, 'utf-8');
 }
 
+// Estes três testes aferem a pré-condição de CONTEÚDO (Etapa 5 incompleta), não a
+// de sessão: por isso configuram o projeto antes. Sem config, a recusa que chega
+// é a da sessão sem projeto — outra verificação, coberta em
+// tests/integration/sessao-sem-projeto.test.js.
+async function sessaoConfigurada() {
+  // Pasta própria e vazia: a pasta de VALID_CONFIG é compartilhada com os outros
+  // testes do arquivo e já tem aulas em disco — `/api/revisao-qualidade` as
+  // restauraria e a pré-condição que se quer testar deixaria de valer.
+  const pastaProjeto = path.join(os.tmpdir(), 'gerador-conteudo-tests', 'sse-sem-conteudo');
+  fs.rmSync(pastaProjeto, { recursive: true, force: true });
+  const ag = request.agent(app);
+  await ag.post('/api/config').send({ ...VALID_CONFIG, pastaProjeto });
+  return ag;
+}
+
 beforeAll(() => {
   jest.spyOn(console, 'log').mockImplementation(() => {});
   jest.spyOn(console, 'error').mockImplementation(() => {});
@@ -111,7 +126,7 @@ describe('GET /api/plano-ensino (SSE streaming)', () => {
 // ── 6.2 / 6.5: GET /api/qualidade sem conteudo → evento SSE error ────────────
 describe('GET /api/qualidade', () => {
   test('sem conteudo na sessão emite evento SSE error (não 400 JSON)', async () => {
-    const res = await collectSSE(request(app), '/api/qualidade');
+    const res = await collectSSE(await sessaoConfigurada(), '/api/qualidade');
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toMatch(/text\/event-stream/);
     const events = parseSSE(res.body);
@@ -125,7 +140,7 @@ describe('GET /api/qualidade', () => {
 // ── 6.6: GET /api/ppc sem conteudo → evento SSE error ────────────────────────
 describe('GET /api/ppc', () => {
   test('sem conteudo na sessão emite evento SSE error (não 400 JSON)', async () => {
-    const res = await collectSSE(request(app), '/api/ppc');
+    const res = await collectSSE(await sessaoConfigurada(), '/api/ppc');
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toMatch(/text\/event-stream/);
     const events = parseSSE(res.body);
@@ -139,7 +154,7 @@ describe('GET /api/ppc', () => {
 // ── Pré-condições SSE: recusa chega como evento error, nunca como 400 JSON ──
 describe('pré-condições SSE', () => {
   test('GET /api/revisao-qualidade sem conteudo emite evento error', async () => {
-    const res = await collectSSE(request(app), '/api/revisao-qualidade');
+    const res = await collectSSE(await sessaoConfigurada(), '/api/revisao-qualidade');
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toMatch(/text\/event-stream/);
     const events = parseSSE(res.body);

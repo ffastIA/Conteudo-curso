@@ -235,7 +235,10 @@ describe('sessão do trace', () => {
     await ag.post('/api/config').send({
       pastaProjeto: PASTA_DERIVADA,
       modalidade: 'online',
-      proporcaoTeoricoPratico: '50% teórico / 50% prático'
+      proporcaoTeoricoPratico: '50% teórico / 50% prático',
+      // sem `nome` (é o ponto do teste), mas carga e duração são obrigatórias
+      carga: '40',
+      duracao: '60'
     });
     const scrDerDir = path.join(PASTA_DERIVADA, 'scr');
     fs.mkdirSync(scrDerDir, { recursive: true });

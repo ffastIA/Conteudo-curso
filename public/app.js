@@ -438,6 +438,9 @@ function streamSSE(url, { logPanel, resultEl, onSite, onDone, onError, onDiverge
       errLog(logPanel, msg.message);
       es.close();
       refreshTokenCounter();
+      // O servidor recusou por não haver projeto na sessão: acende a faixa de
+      // aviso, senão a recusa some no log e o usuário tenta de novo em vão.
+      if (msg.semProjeto) mostrarAvisoSessao(true);
       if (onError) onError(msg.message, msg);
       if (decisaoPendente) {
         const decidir = decisaoPendente;
@@ -615,6 +618,35 @@ sincronizarEscopoExemplos();
  * @param {HTMLButtonElement} triggerBtn - Botão que disparou a ação (desabilitado durante a geração).
  * @returns {Promise<void>}
  */
+/**
+ * Valida carga horária e duração por aula antes de enviar a configuração.
+ * As duas decidem o número de aulas do curso (`carga * 60 / duracao`); vazias ou
+ * fora de faixa, o servidor recusa — e, antes desta mudança, aceitava e gerava
+ * um curso de uma aula só.
+ * @param {string} carga - Horas totais.
+ * @param {string} duracao - Minutos por aula.
+ * @returns {?string} Mensagem de erro, ou `null` se estiver tudo certo.
+ * @example
+ * validarCargaDuracao('', '120'); // 'Informe a carga horária total...'
+ */
+function validarCargaDuracao(carga, duracao) {
+  const faixas = [
+    { valor: carga, nome: 'carga horária total', unidade: 'horas', min: 1, max: 999 },
+    { valor: duracao, nome: 'duração por aula', unidade: 'minutos', min: 15, max: 480 }
+  ];
+  for (const f of faixas) {
+    const texto = String(f.valor ?? '').trim();
+    const num = Number(texto);
+    if (!texto || !Number.isFinite(num)) {
+      return `Informe a ${f.nome} em ${f.unidade} (número entre ${f.min} e ${f.max}).`;
+    }
+    if (num < f.min || num > f.max) {
+      return `A ${f.nome} deve ficar entre ${f.min} e ${f.max} ${f.unidade} (recebido: ${num}).`;
+    }
+  }
+  return null;
+}
+
 async function salvarConfigEGerarMetodologia(triggerBtn) {
   const config = {
     nome: document.getElementById('nome').value.trim(),
@@ -639,6 +671,16 @@ async function salvarConfigEGerarMetodologia(triggerBtn) {
     return;
   }
   document.getElementById('nivelHint').style.display = 'none';
+
+  // `required`/`min`/`max` do HTML não valem aqui: a configuração é enviada por
+  // `fetch`, e a validação nativa só roda no submit de um <form>. Carga vazia
+  // chegava ao servidor como 0 e o curso inteiro virava UMA aula, em silêncio.
+  const erroFaixa = validarCargaDuracao(config.carga, config.duracao);
+  if (erroFaixa) {
+    alert(erroFaixa);
+    document.getElementById(erroFaixa.includes('duração') ? 'duracao' : 'carga').focus();
+    return;
+  }
 
   const originalLabel = triggerBtn.textContent;
   triggerBtn.disabled = true;
@@ -2053,6 +2095,7 @@ async function carregarProjetoPorPasta(pasta) {
     // Só agora a sessão tem config.nome/pastaProjeto — GET /api/tokens passa a
     // conseguir localizar e devolver o histórico persistido (scr/token_usage.json).
     refreshTokenCounter();
+    verificarSessao(); // o projeto voltou para a sessão: apaga o aviso, se estava aceso
 
     // Restaura catálogo de curadoria (Etapa 2.5) se presente no projeto
     if (data.catalogoTemas?.temas?.length) {
@@ -2270,6 +2313,46 @@ async function exportDocx(step) {
     alert('Erro ao exportar: ' + err.message);
   }
 }
+
+// ── Sessão do servidor ───────────────────────────────────────────────────────
+
+/**
+ * Mostra ou esconde o aviso de sessão sem projeto.
+ * @param {boolean} visivel
+ */
+function mostrarAvisoSessao(visivel) {
+  const el = document.getElementById('bannerSessaoPerdida');
+  if (el) el.style.display = visivel ? '' : 'none';
+}
+
+/**
+ * Pergunta ao servidor se a sessão ainda tem projeto (`GET /api/sessao`) e avisa
+ * na tela quando não tem.
+ *
+ * A sessão do servidor vive só em memória: reiniciá-lo a esvazia, mas o cookie
+ * sobrevive e a página continua exibindo o formulário preenchido. Sem este aviso,
+ * clicar em qualquer etapa gerava um curso inventado pelo modelo — com nome e
+ * duração que o usuário nunca digitou — numa pasta genérica da aplicação.
+ * @returns {Promise<boolean>} `true` se há projeto na sessão.
+ * @example
+ * if (!(await verificarSessao())) return; // o aviso já está na tela
+ */
+async function verificarSessao() {
+  try {
+    const r = await fetch('/api/sessao');
+    const data = await r.json();
+    // Só é perda de sessão se a TELA mostra um projeto: numa aba recém-aberta,
+    // sem nada preenchido, "não configurado" é o estado normal da Etapa 1.
+    const telaComProjeto = !!(document.getElementById('nome')?.value || '').trim();
+    mostrarAvisoSessao(!data.configurado && telaComProjeto);
+    return !!data.configurado;
+  } catch {
+    return true; // falha de rede não é diagnóstico de sessão
+  }
+}
+
+window.addEventListener('focus', () => { verificarSessao(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) verificarSessao(); });
 
 // ── Despachante de ações do HTML ─────────────────────────────────────────────
 

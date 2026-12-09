@@ -79,6 +79,8 @@ referências em specs arquivadas.
 
 Endpoints transversais (não amarrados a uma etapa específica):
 `GET /api/escolher-pasta` (seletor nativo de pasta, só em loopback),
+`GET /api/sessao` (há projeto nesta sessão do servidor? a interface usa para
+avisar que a sessão caiu),
 `GET /api/tokens` (consumo acumulado), `GET /api/consumo` (tokens por modelo e
 valor em US$ pela tabela de preços), `GET /api/estimativa` (tokens e custo
 estimados antes de pesquisa por módulo, conteúdo e revisão),
@@ -91,7 +93,7 @@ queda de conexão), `POST /api/orientacoes` (atualiza as orientações ao instru
 sem re-submeter o formulário de configuração) e `GET /api/dev/seed` (dados de
 exemplo, só com `ENABLE_DEV_SEED=true`).
 
-**Contagem de endpoints:** `server.js` registra 37 handlers (36 sempre ativos
+**Contagem de endpoints:** `server.js` registra 38 handlers (37 sempre ativos
 mais `/api/dev/seed`, condicional). Reproduza com
 `grep -cE "^\s*app\.(get|post|put|delete|patch)\(" server.js`. Um teste
 (`tests/unit/docs-sincronizadas.test.js`) falha se este número, o cookie ou a
@@ -144,7 +146,7 @@ estimativa de custo e no painel de observabilidade.
 ### 3.3 Mapa de arquivos
 
 ```
-server.js          — Express + 37 handlers REST/SSE + DOCX builder + persistência
+server.js          — Express + 38 handlers REST/SSE + DOCX builder + persistência
 skills.js          — 29 skills de prompt ({model, system, user})
 bncc-data.js       — 400+ competências/habilidades BNCC (EF1, EF2, EM)
 conteudo-secoes.js — geração do conteúdo por seções (roteiro da aula, seções, estado completa/curta/incompleta)
@@ -475,13 +477,21 @@ passa a ser um ciclo supervisionado pelo revisor humano:
 - Identificada por cookie HttpOnly `sessionId` (`SameSite=Lax`)
 - **Perdida ao reiniciar o servidor** (Gap G04) e descartada após 12 h sem uso
 - `readMemory(sess, nome)` lê `.txt` do disco para restaurar etapas em sessões novas
+- **Nenhuma etapa geradora roda com a sessão vazia**: `barrarSemProjeto` (SSE) e
+  `barrarSemProjetoJson` recusam antes de chamar o modelo, com `semProjeto: true`
+  no evento/corpo. A interface consulta `GET /api/sessao` ao voltar ao foco e
+  acende a faixa `bannerSessaoPerdida` — a página continua preenchida depois de
+  um restart, e sem isso o modelo gerava um curso inventado (nome e duração que
+  o usuário nunca digitou)
 
 ### Sistema de arquivos
 
 Cada projeto tem uma pasta raiz (`pastaProjeto`, obrigatória desde a
 Etapa 1 — ver capability `project-folder`); `saídas/{curso-slug}/` só é
 usada como fallback para projetos legados criados antes dessa
-obrigatoriedade. Entregáveis (`.docx`) ficam na raiz; artefatos
+obrigatoriedade. Sem pasta **e** sem nome não há projeto: `courseRootDir`
+lança em vez de cair em `saídas/curso` (`slugify('') === 'curso'`), pasta
+anônima onde cursos de sessões diferentes se misturavam. Entregáveis (`.docx`) ficam na raiz; artefatos
 internos (`.txt`, `.json`) ficam em `{pastaProjeto}/scr/`:
 
 ```
