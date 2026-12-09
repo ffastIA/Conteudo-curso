@@ -7096,12 +7096,55 @@ function erroNaoTratado(err, req, res, _next) {
 }
 app.use(erroNaoTratado);
 
-// Rede de segurança para a rejeição que não nasce numa rota (callback de
-// timer, por exemplo): registra e segue. Derrubar o processo apagaria as
-// sessões em memória de todos os projetos abertos.
-process.on('unhandledRejection', (motivo) => {
-  logger.error(`[rejeicao-nao-tratada] ${motivo?.stack || motivo?.message || motivo}`);
-});
+/**
+ * Arquivo onde as falhas fatais ficam gravadas, para que o rastro sobreviva à
+ * rolagem do terminal.
+ *
+ * Lido a cada chamada, e não fixado na carga do módulo, para o teste poder
+ * apontá-lo ao diretório temporário sem sujar o repositório.
+ * @returns {string} Caminho de `ARQUIVO_FALHAS` ou `falhas.log` na raiz do projeto.
+ */
+function arquivoDeFalhas() {
+  return process.env.ARQUIVO_FALHAS || path.join(__dirname, 'falhas.log');
+}
+
+/**
+ * Registra uma falha que não nasceu dentro de uma rota — rejeição de promessa
+ * em callback de timer, exceção síncrona em handler de stream — **sem derrubar
+ * o processo**.
+ *
+ * As sessões vivem só em memória: encerrar aqui apaga a geração em curso de
+ * todos os projetos abertos, que é um preço alto demais para um defeito que
+ * costuma atingir uma requisição só. O Node adverte que seguir depois de uma
+ * exceção não tratada deixa o processo em estado indefinido — vale a advertência,
+ * mas para uma ferramenta local de um usuário só o estrago de cair é maior e certo.
+ *
+ * O rastro vai para o console E para `arquivoDeFalhas()`, porque a queda que
+ * motivou isto só aparecia na rolagem do terminal, que se perde. A máscara de
+ * segredos do logger é aplicada ao texto gravado: o console já a recebe por
+ * dentro do próprio logger.
+ * @param {string} rotulo - Origem da falha (ex.: `excecao-nao-tratada`).
+ * @param {*} erro - Erro, valor rejeitado ou qualquer coisa que o Node entregue.
+ * @returns {void}
+ * @example
+ * registrarFalhaFatal('excecao-nao-tratada', new Error('boom'));
+ * // console: {"nivel":"error","mensagem":"[excecao-nao-tratada] Error: boom
+ at …"}
+ * // falhas.log: [2026-12-08T23:14:18.000Z] excecao-nao-tratada ↵ Error: boom ↵ at …
+ */
+function registrarFalhaFatal(rotulo, erro) {
+  const rastro = erro?.stack || erro?.message || String(erro);
+  logger.error(`[${rotulo}] ${rastro}`);
+  try {
+    fs.appendFileSync(arquivoDeFalhas(), `[${new Date().toISOString()}] ${rotulo}
+${logger.ocultar(rastro)}
+
+`);
+  } catch { /* disco cheio ou sem permissão: o console já levou o rastro */ }
+}
+
+process.on('unhandledRejection', (motivo) => registrarFalhaFatal('rejeicao-nao-tratada', motivo));
+process.on('uncaughtException', (erro) => registrarFalhaFatal('excecao-nao-tratada', erro));
 
 // ── Start ───────────────────────────────────────────────────────────────────
 const PORT = process.env.PORT || 3000;
@@ -7113,6 +7156,17 @@ if (require.main === module) {
   setInterval(limparSessoesInativas, 30 * 60 * 1000).unref();
   const servidor = app.listen(PORT, HOST, () => {
     logger.info(`Servidor rodando em http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT} (bind ${HOST})`);
+  });
+  // A falha ao abrir a porta PRECISA derrubar o processo: sem este handler ela
+  // viraria `uncaughtException`, que agora é engolida, e o servidor ficaria de pé
+  // sem atender ninguém — pior que cair, porque não se vê.
+  servidor.on('error', (err) => {
+    if (err?.code === 'EADDRINUSE') {
+      logger.error(`[porta] A porta ${PORT} já está em uso — outro servidor está rodando. Feche-o ou suba este com outra PORT.`);
+    } else {
+      logger.error(`[porta] Falha ao abrir ${HOST}:${PORT}: ${err?.message || err}`);
+    }
+    process.exit(1);
   });
   // Timeouts explícitos: as rotas SSE da geração ficam abertas por horas, e os padrões
   // do Node (requestTimeout 300 s) podem encerrar a resposta em silêncio no meio de um
@@ -7132,6 +7186,8 @@ module.exports.hostDeBind = hostDeBind;
 module.exports.buildDocx = buildDocx;
 module.exports.limparSessoesInativas = limparSessoesInativas;
 module.exports.validarPastaProjeto = validarPastaProjeto;
+module.exports.registrarFalhaFatal = registrarFalhaFatal;
+module.exports.arquivoDeFalhas = arquivoDeFalhas;
 // Expostos para os testes checarem a fronteira entre ler (não cria) e gravar (cria).
 module.exports.scrPath = scrPath;
 module.exports.courseScrDir = courseScrDir;

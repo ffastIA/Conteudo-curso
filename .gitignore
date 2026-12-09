@@ -48,3 +48,6 @@ Thumbs.db
 
 # Documentação técnica gerada pelo JSDoc (npm run docs)
 docs/api/
+
+# Rastro das falhas fatais do servidor (local, nunca versionado)
+falhas.log

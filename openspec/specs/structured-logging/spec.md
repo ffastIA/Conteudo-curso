@@ -28,3 +28,26 @@ O logger SHALL NOT escrever chaves de API, cookies nem conteúdo de `.env`.
 - **WHEN** um erro contém o cabeçalho `Authorization`
 - **THEN** o valor é omitido ou mascarado no log
 
+### Requirement: Falha fora de rota não derruba o servidor
+Exceção não tratada e rejeição de promessa que nascem fora de uma rota — callback
+de timer, handler de stream — SHALL ser registradas e o processo SHALL continuar
+de pé: as sessões vivem só em memória, e encerrar apaga a geração em curso de
+todos os projetos abertos. O rastro SHALL ir ao console e a um arquivo local
+(`ARQUIVO_FALHAS`, por padrão `falhas.log` na raiz), com a mesma máscara de
+segredos dos demais logs, porque a rolagem do terminal se perde. Falha ao abrir a
+porta é a exceção: SHALL encerrar o processo, já que um servidor que não atende
+ninguém é pior de pé do que caído.
+
+#### Scenario: Exceção em callback de timer
+- **WHEN** uma exceção não tratada ocorre fora de uma rota
+- **THEN** o rastro completo é escrito no console e no arquivo de falhas
+- **AND** o processo continua atendendo as sessões abertas
+
+#### Scenario: Porta ocupada
+- **WHEN** a porta já está em uso na subida do servidor
+- **THEN** a mensagem diz qual porta e o processo encerra com código 1
+
+#### Scenario: Arquivo de falhas não pode ser escrito
+- **WHEN** a gravação do arquivo falha (disco cheio, sem permissão)
+- **THEN** o erro não se propaga e o rastro continua indo ao console
+
