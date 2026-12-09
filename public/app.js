@@ -894,6 +894,38 @@ document.getElementById('btnSearch').addEventListener('click', () => executarPes
 // ── STEP 2.5 — Curadoria de Temas ────────────────────────────────────────────
 let catalogoLocal = {}; // id → { selecionado, nivel }
 
+// Conjunto de ids selecionados na última confirmação bem-sucedida da curadoria,
+// ou `null` enquanto nada foi confirmado nesta sessão. Serve para saber se o
+// plano de ensino em disco ainda corresponde à seleção — ver `confirmarTemas`.
+let temasConfirmados = null;
+
+/**
+ * Ids dos temas marcados no estado local da curadoria.
+ * @returns {Set<string>} Conjunto de ids selecionados.
+ */
+function idsSelecionadosDaCuradoria() {
+  return new Set(Object.entries(catalogoLocal).filter(([, v]) => v.selecionado).map(([id]) => id));
+}
+
+/**
+ * Devolve o botão de confirmar temas ao estado habilitado e limpa o erro pendente
+ * da curadoria.
+ *
+ * Chamado a cada alteração da seleção — checkbox, nível ou tema complementar
+ * acrescentado. O botão nasce desabilitado no HTML e `confirmarTemas` o desabilita
+ * enquanto o POST está em voo; sem esta liberação, quem voltasse à Etapa 2.5 para
+ * ajustar os temas — o caminho que o painel da Etapa 4 indica quando a divisão não
+ * fecha a carga horária — ficaria sem como confirmar a nova seleção, e só sairia
+ * dali refazendo a consolidação, que é pesquisa web paga.
+ * @returns {void}
+ */
+function liberarConfirmacaoDeTemas() {
+  const botao = document.getElementById('btnConfirmarTemas');
+  if (botao) botao.disabled = false;
+  const alerta = document.getElementById('alertaCuradoria');
+  if (alerta) alerta.style.display = 'none';
+}
+
 /**
  * Níveis marcados no filtro da curadoria de temas.
  * @returns {string[]}
@@ -1021,6 +1053,10 @@ function renderizarCatalogo(catalogo) {
 
   document.getElementById('catalogoCard').style.display = 'block';
   document.getElementById('btnConfirmarTemas').disabled = false;
+  // O catálogo em disco já carrega as decisões confirmadas antes, inclusive em
+  // projeto restaurado: tratar essa seleção como a última confirmada evita avisar
+  // que o plano de ensino envelheceu quando nada mudou.
+  temasConfirmados = idsSelecionadosDaCuradoria();
   filtrarCatalogo('todos');
 }
 
@@ -1031,6 +1067,7 @@ document.getElementById('tbodyCatalogo').addEventListener('change', e => {
   const id = cb.dataset.id;
   catalogoLocal[id].selecionado = cb.checked;
   cb.closest('tr').dataset.selecionado = cb.checked ? '1' : '0';
+  liberarConfirmacaoDeTemas();
 
   if (!cb.checked && cb.closest('tr').dataset.origem === 'objetivo') {
     // A procedência mais forte que um tema pode ter: foi o usuário que declarou
@@ -1061,7 +1098,10 @@ document.getElementById('tbodyCatalogo').addEventListener('change', e => {
 document.getElementById('tbodyCatalogo').addEventListener('change', e => {
   const sel = e.target.closest('.curadoria-nivel');
   if (!sel) return;
+  // O nível entra no payload e governa a profundidade do conteúdo: trocar o nível
+  // sem confirmar perde a decisão igual a deixar um checkbox sem confirmar.
   catalogoLocal[sel.dataset.id].nivel = sel.value;
+  liberarConfirmacaoDeTemas();
 });
 
 /**
@@ -1107,13 +1147,46 @@ async function confirmarTemas() {
     });
     const data = await r.json();
     if (!r.ok) throw new Error(data.error || 'Erro ao confirmar');
+    avisarSePlanoDeEnsinoEnvelheceu(idsSelecionadosDaCuradoria());
     markDone(25);
     goStep(3);
   } catch (err) {
     document.getElementById('alertaCuradoria').style.display = 'block';
     document.getElementById('alertaCuradoria').textContent = 'Erro: ' + err.message;
+  } finally {
+    // A trava vale pela janela do POST, não depois dele. Soltar aqui, e não só no
+    // `catch`, é o que permite voltar à Etapa 2.5, mexer na seleção e confirmar de
+    // novo sem refazer a consolidação.
     btn.disabled = false;
   }
+}
+
+/**
+ * Avisa na Etapa 3 que o plano de ensino ficou velho, quando a seleção de temas
+ * confirmada agora difere da última confirmada.
+ *
+ * Compara conjuntos, não quantidades: trocar um tema por outro mantém o total e
+ * muda o curso. O aviso vai para a Etapa 3 porque `confirmarTemas` navega para
+ * lá em seguida — na Etapa 2.5 ele sairia de vista no mesmo instante — e porque
+ * é ali que fica o botão que resolve. Na primeira confirmação da sessão não há
+ * referência anterior nem plano de ensino a invalidar, e nada é dito.
+ * @param {Set<string>} agora - Ids selecionados nesta confirmação.
+ * @returns {void}
+ * @example
+ * avisarSePlanoDeEnsinoEnvelheceu(new Set(['T01', 'T04']));
+ */
+function avisarSePlanoDeEnsinoEnvelheceu(agora) {
+  const aviso = document.getElementById('avisoTemasMudaram');
+  const antes = temasConfirmados;
+  temasConfirmados = agora;
+  if (!aviso) return;
+  if (!antes) { aviso.style.display = 'none'; return; }
+  const mudou = antes.size !== agora.size || [...agora].some(id => !antes.has(id));
+  if (!mudou) { aviso.style.display = 'none'; return; }
+  aviso.style.display = 'block';
+  aviso.textContent = '⚠️ A seleção de temas mudou. O plano de ensino abaixo ainda reflete a ' +
+    'seleção anterior — regere-o antes de voltar à Etapa 4, senão a divisão em aulas ' +
+    'vai ignorar a mudança.';
 }
 
 /**
@@ -1147,6 +1220,8 @@ async function adicionarTemaComplementar() {
       if (msg.tema) {
         const t = msg.tema;
         catalogoLocal[t.id] = { selecionado: !!t.selecionado, nivel: t.nivel || 'basico' };
+        // A linha entra direto na tabela, sem passar pelos handlers de `change`.
+        liberarConfirmacaoDeTemas();
         const tbody = document.getElementById('tbodyCatalogo');
         const tr = document.createElement('tr');
         tr.dataset.id = t.id;
@@ -1277,7 +1352,14 @@ function executarPlanoAula({ refazer = false } = {}) {
 function mostrarPainelAulasNaoCabem(msg) {
   travarBotoes(BOTOES_DA_ETAPA.planoAula, false);
 
-  const sobra = msg.obtido - msg.esperado;
+  // O sinal da divergência decide o conselho. Sobrando aulas, o plano de ensino
+  // cobre mais do que cabe e o caminho é retirar tema; faltando aulas, ele cobre
+  // menos do que o curso contratou e o caminho é acrescentar. Mandar "retirar" nos
+  // dois casos — como esta tela fazia — aconselha o oposto em metade deles.
+  const diferenca = msg.obtido - msg.esperado;
+  const sobram = diferenca > 0;
+  const quantas = Math.abs(diferenca);
+  const plural = quantas === 1 ? 'aula' : 'aulas';
   const painel = document.createElement('div');
   painel.id = 'aulaNaoCabem';
   painel.style.cssText = 'padding:10px;background:#fff3cd;border:1px solid #ffc107;' +
@@ -1286,15 +1368,28 @@ function mostrarPainelAulasNaoCabem(msg) {
     '<p style="margin:0 0 6px"><strong>⚠️ Nenhum plano de aula foi gerado.</strong> ' +
     `A IA dividiu o curso em <strong>${msg.obtido} aulas</strong>, mas a carga horária ` +
     `comporta <strong>${msg.esperado}</strong>` +
-    (sobra > 0 ? ` — ${sobra} a mais do que cabe.` : '.') + '</p>' +
+    (quantas > 0
+      ? (sobram
+        ? ` — ${quantas} ${plural} a mais do que cabe.`
+        : ` — ${quantas} ${plural} a menos do que o curso contratou.`)
+      : '.') + '</p>' +
     (msg.temasAprovados !== undefined
       ? `<p style="margin:0 0 6px">A curadoria aprovou <strong>${msg.temasAprovados} tema(s)</strong>, e cada ` +
-        'um precisa aparecer em algum módulo do plano de ensino. Quando são temas demais para as aulas ' +
-        'disponíveis, refazer a divisão não resolve: o excesso já vem do plano de ensino.</p>'
-      : '<p style="margin:0 0 6px">A divisão vem do plano de ensino: se ele cobre mais do que cabe nas ' +
-        'aulas disponíveis, refazer a divisão não resolve.</p>') +
-    '<p style="margin:0 0 8px">Para o curso caber, retire um tema na Etapa 2.5 e <strong>regere o plano ' +
-    'de ensino (Etapa 3)</strong> antes de voltar aqui. Nada foi gasto com os planos de aula.</p>' +
+        'um precisa aparecer em algum módulo do plano de ensino. ' +
+        (sobram
+          ? 'Quando são temas demais para as aulas disponíveis, refazer a divisão não resolve: o ' +
+            'excesso já vem do plano de ensino.'
+          : 'Quando os temas aprovados cobrem menos do que a carga horária comporta, a divisão sai ' +
+            'curta por falta de conteúdo, não por erro de cálculo.') + '</p>'
+      : '<p style="margin:0 0 6px">A divisão vem do plano de ensino: ' +
+        (sobram
+          ? 'se ele cobre mais do que cabe nas aulas disponíveis, refazer a divisão não resolve.'
+          : 'se ele cobre menos do que a carga horária comporta, refazer a divisão não cria conteúdo.') +
+        '</p>') +
+    '<p style="margin:0 0 8px">Para o curso fechar, ' +
+    (sobram ? 'retire um tema na Etapa 2.5' : 'acrescente um tema na Etapa 2.5') +
+    ' e <strong>regere o plano de ensino (Etapa 3)</strong> antes de voltar aqui. ' +
+    'Nada foi gasto com os planos de aula.</p>' +
     '<div class="btn-row" style="justify-content:flex-start">' +
       '<button class="btn btn-secondary" id="btnAulasAjustarTemas">✏️ Ajustar temas na Etapa 2.5</button>' +
       '<button class="btn btn-ghost" id="btnAulasTentarDeNovo">↻ Tentar dividir de novo</button>' +
