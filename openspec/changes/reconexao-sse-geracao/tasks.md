@@ -52,4 +52,4 @@
 - [ ] 7.1 Curso longo: passar das 5 primeiras aulas sem queda (teste do heartbeat)
 - [ ] 7.2 Derrubar só a conexão no meio da aula 3 (desligar a rede/Wi-Fi por ~10 s, mantendo `node server.js` rodando): o log avisa a espera, o spinner para, e a geração continua da aula 3 sem refazer 1 e 2
 - [ ] 7.3 Deixar a conexão caída até esgotar o teto: erro claro, botão habilitado e banner "↻ Retomar geração" visível com as aulas preservadas
-- [ ] 7.4 Reiniciar o servidor no meio da geração: a reconexão recebe "a sessão do curso não está mais ativa", a etapa encerra e nenhuma aula nova é gerada
+- [x] 7.4 Reiniciar o servidor no meio da geração: a reconexão recebe "a sessão do curso não está mais ativa", a etapa encerra e nenhuma aula nova é gerada — verificado em 08/12/2026, sem querer: o servidor caiu durante a aula 2 de uma geração real; o log mostrou "Conexão perdida — retomando em 2s (tentativa 1 de 5)", depois a recusa da sessão, e nenhuma aula nova foi gerada

@@ -29,9 +29,9 @@ O logger SHALL NOT escrever chaves de API, cookies nem conteúdo de `.env`.
 - **THEN** o valor é omitido ou mascarado no log
 
 ### Requirement: Falha fora de rota não derruba o servidor
-Exceção não tratada e rejeição de promessa que nascem fora de uma rota — callback
-de timer, handler de stream — SHALL ser registradas e o processo SHALL continuar
-de pé: as sessões vivem só em memória, e encerrar apaga a geração em curso de
+O sistema SHALL registrar a exceção não tratada e a rejeição de promessa que
+nascem fora de uma rota — callback de timer, handler de stream — e SHALL manter
+o processo de pé: as sessões vivem só em memória, e encerrar apaga a geração em curso de
 todos os projetos abertos. O rastro SHALL ir ao console e a um arquivo local
 (`ARQUIVO_FALHAS`, por padrão `falhas.log` na raiz), com a mesma máscara de
 segredos dos demais logs, porque a rolagem do terminal se perde. Falha ao abrir a

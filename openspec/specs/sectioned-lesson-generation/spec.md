@@ -49,9 +49,16 @@ Se após as continuações a aula continuar incompleta, o sistema SHALL marcá-l
 - **THEN** essas rotas respondem normalmente, porque são o que permite diagnosticar e retomar
 
 ### Requirement: Verificação mecânica de completude
-O sistema SHALL verificar, independentemente do modelo, se todas as seções planejadas estão presentes, se síntese e referências estão ao final, se não há bloco de código ou lista abertos e se a síntese ao final é reconhecida pelo TIPO da seção (e não pelo seu título,
-sob pena de as duas verificações discordarem) e se a contagem de palavras atinge
-o mínimo da meta; abaixo do mínimo, uma passada de expansão SHALL refazer apenas as seções curtas. A seção que declarou exemplos e entregou menos SHALL entrar na mesma passada, e a aula SHALL ficar `curta` por isso — não `incompleta`, que é reservada a saída quebrada. O evento de progresso da expansão SHALL dizer por qual dos dois motivos a seção está sendo refeita, ou pelos dois.
+O sistema SHALL verificar, independentemente do modelo, se todas as seções
+planejadas estão presentes, se síntese e referências estão ao final, se não há
+bloco de código ou lista abertos e se a contagem de palavras atinge o mínimo da
+meta; abaixo do mínimo, uma passada de expansão SHALL refazer apenas as seções
+curtas. A posição da síntese SHALL ser conferida pelo TIPO da seção, e não pelo
+seu título, que é o critério com que o roteiro a colocou no fim — sob pena de as
+duas verificações discordarem e condenarem uma aula correta pelo nome do fecho.
+O evento de progresso da expansão SHALL dizer o que levou a seção de volta ao
+modelo: prosa abaixo do mínimo, exemplos declarados e não entregues (ver
+"Verificação mecânica dos exemplos declarados") ou as duas coisas.
 
 #### Scenario: Seção ausente
 - **WHEN** uma seção planejada não aparece no texto
@@ -68,9 +75,8 @@ o mínimo da meta; abaixo do mínimo, uma passada de expansão SHALL refazer ape
 - **AND** o progresso informa que a seção está curta
 
 #### Scenario: Seção na meta, sem o exemplo declarado
-- **WHEN** uma seção atinge o mínimo de palavras mas entrega menos exemplos do que declarou
-- **THEN** a mesma passada de expansão a refaz
-- **AND** o progresso informa que faltam os exemplos declarados, e não que a seção está curta
+- **WHEN** uma seção atinge o mínimo de palavras mas entra na expansão por faltar exemplo
+- **THEN** o progresso informa que faltam os exemplos declarados, e não que a seção está curta
 
 ### Requirement: Estado visível por aula
 A UI SHALL mostrar por aula um selo de estado (`completa`, `curta`, `incompleta`) no lugar do aviso que hoje some do log.
@@ -92,7 +98,6 @@ O sistema SHALL registrar `finish_reason`, tokens de saída e palavras por aula 
 #### Scenario: Log de geração
 - **WHEN** uma aula termina
 - **THEN** `geracao_log.json` contém `finish_reason`, `completionTokens` e `palavras` dessa aula
-
 
 ### Requirement: Tipo da seção normalizado em fonte única
 O sistema SHALL determinar o tipo de uma seção por uma única função pura,
@@ -248,3 +253,179 @@ identificando a aula e as seções afetadas, e registrar o mesmo no log.
 #### Scenario: Remoção avisa o usuário
 - **WHEN** ao menos um bloco é removido durante a geração de uma aula
 - **THEN** o cliente recebe evento SSE `warning` identificando a aula e as seções afetadas
+
+### Requirement: Quantidade e escopo de exemplos escolhidos pelo criador do curso
+O sistema SHALL oferecer, na Etapa 5, um controle de escolha única para o escopo
+dos exemplos (`por objetivo` ou `por aula`) e um seletor de quantidade de 0 a 3,
+com padrão `por objetivo` e `1`. As duas opções SHALL ser persistidas na
+configuração do projeto e restauradas ao reabri-lo. A quantidade `0` SHALL
+preservar o comportamento anterior à mudança: a subseção de exemplos práticos
+continua sendo produzida em prosa, sem artefatos numerados.
+
+#### Scenario: Padrão de um projeto novo
+- **WHEN** a Etapa 5 é exibida sem escolha prévia
+- **THEN** o escopo vem marcado como `por objetivo` e a quantidade como 1
+
+#### Scenario: Escolha exclusiva
+- **WHEN** o usuário marca um escopo
+- **THEN** o outro é desmarcado
+
+#### Scenario: Persistência
+- **WHEN** o projeto é salvo e reaberto
+- **THEN** o escopo e a quantidade escolhidos são restaurados
+
+#### Scenario: Quantidade zero
+- **WHEN** a quantidade escolhida é 0
+- **THEN** nenhuma instrução de artefato numerado é enviada ao modelo e a
+  contagem de palavras da seção é idêntica à do comportamento anterior
+
+### Requirement: Artefato de exemplo delimitado e contável
+O sistema SHALL instruir o modelo a produzir cada exemplo como um bloco
+delimitado por um cabeçalho `#### Exemplo N` dentro da subseção de exemplos
+práticos, e SHALL contar esses blocos mecanicamente. O delimitador SHALL ser
+independente do domínio do curso, servindo a algoritmo, receita, procedimento ou
+qualquer outro artefato que o aluno acompanhe.
+
+#### Scenario: Exemplos pedidos ao modelo
+- **WHEN** uma seção deve conter N exemplos, com N maior que zero
+- **THEN** o prompt da seção exige N blocos `#### Exemplo N`
+
+#### Scenario: Contagem dos artefatos presentes
+- **WHEN** o texto de uma seção contém blocos `#### Exemplo N`
+- **THEN** o sistema conta quantos existem, sem depender de cercas de código
+
+### Requirement: Artefato não penaliza a extensão da seção
+O sistema SHALL excluir os blocos de exemplo da contagem de palavras usada para
+decidir se uma seção ficou curta, e SHALL preservar nessa contagem o restante da
+subseção de exemplos práticos. A passada de expansão NÃO SHALL acrescentar
+exemplos além da quantidade declarada para a seção.
+
+#### Scenario: Seção rica em exemplo não é marcada curta por causa deles
+- **WHEN** uma seção atinge a meta em prosa e contém blocos de exemplo
+- **THEN** ela não é marcada `curta`
+
+#### Scenario: Prosa da subseção continua contando
+- **WHEN** a subseção de exemplos práticos contém prosa fora dos blocos
+  numerados
+- **THEN** essa prosa continua contando para a meta da seção
+
+### Requirement: Orçamento de saída cobre os exemplos
+O sistema SHALL incluir a parcela de exemplos no orçamento de saída de cada
+chamada, de modo que `metaDeProsa + exemplos × palavrasPorExemplo` nunca exceda
+o que cabe no teto do modelo. Quando a soma exceder, o sistema SHALL reduzir a
+meta de prosa e registrar que limitou.
+
+#### Scenario: Soma dentro do teto
+- **WHEN** a meta de prosa e a parcela de exemplos somadas cabem no teto
+- **THEN** a meta de prosa é aplicada sem redução
+
+#### Scenario: Soma acima do teto
+- **WHEN** a soma excede o que cabe no teto do modelo
+- **THEN** a meta de prosa é reduzida para que a soma caiba, e isso é registrado
+
+### Requirement: Distribuição dos exemplos por escopo
+O sistema SHALL atribuir a quantidade escolhida a cada seção de objetivo quando
+o escopo for `por objetivo`, sem consultar o modelo. Quando o escopo for `por
+aula`, o roteiro SHALL declarar quantos exemplos cada seção recebe, e o sistema
+SHALL recusar o roteiro cuja soma divergir da quantidade escolhida, guiando a
+retentativa com o total declarado e o esperado. Um roteiro sem o campo de
+exemplos NÃO SHALL ser recusado por essa razão.
+
+#### Scenario: Escopo por objetivo
+- **WHEN** o escopo é `por objetivo` com quantidade N
+- **THEN** cada seção de objetivo recebe N exemplos e o roteiro não é consultado
+  a respeito
+
+#### Scenario: Escopo por aula com soma correta
+- **WHEN** o escopo é `por aula` com quantidade N e o roteiro distribui N
+  exemplos entre as seções
+- **THEN** o roteiro é aceito
+
+#### Scenario: Escopo por aula com soma divergente
+- **WHEN** o roteiro distribui um total diferente de N
+- **THEN** o roteiro é recusado e a retentativa informa ao modelo o total
+  declarado e o esperado
+
+#### Scenario: Roteiro de projeto anterior
+- **WHEN** o roteiro não traz o campo de exemplos
+- **THEN** ele é aceito e a distribuição segue o escopo configurado
+
+### Requirement: Verificação mecânica dos exemplos declarados
+O sistema SHALL comparar, por seção, a quantidade de blocos de exemplo
+presentes com a quantidade declarada para aquela seção. A seção que não
+entregar os exemplos declarados SHALL ser rebaixada ao estado `curta`, e NÃO ao
+estado `incompleta`: incompleta designa saída quebrada e bloqueia as etapas
+seguintes, enquanto exemplo faltando é ambição declarada e não alcançada. A
+passada de expansão SHALL ser disparada também para essas seções, pedindo os
+artefatos que faltam.
+
+#### Scenario: Exemplos faltando
+- **WHEN** uma seção declara 2 exemplos e o texto contém 1
+- **THEN** a aula é marcada `curta`, a seção entra na lista de seções sem
+  exemplos, e nenhum motivo de incompletude é registrado
+
+#### Scenario: Expansão pede o artefato que falta
+- **WHEN** uma seção declarou mais exemplos do que entregou
+- **THEN** o prompt de expansão informa quantos faltam e quantos existem
+
+#### Scenario: Seção sem exemplos declarados
+- **WHEN** uma seção declara 0 exemplos
+- **THEN** a ausência de blocos de exemplo não altera o estado da aula
+
+### Requirement: Teto de objetivos por aula
+O sistema SHALL limitar o número de seções de objetivo do roteiro a um teto
+configurável (`MAX_OBJETIVOS_POR_AULA`, padrão 12), contando apenas as seções de
+tipo `conteudo` — a síntese e o quadro sinótico NÃO contam nesse limite. O teto
+SHALL ser declarado ao modelo no prompt do roteiro, e não apenas conferido depois
+da resposta. Independentemente do valor configurado, o sistema SHALL recusar um
+roteiro cujo número bruto de seções exceda um limite absoluto não configurável,
+tratando-o como resposta degenerada.
+
+#### Scenario: Aula no teto, com síntese e quadro sinótico
+- **WHEN** o roteiro declara exatamente o número máximo de objetivos, mais uma
+  síntese e um quadro sinótico
+- **THEN** o roteiro é aceito, ainda que o total de seções exceda o teto
+
+#### Scenario: Objetivos acima do teto
+- **WHEN** o roteiro declara mais seções de objetivo que o teto configurado
+- **THEN** o roteiro é recusado
+
+#### Scenario: Teto declarado ao modelo
+- **WHEN** o prompt do roteiro é montado
+- **THEN** ele informa o número máximo de seções de objetivo e que síntese e
+  quadro sinótico não contam nesse limite
+
+#### Scenario: Resposta degenerada
+- **WHEN** o roteiro traz um número de seções acima do limite absoluto
+- **THEN** ele é recusado mesmo que o teto configurado seja maior que esse número
+
+### Requirement: Retentativa guiada do roteiro
+O sistema SHALL guiar a retentativa de um roteiro recusado por exceder o teto de
+objetivos, informando ao modelo quantas seções de objetivo ele declarou e qual é
+o máximo, e instruindo-o a agrupar objetivos correlatos sem descartar nenhum. A
+retentativa de um roteiro recusado por formato inválido NÃO SHALL receber essa
+correção.
+
+#### Scenario: Excesso corrigido na segunda tentativa
+- **WHEN** o primeiro roteiro excede o teto e o segundo respeita o limite
+- **THEN** a aula é gerada por seções, sem cair na passada única, e o segundo
+  prompt contém o número declarado na tentativa anterior e o máximo
+
+#### Scenario: Primeira tentativa sem correção
+- **WHEN** o primeiro roteiro de uma aula é solicitado
+- **THEN** o prompt não menciona tentativa anterior
+
+#### Scenario: Aviso ao desistir por excesso de objetivos
+- **WHEN** o roteiro excede o teto nas duas tentativas
+- **THEN** o aviso enviado ao cliente nomeia o número de objetivos, o limite, o
+  parâmetro que o controla e que a aula sairá em passada única
+
+### Requirement: Meta do roteiro expressa por objetivo
+O prompt do roteiro SHALL apresentar a meta de palavras como meta de **cada**
+seção de objetivo, e não como total da aula distribuído entre as seções, em
+coerência com o dimensionamento por objetivo de aprendizagem.
+
+#### Scenario: Meta apresentada por seção
+- **WHEN** o prompt do roteiro é montado com uma meta de palavras
+- **THEN** o texto declara essa meta como sendo de cada seção de objetivo
+
