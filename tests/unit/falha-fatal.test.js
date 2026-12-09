@@ -85,6 +85,53 @@ describe('registrarFalhaFatal', () => {
   });
 });
 
+describe('registrarSubida', () => {
+  test('grava uma linha com o PID, distinguível de um rastro de exceção', () => {
+    app.registrarSubida();
+
+    const gravado = lerArquivo();
+    expect(gravado).toContain(`subida pid=${process.pid}`);
+    // Uma linha só: rastro de exceção ocupa várias e termina em linha em branco.
+    expect(gravado.trimEnd().split('\n')).toHaveLength(1);
+  });
+
+  // O arquivo só serve se as duas coisas forem legíveis lado a lado: é a
+  // vizinhança entre subidas e rastros que diz o que aconteceu.
+  test('subida → exceção → subida fica legível na ordem', () => {
+    app.registrarSubida();
+    app.registrarFalhaFatal('excecao-nao-tratada', new Error('quebrou sozinho'));
+    app.registrarSubida();
+
+    const linhas = lerArquivo().split('\n').filter(Boolean);
+    const subidas = linhas.filter(l => l.includes('=== subida pid='));
+    expect(subidas).toHaveLength(2);
+    expect(linhas.findIndex(l => l.includes('quebrou sozinho')))
+      .toBeGreaterThan(linhas.findIndex(l => l.includes('=== subida pid=')));
+  });
+
+  // Duas subidas seguidas SEM rastro entre elas são a assinatura da morte vinda
+  // de fora (supervisor, OOM): o processo anterior não teve instante para escrever.
+  test('duas subidas consecutivas sem exceção entre elas', () => {
+    app.registrarSubida();
+    app.registrarSubida();
+
+    const linhas = lerArquivo().split('\n').filter(Boolean);
+    expect(linhas).toHaveLength(2);
+    expect(linhas.every(l => l.includes('=== subida pid='))).toBe(true);
+  });
+
+  test('não propaga erro quando o arquivo não pode ser escrito', () => {
+    process.env.ARQUIVO_FALHAS = os.tmpdir(); // diretório: appendFileSync lança EISDIR
+    expect(() => app.registrarSubida()).not.toThrow();
+  });
+
+  // Importar o server.js (o que toda suíte faz) não pode sujar o arquivo: a
+  // marca é do processo que ATENDE, e só o bloco `require.main === module` a grava.
+  test('importar o módulo não escreve linha de subida', () => {
+    expect(lerArquivo()).toBe('');
+  });
+});
+
 describe('ligação com o processo', () => {
   test('exceção não tratada e rejeição não tratada têm tratador registrado', () => {
     expect(process.listenerCount('uncaughtException')).toBeGreaterThan(0);

@@ -941,6 +941,9 @@ function getSession(req, res) {
       relatorioQualidade: '',
       // Inputs do usuário por etapa (Etapas 2–4)
       inputs: {},
+      // Trava de exclusividade: `{ etapa, conexao }` enquanto uma etapa geradora
+      // roda, `null` fora disso. Ver `barrarEtapaEmCurso`.
+      etapaEmCurso: null,
       ultimoAcesso: Date.now()
     };
     res.cookie('sessionId', id, { httpOnly: true, sameSite: 'lax' });
@@ -2118,6 +2121,59 @@ function barrarSemProjetoJson(sess, res) {
   return true;
 }
 
+/**
+ * Guarda de exclusividade das rotas SSE geradoras: no máximo **uma** etapa em
+ * curso por sessão. Barrada a requisição, emite `error` e encerra; liberada,
+ * toma a trava para si antes de devolver o controle ao handler.
+ *
+ * Existe porque as etapas geradoras gravam na pasta do projeto com nomes fixos
+ * (`plano_aula{NN}.txt`, `conteudo_aula{NN}.txt`, manifestos). Duas execuções
+ * simultâneas da mesma sessão escrevem nos mesmos caminhos sem se enxergar: em
+ * 09/12/2026 a Etapa 4 entregou um documento montado a partir de duas divisões
+ * diferentes do curso, porque a segunda execução encontrou os arquivos da
+ * primeira e os adotou como seus — sem pagar por eles, e portanto sem nenhum
+ * sinal de custo denunciando a troca.
+ *
+ * A trava é **solta em `res.on('close')`**, não em `finally`: `close` dispara em
+ * qualquer encerramento — conclusão, erro, desconexão, exceção que escapa para
+ * `erroNaoTratado` —, enquanto um `finally` só cobre os caminhos de que o autor
+ * se lembrou. Uma trava presa deixaria a etapa inutilizável até o reinício.
+ *
+ * Dono já desconectado **perde a posse**: a Etapa 5 refaz a mesma URL depois de
+ * uma queda de conexão (ver `retomar-geracao-ui`), e recusar essa retomada por
+ * causa de uma trava órfã transformaria uma queda recuperável em falha definitiva.
+ * @param {Object} sess
+ * @param {express.Response} res
+ * @param {string} etapa - Nome legível da etapa, usado na mensagem de recusa.
+ * @returns {boolean} `true` se a requisição foi barrada (o handler deve retornar).
+ * @example
+ * if (barrarEtapaEmCurso(sess, res, 'plano de aula')) return;
+ */
+function barrarEtapaEmCurso(sess, res, etapa) {
+  const atual = sess.etapaEmCurso;
+  if (atual && !atual.conexao.disconnected) {
+    // Só o nome da etapa: nome de curso e pasta do projeto não entram no log.
+    logger.warn(`[trava] "${etapa}" recusada: "${atual.etapa}" em curso nesta sessão.`);
+    if (!res.headersSent) sseHeaders(res);
+    send(res, {
+      type: 'error',
+      message: `A etapa "${atual.etapa}" já está em execução nesta sessão. Espere ela terminar antes de iniciar outra — duas gerações ao mesmo tempo gravam nos mesmos arquivos e corrompem o resultado.`,
+      etapaEmCurso: atual.etapa
+    });
+    res.end();
+    return true;
+  }
+  if (atual) logger.info(`[trava] "${etapa}" assume a trava de "${atual.etapa}", cuja conexão já caiu.`);
+  const conexao = clientAbort(res);
+  sess.etapaEmCurso = { etapa, conexao };
+  // Só solta se ainda for a MESMA trava: sem esta checagem, o `close` tardio de
+  // uma conexão que já perdeu a posse soltaria a trava do sucessor.
+  res.on('close', () => {
+    if (sess.etapaEmCurso?.conexao === conexao) sess.etapaEmCurso = null;
+  });
+  return false;
+}
+
 // ── Contador global de tokens utilizados (todas as etapas/sessões) ─────────
 const tokenUsage = { prompt: 0, completion: 0, total: 0 };
 
@@ -2463,6 +2519,7 @@ app.post('/api/metodologia/confirmar', async (req, res) => {
 app.get('/api/qualidade', async (req, res) => {
   const sess = getSession(req, res);
   if (barrarSemProjeto(sess, res)) return;
+  if (barrarEtapaEmCurso(sess, res, 'relatório de qualidade')) return;
   if (!sess.conteudo && !sess.conteudoPorAula?.length) {
     return sseError(res, 'Conclua ao menos a Etapa 5 antes de gerar o relatório de qualidade.');
   }
@@ -2517,6 +2574,7 @@ app.get('/api/qualidade', async (req, res) => {
 app.get('/api/ppc', async (req, res) => {
   const sess = getSession(req, res);
   if (barrarSemProjeto(sess, res)) return;
+  if (barrarEtapaEmCurso(sess, res, 'exportação do PPC')) return;
   if (!sess.conteudo) {
     return sseError(res, 'Conclua a Etapa 5 antes de gerar o PPC.');
   }
@@ -2877,6 +2935,7 @@ async function lerTemasDosObjetivos(sess, client = null) {
 app.get('/api/search', async (req, res) => {
   const sess = getSession(req, res);
   if (barrarSemProjeto(sess, res)) return;
+  if (barrarEtapaEmCurso(sess, res, 'pesquisa web')) return;
   sseHeaders(res);
   const client = clientAbort(res);
   const { topicos = '', limite = 3, semBusca } = req.query;
@@ -3069,6 +3128,7 @@ app.get('/api/search', async (req, res) => {
 app.get('/api/curadoria/extrair', async (req, res) => {
   const sess = getSession(req, res);
   if (barrarSemProjeto(sess, res)) return;
+  if (barrarEtapaEmCurso(sess, res, 'curadoria — extração de temas')) return;
   // task 2.1 — verificar pesquisa.txt
   if (!readMemory(sess, 'pesquisa')) {
     return res.status(400).json({ error: 'Pesquisa não encontrada. Execute a Etapa 2 (Pesquisa Web) antes da curadoria.' });
@@ -3225,6 +3285,7 @@ app.get('/api/curadoria/extrair', async (req, res) => {
 app.get('/api/curadoria/consolidar', async (req, res) => {
   const sess = getSession(req, res);
   if (barrarSemProjeto(sess, res)) return;
+  if (barrarEtapaEmCurso(sess, res, 'curadoria — consolidação de temas')) return;
   const topicosPath = path.join(scrPath(sess), 'topicos_por_pesquisa.json');
   // task 3.1 — verificar arquivo de tópicos
   if (!fs.existsSync(topicosPath)) {
@@ -3391,6 +3452,7 @@ app.post('/api/curadoria/confirmar', async (req, res) => {
 app.get('/api/curadoria/pesquisa-complementar', async (req, res) => {
   const sess = getSession(req, res);
   if (barrarSemProjeto(sess, res)) return;
+  if (barrarEtapaEmCurso(sess, res, 'curadoria — pesquisa complementar')) return;
   const catalogoPath = path.join(courseScrDir(sess), 'catalogo_temas.json');
   const temaBruto = String(req.query.tema || '').trim();
 
@@ -3496,6 +3558,7 @@ app.get('/api/curadoria/pesquisa-complementar', async (req, res) => {
 app.get('/api/plano-ensino', async (req, res) => {
   const sess = getSession(req, res);
   if (barrarSemProjeto(sess, res)) return;
+  if (barrarEtapaEmCurso(sess, res, 'plano de ensino')) return;
 
   // tasks 6.1-6.2: catálogo de temas obrigatório
   const catalogoPath = path.join(scrPath(sess), 'catalogo_temas.json');
@@ -3601,9 +3664,27 @@ const PLANO_AULA_META_PALAVRAS = Number(process.env.PLANO_AULA_META_PALAVRAS) ||
 // não a viola, e há teste garantindo que esta folga continua válida.
 const PLANO_AULA_MAX_TOKENS = Number(process.env.PLANO_AULA_MAX_TOKENS) || 8000;
 
+/**
+ * Tentativas de dividir o curso em exatamente `numAulas` aulas.
+ *
+ * Três, e não uma como antes, porque a divisão roda no modelo econômico e
+ * devolve JSON curto: o custo de insistir é baixo perto do de entregar um curso
+ * que não fecha a carga horária. O valor certo só a operação diz, daí ser
+ * configurável.
+ *
+ * Lido a cada chamada, e não fixado na carga do módulo, pelo mesmo motivo de
+ * `arquivoDeFalhas()`: um teto que o teste não consegue variar é um teto não
+ * verificado.
+ * @returns {number} Teto de `PLANO_AULA_MAX_TENTATIVAS` (mínimo 1, padrão 3).
+ */
+function maxTentativasDivisao() {
+  return Math.max(1, Number(process.env.PLANO_AULA_MAX_TENTATIVAS) || 3);
+}
+
 app.get('/api/plano-aula', async (req, res) => {
   const sess = getSession(req, res);
   if (barrarSemProjeto(sess, res)) return;
+  if (barrarEtapaEmCurso(sess, res, 'plano de aula')) return;
   sseHeaders(res);
   const client = clientAbort(res);
   const pararPing = heartbeatSSE(res); // rota longa: um plano por aula, curso inteiro
@@ -3626,14 +3707,42 @@ app.get('/api/plano-aula', async (req, res) => {
     let aulas = null;
     if (req.query.refazer !== '1') {
       const manifesto = lerJsonSeguro(manifestoPath);
-      if (Array.isArray(manifesto?.aulas) && manifesto.aulas.length === numAulas) aulas = manifesto.aulas;
+      if (Array.isArray(manifesto?.aulas)) {
+        if (manifesto.aulas.length === numAulas) {
+          aulas = manifesto.aulas;
+        } else {
+          // Manifesto de antes do alvo exato. Ele já era descartado aqui, só que
+          // em silêncio — e como nunca batia, toda execução replanejava e regerava
+          // o curso inteiro, pagando de novo sem que a tela dissesse por quê.
+          send(res, {
+            type: 'progress',
+            message: `O plano anterior tinha ${manifesto.aulas.length} aula(s) para um curso de ${numAulas} — não fechava a carga horária e será refeito.`
+          });
+        }
+      }
     } else {
       fs.rmSync(manifestoPath, { force: true });
       fs.readdirSync(scrDir).filter(f => /^plano_aula\d+\.txt$/.test(f)).forEach(f => fs.rmSync(path.join(scrDir, f), { force: true }));
     }
     const retomando = !!aulas;
     if (!aulas) {
-      aulas = await planLessons(sess, planoEnsino, msg => send(res, { type: 'progress', message: msg }), client.signal);
+      const planejado = await planLessons(sess, planoEnsino, msg => send(res, { type: 'progress', message: msg }), client.signal);
+      if (client.disconnected) return;
+      // Não fecha a carga horária: a etapa para AQUI, antes de gravar o manifesto
+      // e antes da primeira chamada paga do laço, e devolve a decisão ao usuário.
+      if (planejado.divergencia) {
+        const temasAprovados = temasAprovadosDaCuradoria(sess);
+        send(res, {
+          type: 'aulas_nao_cabem',
+          obtido: planejado.divergencia.obtido,
+          esperado: planejado.divergencia.esperado,
+          tentativas: planejado.divergencia.tentativas,
+          ...(temasAprovados === null ? {} : { temasAprovados }),
+          message: `A divisão do curso não fecha: ${planejado.divergencia.obtido} aula(s) para um curso de ${planejado.divergencia.esperado}.`
+        });
+        return;
+      }
+      aulas = planejado.aulas;
       fs.writeFileSync(manifestoPath, JSON.stringify({ geradoEm: new Date().toISOString(), aulas }, null, 2), 'utf-8');
     }
     sess.aulas = aulas;
@@ -3743,15 +3852,31 @@ app.get('/api/plano-aula', async (req, res) => {
 
 // ── Planeja a divisão do curso em aulas (título + módulo + objetivos) ──────
 /**
+ * Divide o curso em exatamente `numAulas` aulas (`carga × 60 ÷ duração`).
+ *
  * Ajuste 2: usa EXCLUSIVAMENTE o plano de ensino como referência curricular
  * (nunca truncado) e exige um campo "modulo" rastreável a um módulo real do
  * plano de ensino, permitindo auditar a aderência da grade ao currículo.
+ *
+ * `numAulas` é **alvo exato**, não aproximação. Até esta mudança a função ficava
+ * com "o resultado mais próximo" e retornava como se tivesse dado certo: a tela
+ * anunciava "22 aula(s) identificada(s)" para um curso de 20, o número errado
+ * virava o `total` do prompt de cada aula e o curso entregue estourava a carga
+ * horária — tudo sem ninguém decidir por isso. Agora a divergência que
+ * sobrevive às tentativas é **devolvida ao chamador**, que decide (em
+ * `/api/plano-aula`, parando antes de gerar qualquer plano e passando a palavra
+ * ao usuário).
  * @param {Object} sess
  * @param {string} [planoEnsinoOverride] - Plano de ensino a usar no lugar do da sessão.
  * @param {function(string): void} [onProgress] - Mensagens de progresso.
  * @param {AbortSignal} [signal]
- * @returns {Promise<Array<{titulo: string, modulo: string, objetivos: string}>>} `LessonMeta[]`
- *   (no mínimo uma aula com o nome do curso, se a resposta vier vazia).
+ * @returns {Promise<{aulas: Array<{titulo: string, modulo: string, objetivos: string}>,
+ *   divergencia: ?{obtido: number, esperado: number, tentativas: number[]}}>}
+ *   `aulas` nunca vem vazio (no mínimo uma aula com o nome do curso, se a
+ *   resposta vier vazia); `divergencia` é `null` quando a quantidade fecha.
+ * @example
+ * const { aulas, divergencia } = await planLessons(sess);
+ * if (divergencia) return; // não fecha a carga horária: quem chamou decide
  */
 async function planLessons(sess, planoEnsinoOverride, onProgress = () => {}, signal = undefined) {
   const { nome, carga, duracao, nivel, publico, modalidade } = sess.config;
@@ -3780,24 +3905,56 @@ async function planLessons(sess, planoEnsinoOverride, onProgress = () => {}, sig
     return Array.isArray(parsed.aulas) ? parsed.aulas : [];
   };
 
-  let aulas = await chamarSkill();
+  let aulas = [];
+  const tentativas = [];
 
-  if (aulas.length !== numAulas && aulas.length > 0) {
-    onProgress(`A IA retornou ${aulas.length} aula(s) em vez de ${numAulas}; tentando novamente...`);
-    logger.warn(`[planLessons] Esperado ${numAulas} aulas, recebido ${aulas.length}. Tentando novamente com prompt de correção.`);
+  const maxTentativas = maxTentativasDivisao();
 
-    const retryAulas = await chamarSkill(aulas.length);
-    if (retryAulas.length > 0) {
-      const acertouRetry = retryAulas.length === numAulas;
-      const retryMaisProximo = Math.abs(retryAulas.length - numAulas) < Math.abs(aulas.length - numAulas);
-      if (acertouRetry || retryMaisProximo) aulas = retryAulas;
-      if (!acertouRetry) {
-        logger.warn(`[planLessons] Segunda tentativa retornou ${retryAulas.length} aulas (esperado ${numAulas}). Prosseguindo com ${aulas.length} aula(s), o resultado mais próximo do esperado.`);
-      }
+  for (let tentativa = 1; tentativa <= maxTentativas; tentativa++) {
+    // Da segunda em diante o modelo recebe quantas aulas ele próprio devolveu,
+    // para corrigir a partir do erro concreto em vez de reler o mesmo pedido.
+    const obtidas = await chamarSkill(tentativa === 1 ? undefined : aulas.length);
+    // Resposta vazia é falha de geração, não divergência de quantidade: insistir
+    // com um "corrija de 0 para N" não corrige nada. Cai no fallback abaixo.
+    if (!obtidas.length) break;
+
+    aulas = obtidas;
+    tentativas.push(obtidas.length);
+    if (obtidas.length === numAulas) break;
+
+    if (tentativa < maxTentativas) {
+      onProgress(`A IA retornou ${obtidas.length} aula(s) em vez de ${numAulas}; tentando novamente (tentativa ${tentativa + 1} de ${maxTentativas})...`);
+      logger.warn(`[planLessons] Tentativa ${tentativa}: ${obtidas.length} aulas, esperado ${numAulas}.`);
     }
   }
 
-  return aulas.length ? aulas : [{ titulo: nome, objetivos: 'Cobrir o conteúdo geral do curso' }];
+  if (!aulas.length) {
+    return { aulas: [{ titulo: nome, objetivos: 'Cobrir o conteúdo geral do curso' }], divergencia: null };
+  }
+
+  if (aulas.length !== numAulas) {
+    logger.warn(`[planLessons] Divergência persistente: tentativas ${tentativas.join(', ')} para ${numAulas} aulas esperadas.`);
+    return { aulas, divergencia: { obtido: aulas.length, esperado: numAulas, tentativas } };
+  }
+
+  return { aulas, divergencia: null };
+}
+
+/**
+ * Quantidade de temas que a curadoria aprovou, para o painel de decisão poder
+ * dizer onde o excesso provavelmente nasceu.
+ *
+ * Cada tema aprovado é obrigado a aparecer em ao menos um módulo do plano de
+ * ensino (ver `planoEnsinoSkill`). Quando o plano carrega mais temas do que as
+ * aulas comportam, nenhuma retentativa na divisão resolve — o excesso já veio
+ * no insumo, e o caminho é a Etapa 2.5.
+ * @param {Object} sess
+ * @returns {?number} Quantidade de temas selecionados, ou `null` se não houver catálogo.
+ */
+function temasAprovadosDaCuradoria(sess) {
+  const temas = sess.catalogoTemas?.temas;
+  if (!Array.isArray(temas)) return null;
+  return temas.filter(t => t?.selecionado).length;
 }
 
 /**
@@ -4128,6 +4285,7 @@ app.post('/api/orcamento', (req, res) => {
 app.get('/api/pesquisa-modulos', async (req, res) => {
   const sess = getSession(req, res);
   if (barrarSemProjeto(sess, res)) return;
+  if (barrarEtapaEmCurso(sess, res, 'pesquisa por módulo')) return;
   const aulas = lerAulasDoProjeto(sess);
   if (!aulas.length) return sseError(res, 'Conclua a Etapa 4 (plano de aula) antes de pesquisar por módulo.');
   sseHeaders(res);
@@ -5029,6 +5187,7 @@ function parseAulasAlvo(valor, total) {
 // responde `error` se N estiver fora do intervalo ou se não houver plano.
 app.get('/api/conteudo', async (req, res) => {
   const sess = getSession(req, res);
+  if (barrarEtapaEmCurso(sess, res, 'conteúdo das aulas')) return;
   // Sessão sem curso configurado: ou a Etapa 1 nunca foi feita, ou o servidor reiniciou e
   // perdeu a sessão (ela vive só em memória). Sem esta recusa a reconexão automática do
   // cliente cairia em planLessons com config vazia, planejando e gerando um curso novo.
@@ -5063,13 +5222,23 @@ app.get('/api/conteudo', async (req, res) => {
   const preview = req.query.preview === '1';
 
   try {
-    // Um plano com MAIS aulas que a fórmula é válido (`numAulasEsperado` é um mínimo
-    // estimado): replanejar nesse caso nunca converge, gasta uma chamada de LLM por
-    // requisição e, como planLessons é não-determinístico, muda os índices entre o
-    // modal de seleção e esta requisição. O preview nunca replaneja, pelo mesmo motivo.
+    // `numAulasEsperado` é alvo exato (ver `planLessons`), mas um plano MAIOR que
+    // ele não é replanejado aqui: a Etapa 4 já gravou o manifesto e os
+    // `plano_aula{NN}.txt`, e replanejar nesta etapa os invalidaria em silêncio —
+    // trocaria um defeito invisível por outro. Replanejar também nunca converge,
+    // gasta uma chamada de LLM por requisição e, como planLessons é
+    // não-determinístico, muda os índices entre o modal de seleção e esta
+    // requisição. O preview nunca replaneja, pelo mesmo motivo. O que se faz é
+    // avisar e apontar a Etapa 4.
     let aulas;
     if (sess.aulas?.length >= numAulasEsperado) {
       aulas = sess.aulas;
+      if (aulas.length > numAulasEsperado) {
+        send(res, {
+          type: 'warning',
+          text: `O plano de aulas tem ${aulas.length} aula(s) para um curso de ${numAulasEsperado} — a carga horária não fecha. Refaça a Etapa 4 para corrigir; o conteúdo será gerado com o plano atual.`
+        });
+      }
     } else if (preview) {
       if (!sess.aulas?.length) {
         send(res, { type: 'error', message: 'O plano de aulas ainda não foi gerado — conclua a Etapa 4 antes de pré-visualizar.' });
@@ -5077,7 +5246,17 @@ app.get('/api/conteudo', async (req, res) => {
       }
       aulas = sess.aulas;
     } else {
-      aulas = await planLessons(sess, planoEnsino, msg => send(res, { type: 'progress', message: msg }), client.signal);
+      const planejado = await planLessons(sess, planoEnsino, msg => send(res, { type: 'progress', message: msg }), client.signal);
+      aulas = planejado.aulas;
+      // Aqui a divergência avisa mas não interrompe: parar a Etapa 5 por causa
+      // dela deixaria o usuário sem conteúdo E sem caminho, porque a decisão
+      // (refazer a divisão, ou ajustar os temas) pertence à Etapa 4.
+      if (planejado.divergencia) {
+        send(res, {
+          type: 'warning',
+          text: `A divisão do curso ficou em ${planejado.divergencia.obtido} aula(s) para um curso de ${planejado.divergencia.esperado}. Refaça a Etapa 4 para corrigir a grade.`
+        });
+      }
     }
     sess.aulas = aulas;
 
@@ -5901,6 +6080,7 @@ function buildDocx(config, stepLabel, content, sites = []) {
 app.get('/api/revisao-qualidade', async (req, res) => {
   const sess = getSession(req, res);
   if (barrarSemProjeto(sess, res)) return;
+  if (barrarEtapaEmCurso(sess, res, 'revisão de qualidade')) return;
   restoreConteudoPorAula(sess);
   if (!sess.conteudoPorAula?.length) {
     return sseError(res, 'Conclua a Etapa 5 antes de gerar a revisão de qualidade.');
@@ -6214,6 +6394,7 @@ function buildAuditSection(metricasPorAula) {
 app.get('/api/aplicar-melhorias/confirmar', async (req, res) => {
   const sess = getSession(req, res);
   if (barrarSemProjeto(sess, res)) return;
+  if (barrarEtapaEmCurso(sess, res, 'aplicação de melhorias')) return;
 
   restoreConteudoPorAula(sess);
   if (!sess.conteudoPorAula?.length) {
@@ -7135,12 +7316,49 @@ function arquivoDeFalhas() {
 function registrarFalhaFatal(rotulo, erro) {
   const rastro = erro?.stack || erro?.message || String(erro);
   logger.error(`[${rotulo}] ${rastro}`);
-  try {
-    fs.appendFileSync(arquivoDeFalhas(), `[${new Date().toISOString()}] ${rotulo}
+  anexarAoArquivoDeFalhas(`[${new Date().toISOString()}] ${rotulo}
 ${logger.ocultar(rastro)}
 
 `);
+}
+
+/**
+ * Anexa um bloco ao arquivo de falhas sem deixar o erro de escrita escapar.
+ *
+ * Um disco cheio ou uma permissão negada não podem derrubar o processo **pelo
+ * caminho da própria rede de segurança** — seria o defeito que ela existe para
+ * evitar. Quem chama já mandou o essencial ao console.
+ * @param {string} bloco - Texto já formatado e já com a máscara de segredos aplicada.
+ * @returns {void}
+ */
+function anexarAoArquivoDeFalhas(bloco) {
+  try {
+    fs.appendFileSync(arquivoDeFalhas(), bloco);
   } catch { /* disco cheio ou sem permissão: o console já levou o rastro */ }
+}
+
+/**
+ * Marca no arquivo de falhas que um processo do servidor subiu.
+ *
+ * A marca é na SUBIDA, e não no encerramento, porque o encerramento é
+ * justamente o que não se consegue observar: medido neste projeto (Windows,
+ * Node 22), um processo morto por supervisor — `node --watch` reiniciando por
+ * mudança de arquivo, inclusive mudança feita pelo OneDrive ao sincronizar a
+ * pasta — não recebe `SIGTERM`, `SIGINT`, `SIGHUP`, `SIGBREAK` nem evento
+ * `exit`. Não existe instante em que ele possa escrever.
+ *
+ * O fim de um processo passa então a ser inferido pelo começo do seguinte:
+ * duas subidas consecutivas **sem exceção entre elas** significam morte vinda
+ * de fora; subida precedida de rastro significa que ele quebrou sozinho. Sem
+ * esta linha, um `falhas.log` vazio depois de um sumiço é ambíguo — e foi essa
+ * ambiguidade que fez a investigação de 08/12/2026 apontar para a causa errada.
+ * @returns {void}
+ * @example
+ * registrarSubida();
+ * // falhas.log: [2026-12-09T19:27:11.000Z] === subida pid=19060 ===
+ */
+function registrarSubida() {
+  anexarAoArquivoDeFalhas(`[${new Date().toISOString()}] === subida pid=${process.pid} ===\n`);
 }
 
 process.on('unhandledRejection', (motivo) => registrarFalhaFatal('rejeicao-nao-tratada', motivo));
@@ -7154,6 +7372,9 @@ if (require.main === module) {
   for (const aviso of orcamento.validarModelos()) logger.warn(`[modelos] ${aviso.mensagem}`);
   const HOST = hostDeBind();
   setInterval(limparSessoesInativas, 30 * 60 * 1000).unref();
+  // Antes de ouvir a porta: assim uma subida que morra em EADDRINUSE também
+  // deixa marca. Sem isso "subiu e morreu na hora" ficaria igual a "não subiu".
+  registrarSubida();
   const servidor = app.listen(PORT, HOST, () => {
     logger.info(`Servidor rodando em http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT} (bind ${HOST})`);
   });
@@ -7187,6 +7408,8 @@ module.exports.buildDocx = buildDocx;
 module.exports.limparSessoesInativas = limparSessoesInativas;
 module.exports.validarPastaProjeto = validarPastaProjeto;
 module.exports.registrarFalhaFatal = registrarFalhaFatal;
+module.exports.registrarSubida = registrarSubida;
+module.exports.barrarEtapaEmCurso = barrarEtapaEmCurso;
 module.exports.arquivoDeFalhas = arquivoDeFalhas;
 // Expostos para os testes checarem a fronteira entre ler (não cria) e gravar (cria).
 module.exports.scrPath = scrPath;

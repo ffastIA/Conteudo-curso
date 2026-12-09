@@ -119,6 +119,33 @@ function markDone(step) {
   if (step === 5) atualizarBotoesDependentesDaEtapa5();
 }
 
+// Botões que disparam uma geração, agrupados por etapa. Desabilitar só o botão
+// principal deixava o "Refazer" acessível no meio de uma geração — e dois
+// disparos da mesma etapa escrevem nos mesmos arquivos do projeto. Em
+// 09/12/2026 foi assim que o plano de aula saiu com duas divisões misturadas.
+const BOTOES_DA_ETAPA = {
+  planoAula: ['btnPlanoAula', 'btnPlanoAulaRefazer'],
+  conteudo: ['btnConteudo', 'btnConteudoRefazer']
+};
+
+/**
+ * Habilita ou desabilita, em bloco, os botões que disparam uma etapa geradora.
+ *
+ * Em bloco porque a trava do servidor (`barrarEtapaEmCurso`) recusa o segundo
+ * disparo, e um botão clicável que só produz recusa é um convite ao erro.
+ * @param {string[]} ids - Ids do grupo (ver `BOTOES_DA_ETAPA`).
+ * @param {boolean} travado - `true` desabilita, `false` reabilita.
+ * @returns {void}
+ * @example
+ * travarBotoes(BOTOES_DA_ETAPA.planoAula, true);
+ */
+function travarBotoes(ids, travado) {
+  for (const id of ids) {
+    const botao = document.getElementById(id);
+    if (botao) botao.disabled = travado;
+  }
+}
+
 // ── Log panel helpers ────────────────────────────────────────────────────────
 /**
  * Limpa e exibe um painel de log de etapa.
@@ -359,7 +386,7 @@ function mostrarCustoEtapa(panel, msg) {
  *   com quedas espaçadas não esgote o teto.
  * @returns {EventSource}
  */
-function streamSSE(url, { logPanel, resultEl, onSite, onDone, onError, onDivergencia, onRetomar, aoReconectar,
+function streamSSE(url, { logPanel, resultEl, onSite, onDone, onError, onDivergencia, onAulasNaoCabem, onRetomar, aoReconectar,
   tentativaAtual = 0,
   dicaReconexaoEsgotada = 'Confira se o servidor está no ar e use "↻ Retomar geração" para continuar de onde parou.' }) {
   const resultArea = document.getElementById(resultEl);
@@ -420,6 +447,17 @@ function streamSSE(url, { logPanel, resultEl, onSite, onDone, onError, onDiverge
       es.close();
       refreshTokenCounter();
       if (onDone) onDone(fullText, msg);
+    } else if (msg.type === 'aulas_nao_cabem') {
+      // Nem erro nem conclusão: a divisão do curso não fecha a carga horária e a
+      // decisão é do usuário. A etapa parou ANTES de gerar qualquer plano, então
+      // nada foi gasto no laço — e nada foi gravado para ser aproveitado depois.
+      encerrado = true;
+      cancelScheduledRender();
+      clearSpinner(logPanel);
+      warnLog(logPanel, msg.message || 'A divisão do curso não fecha a carga horária.');
+      es.close();
+      refreshTokenCounter();
+      if (onAulasNaoCabem) onAulasNaoCabem(msg);
     } else if (msg.type === 'divergencia') {
       // A etapa parou ANTES de gastar as buscas: nome ou público-alvo descrevem
       // assunto diverso dos objetivos. Não é erro nem conclusão — é decisão do
@@ -1209,20 +1247,66 @@ function executarPlanoAula({ refazer = false } = {}) {
   document.getElementById('aulaActions').style.display = 'none';
 
   const logPanel = initLog('logAula');
-  document.getElementById('btnPlanoAula').disabled = true;
+  document.getElementById('aulaNaoCabem')?.remove();
+  travarBotoes(BOTOES_DA_ETAPA.planoAula, true);
 
   streamSSE(`/api/plano-aula?observacoes=${observacoes}${refazer ? '&refazer=1' : ''}`, {
     logPanel,
     resultEl: 'resultAula',
     onDone() {
       document.getElementById('aulaActions').style.display = 'flex';
-      document.getElementById('btnPlanoAula').disabled = false;
+      travarBotoes(BOTOES_DA_ETAPA.planoAula, false);
       markDone(4);
     },
     onError() {
-      document.getElementById('btnPlanoAula').disabled = false;
-    }
+      travarBotoes(BOTOES_DA_ETAPA.planoAula, false);
+    },
+    onAulasNaoCabem: mostrarPainelAulasNaoCabem
   });
+}
+
+/**
+ * Painel de decisão quando a divisão do curso não fecha a carga horária.
+ *
+ * A Etapa 4 NÃO é marcada como concluída: nada foi gerado, e marcar daria à
+ * tela a aparência de um curso pronto. Os botões voltam a ficar habilitados
+ * porque refazer é uma das saídas legítimas.
+ * @param {{obtido: number, esperado: number, temasAprovados?: number}} msg - Evento `aulas_nao_cabem`.
+ * @returns {void}
+ */
+function mostrarPainelAulasNaoCabem(msg) {
+  travarBotoes(BOTOES_DA_ETAPA.planoAula, false);
+
+  const sobra = msg.obtido - msg.esperado;
+  const painel = document.createElement('div');
+  painel.id = 'aulaNaoCabem';
+  painel.style.cssText = 'padding:10px;background:#fff3cd;border:1px solid #ffc107;' +
+    'border-radius:4px;margin-top:8px;font-size:0.9rem';
+  painel.innerHTML =
+    '<p style="margin:0 0 6px"><strong>⚠️ Nenhum plano de aula foi gerado.</strong> ' +
+    `A IA dividiu o curso em <strong>${msg.obtido} aulas</strong>, mas a carga horária ` +
+    `comporta <strong>${msg.esperado}</strong>` +
+    (sobra > 0 ? ` — ${sobra} a mais do que cabe.` : '.') + '</p>' +
+    (msg.temasAprovados !== undefined
+      ? `<p style="margin:0 0 6px">A curadoria aprovou <strong>${msg.temasAprovados} tema(s)</strong>, e cada ` +
+        'um precisa aparecer em algum módulo do plano de ensino. Quando são temas demais para as aulas ' +
+        'disponíveis, refazer a divisão não resolve: o excesso já vem do plano de ensino.</p>'
+      : '<p style="margin:0 0 6px">A divisão vem do plano de ensino: se ele cobre mais do que cabe nas ' +
+        'aulas disponíveis, refazer a divisão não resolve.</p>') +
+    '<p style="margin:0 0 8px">Para o curso caber, retire um tema na Etapa 2.5 e <strong>regere o plano ' +
+    'de ensino (Etapa 3)</strong> antes de voltar aqui. Nada foi gasto com os planos de aula.</p>' +
+    '<div class="btn-row" style="justify-content:flex-start">' +
+      '<button class="btn btn-secondary" id="btnAulasAjustarTemas">✏️ Ajustar temas na Etapa 2.5</button>' +
+      '<button class="btn btn-ghost" id="btnAulasTentarDeNovo">↻ Tentar dividir de novo</button>' +
+    '</div>';
+  document.getElementById('logAula').after(painel);
+
+  document.getElementById('btnAulasAjustarTemas').addEventListener('click', () => {
+    goStep(25); // a Etapa 2.5 é a seção `step25` (ver `data-step="25"` na navegação)
+    document.getElementById('step25')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  document.getElementById('btnAulasTentarDeNovo')
+    .addEventListener('click', () => executarPlanoAula({ refazer: true }));
 }
 
 document.getElementById('btnPlanoAula').addEventListener('click', () => executarPlanoAula());
@@ -1520,13 +1604,13 @@ async function executarPreview(aulaIdx = 0, { tentativa = 0 } = {}) {
   } catch { /* falha silenciosa — preview tenta mesmo assim */ }
   document.getElementById('previewCard').style.display = '';
   document.getElementById('previewAcoes').style.display = 'none';
-  document.getElementById('btnConteudo').disabled = true;
+  travarBotoes(BOTOES_DA_ETAPA.conteudo, true);
   // Reconexão não repete a confirmação de orçamento: o usuário já autorizou esta
   // prévia, e perguntar de novo a cada queda transformaria a retomada em entrevista.
   if (!tentativa) {
     document.getElementById('resultPreview').innerHTML = '';
     if (!(await confirmarEstimativa('conteudo'))) {
-      document.getElementById('btnConteudo').disabled = false;
+      travarBotoes(BOTOES_DA_ETAPA.conteudo, false);
       return;
     }
   }
@@ -1544,7 +1628,7 @@ async function executarPreview(aulaIdx = 0, { tentativa = 0 } = {}) {
     dicaReconexaoEsgotada: 'Confira se o servidor está no ar e peça a prévia de novo.',
     onRetomar: () => executarPreview(aulaIdx), // mesma aula: não reabre o modal de seleção
     onDone(_texto, msg) {
-      document.getElementById('btnConteudo').disabled = false;
+      travarBotoes(BOTOES_DA_ETAPA.conteudo, false);
       state._previewFullText = msg?.fullText || '';
       // "Aprovar e Gerar Todas as Aulas" se desabilita ao ser clicado, como trava
       // contra duplo clique. A trava tem de ser levantada aqui: sem isto, quem
@@ -1555,7 +1639,7 @@ async function executarPreview(aulaIdx = 0, { tentativa = 0 } = {}) {
       document.getElementById('previewAcoes').style.display = '';
     },
     onError() {
-      document.getElementById('btnConteudo').disabled = false;
+      travarBotoes(BOTOES_DA_ETAPA.conteudo, false);
     }
   });
 }
@@ -1601,7 +1685,7 @@ async function executarConteudo({ aulas = null, refazer = false, tentativa = 0 }
       ? '💡 As orientações mudaram desde a prévia aprovada — o conteúdo seguirá as orientações atuais.'
       : '💡 Gerando sem prévia aprovada. Use "Pré-visualizar Estilo das Aulas" se quiser conferir o estilo numa aula antes.');
   }
-  document.getElementById('btnConteudo').disabled = true;
+  travarBotoes(BOTOES_DA_ETAPA.conteudo, true);
 
   const query = aulas?.length ? `?aulas=${aulas.join(',')}` : (refazer ? '?refazer=1' : '');
   // A retomada nunca repete `refazer` nem a lista original: ver `parametrosDaRetomada`.
@@ -1614,7 +1698,7 @@ async function executarConteudo({ aulas = null, refazer = false, tentativa = 0 }
       // Todas as aulas desta rodada já ficaram prontas: reconectar aqui pediria uma
       // geração sem alvo, que varreria o curso inteiro e geraria aulas não solicitadas.
       addLog(logPanel, 'As aulas desta rodada já estão prontas — nada a retomar.', 'done');
-      document.getElementById('btnConteudo').disabled = false;
+      travarBotoes(BOTOES_DA_ETAPA.conteudo, false);
       sincronizarEstadoAulas();
       return;
     }
@@ -1628,7 +1712,7 @@ async function executarConteudo({ aulas = null, refazer = false, tentativa = 0 }
     aoReconectar: retomar,
     onDone(_texto, msg) {
       streamConteudoAtivo = null;
-      document.getElementById('btnConteudo').disabled = false;
+      travarBotoes(BOTOES_DA_ETAPA.conteudo, false);
       renderEstadosAulas(msg?.estadoAulas, msg?.incompletas);
       const total = Object.keys(msg?.estadoAulas || {}).length;
       if (!msg?.preview && total > 0) {
@@ -1653,7 +1737,7 @@ async function executarConteudo({ aulas = null, refazer = false, tentativa = 0 }
     },
     onError() {
       streamConteudoAtivo = null;
-      document.getElementById('btnConteudo').disabled = false;
+      travarBotoes(BOTOES_DA_ETAPA.conteudo, false);
       // Sem isto o banner fica escondido desde o início da geração e o usuário
       // perde o caminho de retomada justamente quando mais precisa dele. O estado
       // vem do servidor porque a queda não chega a emitir `done`.

@@ -441,7 +441,7 @@ O contexto acima governa a FORMA do ensino: sequência didática, tipo de ativid
 
 ### Prompt `planLessonsSkill`
 
-**Aplica-se a:** Divide o curso em aulas. A resposta é JSON (`LessonMeta[]`: `titulo`, `modulo`, `objetivos`).
+**Aplica-se a:** Divide o curso em aulas. A resposta é JSON (`LessonMeta[]`: `titulo`, `modulo`, `objetivos`). `numAulas` é alvo exato. Na retentativa, o bloco de correção manda **consolidar** — fundir tópicos afins para caber no total — e proíbe explicitamente remover conteúdo: o caminho natural do modelo para reduzir a contagem é descartar tema, e tema aprovado na curadoria não pode sair daqui. Quem decide cortar escopo é o usuário, na Etapa 2.5.
 
 **Usado em:** função `planLessons()`
 
@@ -456,7 +456,8 @@ Você é especialista em design instrucional para cursos de formação tecnológ
 **Prompt do usuário**
 
 ```text
-IMPORTANTE: sua resposta anterior continha {{correcao}} aula(s), mas o número exigido é exatamente 8. Ajuste cuidadosamente a divisão do conteúdo para atingir exatamente 8 aulas desta vez.
+IMPORTANTE: sua resposta anterior continha {{correcao}} aula(s), mas o número exigido é exatamente 8. Refaça a divisão para atingir exatamente 8 aulas desta vez.
+Para chegar a esse número, CONSOLIDE: redistribua e funda tópicos afins em uma mesma aula, aproveitando melhor os 90 min de cada uma. NÃO remova nem reduza conteúdo — todo tema do plano de ensino continua obrigatoriamente coberto, apenas reagrupado. Se {{correcao}} > 8, o excesso é de fragmentação, não de conteúdo.
 
 Com base EXCLUSIVAMENTE no plano de ensino abaixo, divida o curso em exatamente 8 aulas que, juntas, cubram toda a carga horária e sigam a ordem dos módulos definidos no plano de ensino.
 

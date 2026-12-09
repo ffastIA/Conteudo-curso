@@ -740,8 +740,14 @@ const planoEnsinoSkill = ({ nome, publico, carga, duracao, nivel, objetivos, eme
 
 /**
  * Divide o curso em aulas. A resposta é JSON (`LessonMeta[]`: `titulo`, `modulo`, `objetivos`).
+ *
+ * `numAulas` é alvo exato. Na retentativa, o bloco de correção manda
+ * **consolidar** — fundir tópicos afins para caber no total — e proíbe
+ * explicitamente remover conteúdo: o caminho natural do modelo para reduzir a
+ * contagem é descartar tema, e tema aprovado na curadoria não pode sair daqui.
+ * Quem decide cortar escopo é o usuário, na Etapa 2.5.
  * @param {Object} dados - `nome`, `carga`, `duracao`, `nivel`, `publico`, `modalidade`, `planoEnsino`,
- *   `numAulas` (quantidade esperada) e `correcao` (feedback de uma tentativa inválida).
+ *   `numAulas` (quantidade exigida) e `correcao` (quantas aulas a tentativa anterior devolveu).
  * @returns {Skill}
  */
 const planLessonsSkill = ({ nome, carga, duracao, nivel, publico, planoEnsino, numAulas, correcao, modalidade }) => ({
@@ -752,8 +758,13 @@ const planLessonsSkill = ({ nome, carga, duracao, nivel, publico, planoEnsino, n
   user:
     (correcao
       ? `IMPORTANTE: sua resposta anterior continha ${correcao} aula(s), mas o número ` +
-        `exigido é exatamente ${numAulas}. Ajuste cuidadosamente a divisão do conteúdo ` +
-        `para atingir exatamente ${numAulas} aulas desta vez.\n\n`
+        `exigido é exatamente ${numAulas}. Refaça a divisão para atingir exatamente ` +
+        `${numAulas} aulas desta vez.\n` +
+        `Para chegar a esse número, CONSOLIDE: redistribua e funda tópicos afins em ` +
+        `uma mesma aula, aproveitando melhor os ${duracao} min de cada uma. ` +
+        `NÃO remova nem reduza conteúdo — todo tema do plano de ensino continua ` +
+        `obrigatoriamente coberto, apenas reagrupado. Se ${correcao} > ${numAulas}, ` +
+        `o excesso é de fragmentação, não de conteúdo.\n\n`
       : '') +
     `Com base EXCLUSIVAMENTE no plano de ensino abaixo, divida o curso em ` +
     `exatamente ${numAulas} aulas que, juntas, cubram toda a carga horária e ` +

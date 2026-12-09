@@ -25,11 +25,15 @@ const CONFIG = {
   preRequisitos: '',
   pastaProjeto: PASTA
 };
-const AULAS = [
-  { titulo: 'Variáveis', modulo: 'Fundamentos', objetivos: 'declarar variáveis' },
-  { titulo: 'Funções', modulo: 'Fundamentos', objetivos: 'criar funções' },
-  { titulo: 'Objetos', modulo: 'Avançado', objetivos: 'trabalhar com objetos' }
-];
+// Dez aulas porque o curso tem dez (10 h ÷ 60 min) e a quantidade passou a ser
+// alvo exato: um plano de 3 para um curso de 10 não é mais aceito — a Etapa 4
+// para e devolve a decisão ao usuário, e `sess.aulas` nunca é preenchido. Os
+// dois módulos distintos continuam sendo o que a estimativa só sabe pelo plano.
+const AULAS = Array.from({ length: 10 }, (_, i) => ({
+  titulo: `Aula ${i + 1}`,
+  modulo: i < 5 ? 'Fundamentos' : 'Avançado',
+  objetivos: `objetivo da aula ${i + 1}`
+}));
 const ENV_ORIGINAL = { ...process.env };
 
 beforeAll(() => {
@@ -99,12 +103,13 @@ describe('GET /api/estimativa', () => {
   test('com plano: conta aulas e módulos reais', async () => {
     const ag = await sessaoComPlano();
     const conteudo = await ag.get('/api/estimativa?etapa=conteudo');
-    expect(conteudo.body.unidades).toBe(3);
+    expect(conteudo.body.unidades).toBe(AULAS.length);
+    // Os módulos são o que só o plano sabe: a fórmula carga ÷ duração não os vê.
     const modulos = await ag.get('/api/estimativa?etapa=pesquisa-modulos');
     expect(modulos.body.unidades).toBe(2);
     expect(modulos.body.modelo).toBeTruthy();
     const revisao = await ag.get('/api/estimativa?etapa=revisao');
-    expect(revisao.body.unidades).toBe(3);
+    expect(revisao.body.unidades).toBe(AULAS.length);
   });
 
   test('inclui o teto quando ORCAMENTO_USD está definido', async () => {
