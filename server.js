@@ -3681,6 +3681,71 @@ function maxTentativasDivisao() {
   return Math.max(1, Number(process.env.PLANO_AULA_MAX_TENTATIVAS) || 3);
 }
 
+/**
+ * Quantas aulas de excesso o servidor ainda reconcilia sozinho
+ * (`PLANO_AULA_TOLERANCIA_FUSAO`, padrão 2). Zero desliga a reconciliação.
+ *
+ * Lido por chamada, e não na carga do módulo, pelo mesmo motivo de
+ * {@link maxTentativasDivisao}: constante de carga não pode ser variada em teste.
+ * @returns {number}
+ */
+function toleranciaFusaoAulas() {
+  const bruto = Number(process.env.PLANO_AULA_TOLERANCIA_FUSAO);
+  return Number.isFinite(bruto) && bruto >= 0 ? bruto : 2;
+}
+
+/**
+ * Funde aulas adjacentes do mesmo módulo até a lista chegar em `numAulas`.
+ *
+ * Último recurso, depois de esgotadas as tentativas da IA e só quando SOBRAM
+ * aulas: fundir redistribui conteúdo que já existe, enquanto completar uma
+ * divisão curta exigiria inventar conteúdo que ninguém pediu. A cada passo escolhe
+ * o par adjacente do mesmo módulo com maior similaridade — o par mais parecido é
+ * o que menos perde ao virar uma aula só. Nada é descartado: títulos e objetivos
+ * das duas vão para a aula resultante, e o módulo é preservado.
+ * @param {Array<Object>} aulas - Divisão obtida (`LessonMeta[]`).
+ * @param {number} numAulas - Alvo exato.
+ * @returns {{aulas: Array<Object>, fusoes: string[]}} Lista reconciliada e o relato
+ *   de cada fusão, para o usuário ver o que o servidor fez.
+ * @example
+ * fundirAulasExcedentes(vinteEUma, 20);
+ * // { aulas: [...20], fusoes: ['"Rotas" + "Views" → "Rotas e Views"'] }
+ */
+function fundirAulasExcedentes(aulas, numAulas) {
+  const lista = [...aulas];
+  const fusoes = [];
+  while (lista.length > numAulas) {
+    let melhor = -1;
+    let melhorNota = -1;
+    for (let i = 0; i < lista.length - 1; i++) {
+      const a = lista[i];
+      const b = lista[i + 1];
+      const mesmoModulo = String(a?.modulo || '').trim() === String(b?.modulo || '').trim();
+      if (!mesmoModulo) continue;
+      const nota = fundamentacao.similaridade(
+        `${a?.titulo || ''} ${a?.objetivos || ''}`,
+        `${b?.titulo || ''} ${b?.objetivos || ''}`
+      );
+      // `>` e não `>=`: no empate fica o par mais à esquerda, e a ordem do curso
+      // torna a fusão determinística em vez de depender da varredura.
+      if (nota > melhorNota) { melhorNota = nota; melhor = i; }
+    }
+    // Nenhum par dentro de um mesmo módulo: fundir atravessando a fronteira
+    // misturaria módulos do plano de ensino, o que é pior que devolver a decisão.
+    if (melhor < 0) break;
+    const a = lista[melhor];
+    const b = lista[melhor + 1];
+    const titulo = [a?.titulo, b?.titulo].filter(Boolean).join(' e ');
+    lista.splice(melhor, 2, {
+      ...a,
+      titulo,
+      objetivos: [a?.objetivos, b?.objetivos].filter(Boolean).join('; ')
+    });
+    fusoes.push(`"${a?.titulo || 'sem título'}" + "${b?.titulo || 'sem título'}" → "${titulo}"`);
+  }
+  return { aulas: lista, fusoes };
+}
+
 app.get('/api/plano-aula', async (req, res) => {
   const sess = getSession(req, res);
   if (barrarSemProjeto(sess, res)) return;
@@ -3741,6 +3806,17 @@ app.get('/api/plano-aula', async (req, res) => {
           message: `A divisão do curso não fecha: ${planejado.divergencia.obtido} aula(s) para um curso de ${planejado.divergencia.esperado}.`
         });
         return;
+      }
+      // A IA não fechou o número, mas o excesso coube na tolerância e o servidor
+      // fundiu aulas adjacentes do mesmo módulo. Nada se perde, porém o usuário
+      // precisa saber que a grade não é exatamente a que a IA props.
+      if (planejado.fusoes?.length) {
+        send(res, {
+          type: 'warning',
+          text: `A IA dividiu o curso em ${planejado.fusoes.length + numAulas} aula(s) para um curso de ${numAulas}. ` +
+            `Para fechar a carga horária, ${planejado.fusoes.length === 1 ? 'uma aula foi unida à seguinte' : `${planejado.fusoes.length} aulas foram unidas às seguintes`} ` +
+            `dentro do mesmo módulo, sem perder conteúdo: ${planejado.fusoes.join('; ')}. Refaça a Etapa 4 se preferir outra divisão.`
+        });
       }
       aulas = planejado.aulas;
       fs.writeFileSync(manifestoPath, JSON.stringify({ geradoEm: new Date().toISOString(), aulas }, null, 2), 'utf-8');
@@ -3885,8 +3961,8 @@ async function planLessons(sess, planoEnsinoOverride, onProgress = () => {}, sig
 
   const planoEnsino = planoEnsinoOverride || sess.planoEnsino || readMemory(sess, 'plano_de_ensino');
 
-  const chamarSkill = async (correcao) => {
-    const skill = skills.planLessonsSkill({ nome, carga, duracao, nivel, publico, modalidade, planoEnsino, numAulas, correcao });
+  const chamarSkill = async (correcao, divisaoAnterior) => {
+    const skill = skills.planLessonsSkill({ nome, carga, duracao, nivel, publico, modalidade, planoEnsino, numAulas, correcao, divisaoAnterior });
     const completion = await chamarOpenAI('chat', {
       model: skill.model,
       response_format: { type: 'json_object' },
@@ -3905,22 +3981,38 @@ async function planLessons(sess, planoEnsinoOverride, onProgress = () => {}, sig
     return Array.isArray(parsed.aulas) ? parsed.aulas : [];
   };
 
+  // Melhor tentativa, não a última: `aulas` era sobrescrito a cada volta, então
+  // uma sequência 21 → 18 entregava 18 — mais longe do alvo e, por faltar em vez
+  // de sobrar, fora do alcance da reconciliação. Empate fica com a que excede.
+  const melhorQue = (candidata, atual) => {
+    if (!atual.length) return true;
+    const dc = Math.abs(candidata.length - numAulas);
+    const da = Math.abs(atual.length - numAulas);
+    if (dc !== da) return dc < da;
+    return candidata.length > numAulas && atual.length < numAulas;
+  };
+
   let aulas = [];
+  let ultima = [];
   const tentativas = [];
 
   const maxTentativas = maxTentativasDivisao();
 
   for (let tentativa = 1; tentativa <= maxTentativas; tentativa++) {
-    // Da segunda em diante o modelo recebe quantas aulas ele próprio devolveu,
-    // para corrigir a partir do erro concreto em vez de reler o mesmo pedido.
-    const obtidas = await chamarSkill(tentativa === 1 ? undefined : aulas.length);
+    // Da segunda em diante o modelo recebe quantas aulas devolveu E a divisão que
+    // produziu: sem a lista, "funda dois pares" é ordem sem objeto, e ele rederiva
+    // o curso do zero a cada tentativa em vez de corrigir o que fez.
+    const obtidas = tentativa === 1
+      ? await chamarSkill(undefined, undefined)
+      : await chamarSkill(ultima.length, ultima);
     // Resposta vazia é falha de geração, não divergência de quantidade: insistir
     // com um "corrija de 0 para N" não corrige nada. Cai no fallback abaixo.
     if (!obtidas.length) break;
 
-    aulas = obtidas;
+    ultima = obtidas;
+    if (melhorQue(obtidas, aulas)) aulas = obtidas;
     tentativas.push(obtidas.length);
-    if (obtidas.length === numAulas) break;
+    if (obtidas.length === numAulas) { aulas = obtidas; break; }
 
     if (tentativa < maxTentativas) {
       onProgress(`A IA retornou ${obtidas.length} aula(s) em vez de ${numAulas}; tentando novamente (tentativa ${tentativa + 1} de ${maxTentativas})...`);
@@ -3929,15 +4021,27 @@ async function planLessons(sess, planoEnsinoOverride, onProgress = () => {}, sig
   }
 
   if (!aulas.length) {
-    return { aulas: [{ titulo: nome, objetivos: 'Cobrir o conteúdo geral do curso' }], divergencia: null };
+    return { aulas: [{ titulo: nome, objetivos: 'Cobrir o conteúdo geral do curso' }], divergencia: null, fusoes: [] };
   }
 
   if (aulas.length !== numAulas) {
+    const excesso = aulas.length - numAulas;
+    const tolerancia = toleranciaFusaoAulas();
+    // Só excesso, e só dentro da tolerância. Faltar aula é falta de conteúdo, e o
+    // servidor não inventa conteúdo; excesso grande vem do plano de ensino, e aí
+    // quem decide o que sai do curso é o usuário, na Etapa 2.5.
+    if (excesso > 0 && excesso <= tolerancia) {
+      const { aulas: reconciliadas, fusoes } = fundirAulasExcedentes(aulas, numAulas);
+      if (reconciliadas.length === numAulas) {
+        logger.warn(`[planLessons] Reconciliado por fusão: tentativas ${tentativas.join(', ')} para ${numAulas}; ${fusoes.length} fusão(ões).`);
+        return { aulas: reconciliadas, divergencia: null, fusoes };
+      }
+    }
     logger.warn(`[planLessons] Divergência persistente: tentativas ${tentativas.join(', ')} para ${numAulas} aulas esperadas.`);
-    return { aulas, divergencia: { obtido: aulas.length, esperado: numAulas, tentativas } };
+    return { aulas, divergencia: { obtido: aulas.length, esperado: numAulas, tentativas }, fusoes: [] };
   }
 
-  return { aulas, divergencia: null };
+  return { aulas, divergencia: null, fusoes: [] };
 }
 
 /**
@@ -7454,3 +7558,5 @@ module.exports.EPSILON_ACEITE = EPSILON_ACEITE;
 module.exports.EPSILON_CONVERGENCIA = EPSILON_CONVERGENCIA;
 module.exports.readScoreHistorico = readScoreHistorico;
 module.exports.persistScoreHistorico = persistScoreHistorico;
+module.exports.fundirAulasExcedentes = fundirAulasExcedentes;
+module.exports.toleranciaFusaoAulas = toleranciaFusaoAulas;

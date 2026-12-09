@@ -57,12 +57,16 @@ afterAll(() => {
   jest.restoreAllMocks();
   fs.rmSync(PASTA, { recursive: true, force: true });
   delete process.env.PLANO_AULA_MAX_TENTATIVAS;
+  delete process.env.PLANO_AULA_TOLERANCIA_FUSAO;
 });
 
 beforeEach(() => {
   OpenAI.__reset();
   fs.rmSync(PASTA, { recursive: true, force: true });
   process.env.PLANO_AULA_MAX_TENTATIVAS = '3';
+  // Fixa a tolerância em vez de herdar o padrão: os casos abaixo dependem de
+  // EXCEDER ou não esse número, e um padrão que mude levaria os testes junto.
+  process.env.PLANO_AULA_TOLERANCIA_FUSAO = '2';
 });
 
 function parseSSE(body) {
@@ -157,15 +161,17 @@ describe('alvo exato na divisão do curso', () => {
   });
 });
 
+// Excesso ACIMA da tolerância de fusão (3 > 2): aí o servidor não reconcilia e a
+// decisão volta para o usuário. Excesso de 1 ou 2 é coberto no describe seguinte.
 describe('divergência persistente para a etapa e devolve a decisão', () => {
   test('emite aulas_nao_cabem, sem done e sem gerar plano nenhum', async () => {
-    const { agente } = await preparar([ESPERADO + 2]);
+    const { agente } = await preparar([ESPERADO + 3]);
 
     const eventos = await sse(agente, '/api/plano-aula');
     const aviso = eventos.find(e => e.type === 'aulas_nao_cabem');
 
     expect(aviso).toBeDefined();
-    expect(aviso.obtido).toBe(ESPERADO + 2);
+    expect(aviso.obtido).toBe(ESPERADO + 3);
     expect(aviso.esperado).toBe(ESPERADO);
     expect(aviso.tentativas).toHaveLength(3);
     expect(eventos.find(e => e.type === 'done')).toBeUndefined();
@@ -174,7 +180,7 @@ describe('divergência persistente para a etapa e devolve a decisão', () => {
   // O ponto da change: parar ANTES do laço, para a execução malsucedida custar
   // só as tentativas de divisão (modelo econômico, JSON curto) e não os planos.
   test('nenhum plano de aula é gerado nem gravado', async () => {
-    const { agente } = await preparar([ESPERADO + 2]);
+    const { agente } = await preparar([ESPERADO + 3]);
 
     await sse(agente, '/api/plano-aula');
 
@@ -185,7 +191,7 @@ describe('divergência persistente para a etapa e devolve a decisão', () => {
   });
 
   test('informa quantos temas a curadoria aprovou, quando há catálogo', async () => {
-    const { agente } = await preparar([ESPERADO + 2]);
+    const { agente } = await preparar([ESPERADO + 3]);
     fs.writeFileSync(path.join(SCR, 'catalogo_temas.json'), JSON.stringify({
       temas: [
         { id: 'a', tema: 'A', selecionado: true },
@@ -201,7 +207,7 @@ describe('divergência persistente para a etapa e devolve a decisão', () => {
   });
 
   test('sem catálogo de temas, o evento não inventa um número', async () => {
-    const { agente } = await preparar([ESPERADO + 2]);
+    const { agente } = await preparar([ESPERADO + 3]);
 
     const eventos = await sse(agente, '/api/plano-aula');
 
@@ -303,5 +309,105 @@ describe('retomada do manifesto', () => {
     expect(progresso).toContain(`${ESPERADO + 2} aula(s) para um curso de ${ESPERADO}`);
     expect(progresso).toContain('não fechava a carga horária');
     expect(eventos.find(e => e.type === 'done')).toBeDefined();
+  });
+});
+
+// ── Rede de segurança: excesso pequeno é reconciliado em vez de bloquear ─────
+// Um curso de 4 que sai com 5 é UMA aula de fragmentação. Mandar o usuário à
+// curadoria retirar um tema por causa disso é desproporcional — e, quando os
+// temas aprovados cabem folgadamente nas aulas, é também o diagnóstico errado.
+describe('reconciliação determinística do excesso pequeno', () => {
+  test('excesso de 1 é fundido, avisado e a etapa conclui', async () => {
+    const { agente } = await preparar([ESPERADO + 1]);
+
+    const eventos = await sse(agente, '/api/plano-aula');
+
+    expect(eventos.find(e => e.type === 'aulas_nao_cabem')).toBeUndefined();
+    expect(eventos.find(e => e.type === 'done')).toBeDefined();
+    const aviso = eventos.find(e => e.type === 'warning');
+    expect(aviso).toBeDefined();
+    expect(aviso.text).toMatch(/unida à seguinte/);
+    expect(aviso.text).toMatch(/sem perder conteúdo/);
+  });
+
+  test('a grade gravada tem exatamente a quantidade do curso', async () => {
+    const { agente } = await preparar([ESPERADO + 1]);
+    await sse(agente, '/api/plano-aula');
+
+    const r = await agente.get('/api/aulas');
+    expect(r.body.aulas).toHaveLength(ESPERADO);
+  });
+
+  test('a fusão não perde conteúdo: os dois títulos sobrevivem', async () => {
+    const { agente } = await preparar([ESPERADO + 1]);
+    await sse(agente, '/api/plano-aula');
+
+    const titulos = (await agente.get('/api/aulas')).body.aulas.map(a => a.titulo);
+    const fundido = titulos.find(t => / e /.test(t));
+    expect(fundido).toBeDefined();
+    // As 5 aulas do mock são "Aula 1".."Aula 5"; nenhuma pode sumir.
+    for (let i = 1; i <= ESPERADO + 1; i++) expect(titulos.join(' | ')).toContain(`Aula ${i}`);
+  });
+
+  test('excesso de 2 ainda cabe na tolerância', async () => {
+    const { agente } = await preparar([ESPERADO + 2]);
+    const eventos = await sse(agente, '/api/plano-aula');
+    expect(eventos.find(e => e.type === 'done')).toBeDefined();
+    expect((await agente.get('/api/aulas')).body.aulas).toHaveLength(ESPERADO);
+  });
+
+  test('tolerância 0 desliga a fusão e devolve a decisão ao usuário', async () => {
+    process.env.PLANO_AULA_TOLERANCIA_FUSAO = '0';
+    const { agente } = await preparar([ESPERADO + 1]);
+
+    const eventos = await sse(agente, '/api/plano-aula');
+
+    expect(eventos.find(e => e.type === 'aulas_nao_cabem')).toBeDefined();
+    expect(eventos.find(e => e.type === 'done')).toBeUndefined();
+  });
+
+  // Faltar aula é falta de conteúdo. Completar exigiria inventar conteúdo que
+  // ninguém pediu, então a decisão de acrescentar escopo volta para o usuário.
+  test('falta de aula nunca é reconciliada, mesmo dentro da tolerância', async () => {
+    const { agente } = await preparar([ESPERADO - 1]);
+
+    const eventos = await sse(agente, '/api/plano-aula');
+
+    const aviso = eventos.find(e => e.type === 'aulas_nao_cabem');
+    expect(aviso).toBeDefined();
+    expect(aviso.obtido).toBe(ESPERADO - 1);
+    expect(eventos.find(e => e.type === 'done')).toBeUndefined();
+  });
+
+  test('a reconciliação só entra depois de esgotadas as tentativas', async () => {
+    const { agente, tentativasDeDivisao } = await preparar([ESPERADO + 1, ESPERADO]);
+
+    const eventos = await sse(agente, '/api/plano-aula');
+
+    expect(tentativasDeDivisao()).toBe(2);
+    expect(eventos.find(e => e.type === 'warning')).toBeUndefined(); // acertou na 2ª: nada a fundir
+    expect(eventos.find(e => e.type === 'done')).toBeDefined();
+  });
+});
+
+// ── A melhor tentativa, não a última ────────────────────────────────────────
+describe('qual tentativa é conservada', () => {
+  test('entre 5 e 2 para um curso de 4, fica a de 5 — e ela é reconciliável', async () => {
+    const { agente } = await preparar([ESPERADO + 1, ESPERADO - 2, ESPERADO - 2]);
+
+    const eventos = await sse(agente, '/api/plano-aula');
+
+    // Guardar a última (2) jogaria fora a tentativa que fecha por fusão.
+    expect(eventos.find(e => e.type === 'done')).toBeDefined();
+    expect((await agente.get('/api/aulas')).body.aulas).toHaveLength(ESPERADO);
+  });
+
+  test('empate entre faltar e sobrar fica com o que sobra', async () => {
+    const { agente } = await preparar([ESPERADO - 1, ESPERADO + 1, ESPERADO - 1]);
+
+    const eventos = await sse(agente, '/api/plano-aula');
+
+    expect(eventos.find(e => e.type === 'done')).toBeDefined();
+    expect((await agente.get('/api/aulas')).body.aulas).toHaveLength(ESPERADO);
   });
 });

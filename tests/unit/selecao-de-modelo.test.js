@@ -60,7 +60,7 @@ describe('lista de modelos permitidos', () => {
   test('GET devolve a lista por papel', () => {
     const G = novo();
     const e = G.estado(sessao());
-    expect(Object.keys(e.modelosDisponiveis).sort()).toEqual(['avaliacao', 'juiz', 'pesquisa', 'redacao', 'resumos']);
+    expect(Object.keys(e.modelosDisponiveis).sort()).toEqual(['avaliacao', 'divisao', 'juiz', 'pesquisa', 'redacao', 'resumos']);
     expect(e.modelosDisponiveis.pesquisa).toEqual(['gpt-4o', 'gpt-4o-mini', 'gpt-4.1', 'gpt-4.1-mini']);
   });
 });

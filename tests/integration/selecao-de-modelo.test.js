@@ -141,21 +141,45 @@ describe('o modelo enviado à OpenAI segue a escolha', () => {
     expect(json('pesquisa.json').modelo).toBe('gpt-4o-mini');
   });
 
+  // A primeira chamada de chat de /api/plano-aula é a divisão do curso
+  // (`plano-aula.dividir`); as seguintes são um plano por aula (papel `resumos`).
+  const modeloDaDivisao = () => modelosChat()[0];
+  const modelosDosPlanos = () => new Set(modelosChat().slice(1));
+
   test('resumos e planos: a chamada de chat usa o modelo escolhido', async () => {
     const ag = await sessao();
-    await escolher(ag, { resumos: 'gpt-4o' });
+    // `gpt-4.1` e não `gpt-4o`: coincidir com o padrão da divisão faria o teste
+    // passar mesmo se os dois papéis voltassem a ser um só.
+    await escolher(ag, { resumos: 'gpt-4.1' });
     OpenAI.__setResponses([PLANO_AULAS, 'Plano detalhado gerado a partir do JSON.']);
     await sse(ag, '/api/plano-aula');
-    const modelos = modelosChat();
-    expect(modelos.length).toBeGreaterThan(0);
-    expect(new Set(modelos)).toEqual(new Set(['gpt-4o']));
+    expect(modelosChat().length).toBeGreaterThan(1);
+    expect(modelosDosPlanos()).toEqual(new Set(['gpt-4.1']));
+    expect(modeloDaDivisao()).toBe('gpt-4o'); // papel `divisao`, intocado pela escolha de resumos
   });
 
-  test('sem escolha, o plano de aula continua no modelo de economia', async () => {
+  test('sem escolha, o plano de cada aula continua no modelo de economia', async () => {
     const ag = await sessao();
     OpenAI.__setResponses([PLANO_AULAS, 'Plano detalhado gerado a partir do JSON.']);
     await sse(ag, '/api/plano-aula');
-    expect(new Set(modelosChat())).toEqual(new Set(['gpt-4o-mini']));
+    expect(modelosDosPlanos()).toEqual(new Set(['gpt-4o-mini']));
+  });
+
+  test('sem escolha, a divisão do curso usa o modelo do papel `divisao`', async () => {
+    const ag = await sessao();
+    OpenAI.__setResponses([PLANO_AULAS, 'Plano detalhado gerado a partir do JSON.']);
+    await sse(ag, '/api/plano-aula');
+    // Contar exatamente N aulas é a fraqueza do modelo econômico; a divisão saiu dele.
+    expect(modeloDaDivisao()).toBe('gpt-4o');
+  });
+
+  test('a escolha do papel `divisao` governa a divisão', async () => {
+    const ag = await sessao();
+    await escolher(ag, { divisao: 'gpt-4.1-mini' });
+    OpenAI.__setResponses([PLANO_AULAS, 'Plano detalhado gerado a partir do JSON.']);
+    await sse(ag, '/api/plano-aula');
+    expect(modeloDaDivisao()).toBe('gpt-4.1-mini');
+    expect(modelosDosPlanos()).toEqual(new Set(['gpt-4o-mini'])); // os planos seguem na economia
   });
 });
 

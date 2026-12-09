@@ -5,6 +5,7 @@
  * - `OPENAI_RESEARCH_MODEL` — pesquisa web (Responses API + web_search)
  * - `OPENAI_CONTENT_MODEL` — conteúdo das aulas
  * - `OPENAI_ECONOMY_MODEL` — demais etapas
+ * - `OPENAI_DIVISAO_MODEL` — divisão do curso em aulas (padrão: pesquisa)
  * - `OPENAI_SUMMARY_MODEL`, `OPENAI_EVAL_MODEL`, `OPENAI_JUDGE_MODEL` — papéis opcionais da governança de custo
  */
 'use strict';
@@ -76,19 +77,30 @@ const modeloAvaliacao = () => doAmbiente('OPENAI_EVAL_MODEL', modeloEconomia());
  * @returns {string}
  */
 const modeloJuiz = () => doAmbiente('OPENAI_JUDGE_MODEL', modeloConteudo());
+/**
+ * Modelo da divisão do curso em aulas (`OPENAI_DIVISAO_MODEL`; padrão: pesquisa).
+ *
+ * Papel próprio, e não o econômico das demais etapas de texto: devolver um array
+ * com exatamente N itens é a fraqueza clássica dos modelos pequenos, e esta é uma
+ * chamada por curso com saída de ~20 linhas. Em 09/12/2026 a divisão de um curso
+ * de 20 aulas no `gpt-4o-mini` devolveu 21, 18 e 21 em três tentativas.
+ * @returns {string}
+ */
+const modeloDivisao = () => doAmbiente('OPENAI_DIVISAO_MODEL', modeloPesquisa());
 
 /**
  * Papéis de modelo usados pela governança de custo.
  * @type {string[]}
  */
-const PAPEIS = ['pesquisa', 'resumos', 'redacao', 'avaliacao', 'juiz'];
+const PAPEIS = ['pesquisa', 'divisao', 'resumos', 'redacao', 'avaliacao', 'juiz'];
 
 /**
  * Modelo atual de cada papel (lê o ambiente na hora da chamada).
- * @returns {{pesquisa: string, resumos: string, redacao: string, avaliacao: string, juiz: string}}
+ * @returns {{pesquisa: string, divisao: string, resumos: string, redacao: string, avaliacao: string, juiz: string}}
  */
 const modelosPorPapel = () => ({
   pesquisa: modeloPesquisa(),
+  divisao: modeloDivisao(),
   resumos: modeloResumos(),
   redacao: modeloConteudo(),
   avaliacao: modeloAvaliacao(),
@@ -104,6 +116,9 @@ const modelosPorPapel = () => ({
 function papelDaChamada(nome) {
   const n = String(nome || '');
   if (n === 'pesquisa.web') return 'pesquisa';
+  // Antes do `return 'resumos'` final: a divisão cairia lá por exclusão, e aí
+  // `OPENAI_SUMMARY_MODEL` passaria a governá-la sem ninguém pedir.
+  if (n === 'plano-aula.dividir') return 'divisao';
   if (/^score.juiz-final/.test(n)) return 'juiz';
   if (/^(conteudo|aplicar-melhorias)./.test(n)) return 'redacao';
   if (/^(revisao|qualidade|score)./.test(n)) return 'avaliacao';
@@ -122,6 +137,7 @@ function papelDaChamada(nome) {
  */
 function resolverModelo(papel, { modeloRedacao = 'conteudo', original } = {}) {
   const definido = (nome) => (process.env[nome] || '').trim();
+  if (papel === 'divisao' && definido('OPENAI_DIVISAO_MODEL')) return modeloDivisao();
   if (papel === 'resumos' && definido('OPENAI_SUMMARY_MODEL')) return modeloResumos();
   if (papel === 'avaliacao' && definido('OPENAI_EVAL_MODEL')) return modeloAvaliacao();
   if (papel === 'juiz' && definido('OPENAI_JUDGE_MODEL')) return modeloJuiz();
@@ -134,6 +150,6 @@ function resolverModelo(papel, { modeloRedacao = 'conteudo', original } = {}) {
 
 module.exports = {
   MODEL_RESEARCH, MODEL_ECONOMY, MODEL_CONTENT, PAPEIS,
-  modeloPesquisa, modeloEconomia, modeloConteudo, modeloResumos, modeloAvaliacao, modeloJuiz,
+  modeloPesquisa, modeloEconomia, modeloConteudo, modeloDivisao, modeloResumos, modeloAvaliacao, modeloJuiz,
   modelosPorPapel, papelDaChamada, resolverModelo
 };

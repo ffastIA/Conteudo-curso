@@ -63,6 +63,7 @@ async function orcFetch(rota, opcoes) {
  */
 const ROTULOS_PAPEL = {
   pesquisa: 'Pesquisa web',
+  divisao: 'Divisão do curso em aulas',
   resumos: 'Resumos, roteiros e planos (demais etapas)',
   redacao: 'Redação do conteúdo',
   avaliacao: 'Avaliação (revisão e score)',

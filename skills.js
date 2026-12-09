@@ -16,7 +16,7 @@
 
 // Modelos centralizados em config/modelos.js (OPENAI_RESEARCH_MODEL,
 // OPENAI_CONTENT_MODEL, OPENAI_ECONOMY_MODEL), lidos na hora da chamada.
-const { MODEL_RESEARCH, MODEL_ECONOMY, modeloPesquisa, modeloEconomia, modeloConteudo } = require('./config/modelos');
+const { MODEL_RESEARCH, MODEL_ECONOMY, modeloPesquisa, modeloEconomia, modeloConteudo, modeloDivisao } = require('./config/modelos');
 // Fonte única do tipo da seção (`sinótico` | `sintese` | `conteudo`). O módulo é puro
 // e não importa `skills.js`, então não há ciclo.
 const { tipoDaSecao } = require('./conteudo-secoes');
@@ -739,32 +739,87 @@ const planoEnsinoSkill = ({ nome, publico, carga, duracao, nivel, objetivos, eme
 };
 
 /**
+ * Lista compacta de uma divisão em aulas, para o modelo poder editar a própria
+ * resposta em vez de rederivar o curso.
+ *
+ * Só número, título e módulo: os objetivos são o grosso do payload e não ajudam a
+ * decidir o que fundir ou desdobrar, enquanto o módulo delimita onde a fusão é
+ * legítima. A numeração existe para a instrução poder apontar aulas específicas.
+ * @param {Array<{titulo?: string, modulo?: string}>} aulas
+ * @returns {string} Uma linha por aula, ou aviso quando a lista vier vazia.
+ * @example
+ * listaDaDivisao([{ titulo: 'Variáveis', modulo: 'Fundamentos' }]);
+ * // '1. Variáveis [Fundamentos]'
+ */
+function listaDaDivisao(aulas) {
+  if (!Array.isArray(aulas) || !aulas.length) return '(lista indisponível)';
+  return aulas.map((a, i) =>
+    `${i + 1}. ${a?.titulo || 'sem título'} [${a?.modulo || 'sem módulo'}]`).join('\n');
+}
+
+/**
+ * Instrução de correção no sentido do erro, escolhida em código.
+ *
+ * A versão anterior mandava consolidar sempre e descrevia a condição em prosa
+ * ("se X > Y, o excesso é de fragmentação"). O modelo obedece à ordem e ignora a
+ * condição: quando a tentativa devolveu 18 para um curso de 20, a seguinte foi
+ * mandada fundir ainda mais. Condição resolvida aqui não tem como ser ignorada.
+ * @param {number} correcao - Quantas aulas a tentativa anterior devolveu.
+ * @param {number} numAulas - Quantas são exigidas.
+ * @param {(number|string)} duracao - Minutos por aula, para justificar a fusão.
+ * @returns {string} Bloco de instrução, terminado em quebra de linha.
+ * @example
+ * instrucaoDeCorrecao(22, 20, 60); // manda fundir 2 pares
+ * instrucaoDeCorrecao(18, 20, 60); // manda desdobrar 2 aulas
+ */
+function instrucaoDeCorrecao(correcao, numAulas, duracao) {
+  const diferenca = Math.abs(correcao - numAulas);
+  if (correcao > numAulas) {
+    return `Sobram ${diferenca} aula(s). FUNDA exatamente ${diferenca} par(es) de aulas ` +
+      `ADJACENTES e do MESMO módulo, unindo títulos e objetivos de cada par numa aula ` +
+      `só — os ${duracao} min comportam o conteúdo das duas. Mantenha todas as demais ` +
+      `aulas exatamente como estão, na mesma ordem.\n`;
+  }
+  return `Faltam ${diferenca} aula(s). DESDOBRE exatamente ${diferenca} aula(s) em duas ` +
+    `cada — escolha a(s) que concentra(m) mais conteúdo para os ${duracao} min ` +
+    `disponíveis e separe seus tópicos. Mantenha todas as demais aulas exatamente ` +
+    `como estão, na mesma ordem.\n`;
+}
+
+/**
  * Divide o curso em aulas. A resposta é JSON (`LessonMeta[]`: `titulo`, `modulo`, `objetivos`).
  *
- * `numAulas` é alvo exato. Na retentativa, o bloco de correção manda
- * **consolidar** — fundir tópicos afins para caber no total — e proíbe
- * explicitamente remover conteúdo: o caminho natural do modelo para reduzir a
- * contagem é descartar tema, e tema aprovado na curadoria não pode sair daqui.
- * Quem decide cortar escopo é o usuário, na Etapa 2.5.
+ * `numAulas` é alvo exato. Na retentativa o bloco de correção leva a divisão que o
+ * modelo acabou de produzir e manda uma edição delimitada no sentido do erro:
+ * fundir N pares quando sobra, desdobrar N aulas quando falta. Sem a lista em
+ * mãos uma ordem de fundir não tem objeto, e o modelo rederiva o curso inteiro a
+ * cada tentativa — foi assim que um curso de 20 aulas rendeu 21, 18 e 21.
+ *
+ * Nas duas direções o prompt proíbe remover conteúdo: o caminho natural do modelo
+ * para reduzir a contagem é descartar tema, e tema aprovado na curadoria só sai
+ * por decisão do usuário, na Etapa 2.5.
  * @param {Object} dados - `nome`, `carga`, `duracao`, `nivel`, `publico`, `modalidade`, `planoEnsino`,
- *   `numAulas` (quantidade exigida) e `correcao` (quantas aulas a tentativa anterior devolveu).
+ *   `numAulas` (quantidade exigida), `correcao` (quantas aulas a tentativa anterior
+ *   devolveu) e `divisaoAnterior` (as aulas dessa tentativa, para a edição ter objeto).
  * @returns {Skill}
+ * @example
+ * // segunda tentativa de um curso de 20 que veio com 21
+ * planLessonsSkill({ ...dados, numAulas: 20, correcao: 21, divisaoAnterior: aulas });
  */
-const planLessonsSkill = ({ nome, carga, duracao, nivel, publico, planoEnsino, numAulas, correcao, modalidade }) => ({
-  model: modeloEconomia(),
+const planLessonsSkill = ({ nome, carga, duracao, nivel, publico, planoEnsino, numAulas, correcao, divisaoAnterior, modalidade }) => ({
+  model: modeloDivisao(),
   system:
     'Você é especialista em design instrucional para cursos de formação ' +
     'tecnológica. Responda apenas com JSON válido, sem texto adicional.',
   user:
     (correcao
       ? `IMPORTANTE: sua resposta anterior continha ${correcao} aula(s), mas o número ` +
-        `exigido é exatamente ${numAulas}. Refaça a divisão para atingir exatamente ` +
-        `${numAulas} aulas desta vez.\n` +
-        `Para chegar a esse número, CONSOLIDE: redistribua e funda tópicos afins em ` +
-        `uma mesma aula, aproveitando melhor os ${duracao} min de cada uma. ` +
+        `exigido é exatamente ${numAulas}.\n\n` +
+        `Divisão que você devolveu:\n${listaDaDivisao(divisaoAnterior)}\n\n` +
+        instrucaoDeCorrecao(correcao, numAulas, duracao) +
         `NÃO remova nem reduza conteúdo — todo tema do plano de ensino continua ` +
-        `obrigatoriamente coberto, apenas reagrupado. Se ${correcao} > ${numAulas}, ` +
-        `o excesso é de fragmentação, não de conteúdo.\n\n`
+        `obrigatoriamente coberto, apenas reorganizado. Devolva a lista completa, ` +
+        `com exatamente ${numAulas} aulas.\n\n`
       : '') +
     `Com base EXCLUSIVAMENTE no plano de ensino abaixo, divida o curso em ` +
     `exatamente ${numAulas} aulas que, juntas, cubram toda a carga horária e ` +

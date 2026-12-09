@@ -441,11 +441,11 @@ O contexto acima governa a FORMA do ensino: sequência didática, tipo de ativid
 
 ### Prompt `planLessonsSkill`
 
-**Aplica-se a:** Divide o curso em aulas. A resposta é JSON (`LessonMeta[]`: `titulo`, `modulo`, `objetivos`). `numAulas` é alvo exato. Na retentativa, o bloco de correção manda **consolidar** — fundir tópicos afins para caber no total — e proíbe explicitamente remover conteúdo: o caminho natural do modelo para reduzir a contagem é descartar tema, e tema aprovado na curadoria não pode sair daqui. Quem decide cortar escopo é o usuário, na Etapa 2.5.
+**Aplica-se a:** Divide o curso em aulas. A resposta é JSON (`LessonMeta[]`: `titulo`, `modulo`, `objetivos`). `numAulas` é alvo exato. Na retentativa o bloco de correção leva a divisão que o modelo acabou de produzir e manda uma edição delimitada no sentido do erro: fundir N pares quando sobra, desdobrar N aulas quando falta. Sem a lista em mãos uma ordem de fundir não tem objeto, e o modelo rederiva o curso inteiro a cada tentativa — foi assim que um curso de 20 aulas rendeu 21, 18 e 21. Nas duas direções o prompt proíbe remover conteúdo: o caminho natural do modelo para reduzir a contagem é descartar tema, e tema aprovado na curadoria só sai por decisão do usuário, na Etapa 2.5.
 
 **Usado em:** função `planLessons()`
 
-**Modelo padrão:** `gpt-4o-mini`
+**Modelo padrão:** `gpt-4o`
 
 **Prompt de sistema**
 
@@ -456,8 +456,13 @@ Você é especialista em design instrucional para cursos de formação tecnológ
 **Prompt do usuário**
 
 ```text
-IMPORTANTE: sua resposta anterior continha {{correcao}} aula(s), mas o número exigido é exatamente 8. Refaça a divisão para atingir exatamente 8 aulas desta vez.
-Para chegar a esse número, CONSOLIDE: redistribua e funda tópicos afins em uma mesma aula, aproveitando melhor os 90 min de cada uma. NÃO remova nem reduza conteúdo — todo tema do plano de ensino continua obrigatoriamente coberto, apenas reagrupado. Se {{correcao}} > 8, o excesso é de fragmentação, não de conteúdo.
+IMPORTANTE: sua resposta anterior continha {{correcao}} aula(s), mas o número exigido é exatamente 8.
+
+Divisão que você devolveu:
+(lista indisponível)
+
+Faltam NaN aula(s). DESDOBRE exatamente NaN aula(s) em duas cada — escolha a(s) que concentra(m) mais conteúdo para os 90 min disponíveis e separe seus tópicos. Mantenha todas as demais aulas exatamente como estão, na mesma ordem.
+NÃO remova nem reduza conteúdo — todo tema do plano de ensino continua obrigatoriamente coberto, apenas reorganizado. Devolva a lista completa, com exatamente 8 aulas.
 
 Com base EXCLUSIVAMENTE no plano de ensino abaixo, divida o curso em exatamente 8 aulas que, juntas, cubram toda a carga horária e sigam a ordem dos módulos definidos no plano de ensino.
 

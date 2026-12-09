@@ -252,8 +252,11 @@ describe('perfis e papéis de modelo', () => {
     const ag = await sessao();
     OpenAI.__setResponder(() => JSON.stringify({ aulas: AULAS }));
     await sse(ag, '/api/plano-aula');
-    expect(chamadas().length).toBeGreaterThan(0);
-    for (const p of chamadas()) expect(p.model).toBe('gpt-4.1-mini'); // papel resumos
+    expect(chamadas().length).toBeGreaterThan(1);
+    // A primeira chamada é a divisão do curso, que tem papel próprio desde a change
+    // `divisao-em-aulas-converge` e por isso NÃO herda OPENAI_SUMMARY_MODEL.
+    expect(chamadas()[0].model).toBe('gpt-4o'); // papel divisao (padrão: pesquisa)
+    for (const p of chamadas().slice(1)) expect(p.model).toBe('gpt-4.1-mini'); // papel resumos
 
     const modelosDoConteudo = async (perfil) => {
       OpenAI.__reset();
