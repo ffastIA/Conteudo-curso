@@ -377,6 +377,33 @@ describe('seções curtas: passada de expansão', () => {
     expect(fs.readFileSync(txtAula(), 'utf-8').split(/\s+/).length).toBeGreaterThan(2000);
   });
 
+  // A seção volta ao modelo por dois motivos — prosa abaixo de 80% da meta ou
+  // exemplo declarado e não entregue — e a mensagem precisa dizer qual, senão
+  // "curta" faz quem lê o log procurar palavras faltando que não faltam.
+  test('seção com a meta cumprida mas sem o exemplo declarado diz o motivo certo', async () => {
+    process.env.EXEMPLOS_QTD_PADRAO = '1';
+    try {
+      const ag = await sessaoComPlano();
+      const comExemplo = (titulo) => `${sec(titulo, 800)}
+
+#### Exemplo 1
+
+Artefato.`;
+      OpenAI.__setResponses([
+        ROTEIRO, sec('Variáveis em JavaScript', 800), SEC2, SEC3,
+        comExemplo('Variáveis em JavaScript'), comExemplo('Funções em JavaScript')
+      ]);
+
+      const eventos = await sse(ag, '/api/conteudo');
+      const mensagens = eventos.filter(e => e.type === 'progress').map(e => e.message);
+
+      expect(mensagens).toContainEqual('Aula 1: expandindo a seção sem os exemplos declarados "Variáveis em JavaScript"...');
+      expect(mensagens.join(' ')).not.toMatch(/expandindo a seção curta "Variáveis/);
+    } finally {
+      process.env.EXEMPLOS_QTD_PADRAO = '0';
+    }
+  });
+
   test('expansão que não resolve mantém a aula como "curta": gravada como oficial, com aviso', async () => {
     const ag = await sessaoComPlano();
     OpenAI.__setResponses([ROTEIRO, sec('Variáveis em JavaScript', 40), SEC2, SEC3, sec('Variáveis em JavaScript', 60)]);

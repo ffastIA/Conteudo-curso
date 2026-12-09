@@ -4883,7 +4883,14 @@ async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalav
     for (const titulo of paraExpandir) {
       if (client.disconnected) break;
       const s = secoes.find(x => x.titulo === titulo);
-      send(res, { type: 'progress', message: `Aula ${i + 1}: expandindo a seção curta "${titulo}"...` });
+      // Diz POR QUE a seção volta ao modelo. As duas razões já vêm separadas pela
+      // verificação, e sozinha a palavra "curta" sugere contagem de palavras —
+      // enganando quem lê o log quando o que faltou foi o exemplo declarado.
+      const faltamExemplos = verificacao.semExemplos.includes(titulo);
+      const motivo = verificacao.curtas.includes(titulo)
+        ? (faltamExemplos ? 'curta e sem os exemplos declarados' : 'curta')
+        : 'sem os exemplos declarados';
+      send(res, { type: 'progress', message: `Aula ${i + 1}: expandindo a seção ${motivo} "${titulo}"...` });
       const sk = skills.expandirSecaoSkill({
         secao: s, textoAtual: s.texto, metaPalavras: s.meta,
         palavrasAtuais: conteudoSecoes.contarPalavrasSemExemplos(s.texto),
