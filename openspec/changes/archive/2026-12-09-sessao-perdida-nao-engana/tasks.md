@@ -22,7 +22,7 @@
 
 ## 4. Documentação
 - [x] 4.1 `CLAUDE.md`: a regra do `--watch` passa a ser aplicada pelo servidor.
-- [ ] 4.2 `PROJECT.md`: contagem de capabilities 59 → 60 **no arquivamento**, não
+- [x] 4.2 `PROJECT.md`: contagem de capabilities 59 → 60 **no arquivamento**, não
       agora: a capability só passa a existir em `openspec/specs/` quando a change
       for arquivada, e `tests/unit/docs-sincronizadas.test.js` conta o que existe.
 

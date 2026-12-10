@@ -90,7 +90,7 @@ Exigi-la fechava um ciclo sem saída: com qualquer interrupção no meio (um dis
 - AND GET /api/conteudo?preview=1 usa o valor atualizado nos prompts
 
 ### Requirement: Seleção de aula para preview
-O sistema SHALL permitir ao usuário escolher qual aula deseja usar como exemplo na pré-visualização, quando o plano de aulas já foi gerado. O índice pedido pelo cliente SHALL ser respeitado integralmente ou recusado com erro explícito: o servidor SHALL NOT substituir em silêncio um `aulaIdx` fora do intervalo por outro índice. A UI SHALL distinguir "o projeto tem exatamente uma aula" de "a lista de aulas não pôde ser obtida": só o primeiro caso dispensa o modal.
+O sistema SHALL permitir ao usuário escolher qual aula deseja usar como exemplo na pré-visualização, quando o plano de aulas já foi gerado. O índice pedido pelo cliente SHALL ser respeitado integralmente ou recusado com erro explícito: o servidor SHALL NOT substituir em silêncio um `aulaIdx` fora do intervalo por outro índice. A UI SHALL distinguir "o projeto tem exatamente uma aula" de "a lista de aulas não pôde ser obtida": só o primeiro caso dispensa o modal. Lista vazia SHALL ser diagnosticada em três causas distintas — sessão sem projeto, falha de comunicação e plano de aulas ausente — e só a terceira SHALL instruir o usuário a rodar a Etapa 4, porque mandar refazer uma etapa paga que já concluiu é o conselho mais caro que a tela pode dar.
 
 #### Scenario: Modal de seleção abre ao clicar em Pré-visualizar
 - WHEN o usuário clica no botão "Pré-visualizar Estilo das Aulas"
@@ -121,7 +121,7 @@ O sistema SHALL permitir ao usuário escolher qual aula deseja usar como exemplo
 #### Scenario: GET /api/aulas restaura aulas do disco quando sessão está vazia
 - WHEN o cliente chama GET /api/aulas
 - AND sess.aulas está vazio ou nulo
-- AND sess.config.nome está configurado (projeto carregado na sessão)
+- AND sess.config.nome OU sess.config.pastaProjeto está configurado (projeto carregado na sessão)
 - AND projeto.json no disco contém uma lista de aulas
 - THEN o servidor restaura sess.aulas a partir de projeto.json
 - AND retorna { aulas: [ { idx, titulo }, ... ] } com as aulas restauradas
@@ -130,7 +130,7 @@ O sistema SHALL permitir ao usuário escolher qual aula deseja usar como exemplo
 #### Scenario: GET /api/aulas restaura aulas via reconstrução quando projeto.json não tem aulas
 - WHEN o cliente chama GET /api/aulas
 - AND sess.aulas está vazio
-- AND sess.config.nome está configurado
+- AND sess.config.nome OU sess.config.pastaProjeto está configurado
 - AND projeto.json não contém aulas mas existem arquivos aula*_conteudo.txt no disco
 - THEN o servidor reconstrói sess.aulas a partir dos arquivos de conteúdo
 - AND retorna a lista reconstruída
@@ -158,3 +158,23 @@ O sistema SHALL permitir ao usuário escolher qual aula deseja usar como exemplo
 - THEN a UI avisa o usuário de que a lista de aulas não pôde ser obtida
 - AND NÃO inicia nenhuma geração
 - AND NÃO chama GET /api/conteudo?preview=1
+
+#### Scenario: Sessão sem projeto é nomeada como tal, sem mandar refazer a Etapa 4
+- WHEN o usuário clica em "Pré-visualizar"
+- AND GET /api/aulas responde com `semProjeto: true`
+- THEN a UI avisa que o servidor reiniciou ou a sessão expirou e que o projeto precisa ser recarregado
+- AND o banner de sessão perdida é aceso
+- AND a mensagem NÃO instrui o usuário a concluir ou refazer a Etapa 4
+
+#### Scenario: Falha de comunicação é distinguida de lista vazia
+- WHEN o usuário clica em "Pré-visualizar"
+- AND a requisição a GET /api/aulas falha na rede ou responde com status de erro
+- THEN a UI avisa que não conseguiu falar com o servidor
+- AND a mensagem NÃO atribui a falta de aulas à Etapa 4
+
+#### Scenario: Projeto carregado e sem plano de aulas aponta a Etapa 4
+- WHEN o usuário clica em "Pré-visualizar"
+- AND GET /api/aulas responde 200, com lista vazia e SEM `semProjeto`
+- THEN a UI instrui o usuário a concluir a Etapa 4
+- AND NÃO acende o banner de sessão perdida
+
