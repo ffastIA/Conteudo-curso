@@ -2171,8 +2171,8 @@ function geracaoSobWatchPermitida() {
  * assim foi violada o dia inteiro: documentação não impede, guarda impede.
  *
  * Só as rotas GERADORAS. Ler config, listar projetos e servir a tela não perdem
- * nada num reinício, e barrar tudo tornaria `npm run dev` inútil para aquilo a
- * que ele serve: desenvolver tela.
+ * nada num reinício, e barrar tudo tornaria `npm run dev:watch` inútil para
+ * aquilo a que ele serve: desenvolver tela.
  *
  * **Vem antes de {@link barrarSemProjeto}**, e recusa mesmo com a sessão vazia.
  * Sob recarga automática a sessão vazia é EFEITO do processo que acabou de
@@ -2192,10 +2192,11 @@ function barrarSobWatch(res, etapa) {
   if (!res.headersSent) sseHeaders(res);
   send(res, {
     type: 'error',
-    message: `O servidor está rodando com recarga automática (\`node --watch\`, o \`npm run dev\`), e por isso a etapa "${etapa}" não foi iniciada. ` +
+    message: `O servidor está rodando com recarga automática (\`node --watch\`, o \`npm run dev:watch\`), e por isso a etapa "${etapa}" não foi iniciada. ` +
       'Uma geração dura minutos e a sessão vive só na memória do servidor: qualquer toque em arquivo ' +
       '— até o do OneDrive sincronizando a pasta — reinicia o processo e mata a geração no meio, ' +
-      'sem deixar rastro. Pare o servidor e suba com `node server.js` (ou `npm start`).\n\n' +
+      'sem deixar rastro. Pare o servidor e suba com `npm run dev` (ou `npm start`), que não vigia ' +
+      'arquivos.\n\n' +
       'Ao subir de novo a sessão começa vazia, porque ela também vive só em memória: o projeto ' +
       'vai precisar ser recarregado. Nada se perde em disco, e o aviso no topo da página faz ' +
       'isso em um clique.\n\n' +
@@ -7674,7 +7675,7 @@ if (require.main === module) {
   if (sobSupervisorDeRecarga()) {
     logger.warn(geracaoSobWatchPermitida()
       ? '[watch] Recarga automática ligada E PERMITIR_GERACAO_SOB_WATCH definido: uma geração pode morrer no meio sem deixar rastro.'
-      : '[watch] Recarga automática ligada (node --watch): as etapas geradoras vão RECUSAR iniciar. Use `node server.js` para gerar curso.');
+      : '[watch] Recarga automática ligada (node --watch): as etapas geradoras vão RECUSAR iniciar. Use `npm run dev` para gerar curso.');
   }
   const servidor = app.listen(PORT, HOST, () => {
     logger.info(`Servidor rodando em http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT} (bind ${HOST})`);

@@ -5,7 +5,7 @@
  * @description O servidor recusa gerar quando está sob recarga automática.
  *
  * Uma geração dura minutos e a sessão vive só em memória. Sob `node --watch` —
- * o `npm run dev` do projeto — qualquer toque em arquivo reinicia o processo,
+ * o `npm run dev:watch` do projeto — qualquer toque em arquivo reinicia o processo,
  * inclusive um toque do OneDrive sincronizando a pasta. No Windows o filho
  * morre sem sinal e sem evento `exit`: nada vai para `falhas.log` e a queda
  * parece um crash sem rastro.
@@ -127,7 +127,9 @@ describe('barrarSobWatch', () => {
     const { message } = res.eventos()[0];
     expect(message).toContain('conteúdo das aulas');
     expect(message).toMatch(/--watch/);
-    expect(message).toMatch(/node server\.js/);        // o caminho de saída
+    // O caminho de saída. Qual comando é nomeado importa menos do que ele não
+    // vigiar arquivos — isso está coberto em 'scripts de subida'.
+    expect(message).toMatch(/suba com `[^`]+`/);
     expect(message).toMatch(/PERMITIR_GERACAO_SOB_WATCH/); // a escotilha
   });
 
@@ -159,6 +161,41 @@ describe('barrarSobWatch', () => {
     definir(WATCH, undefined);
     definir(ESCOTILHA, '1');
     expect(barrarSobWatch(respostaFalsa(), 'plano de aula')).toBe(false);
+  });
+});
+
+// O comando óbvio tem de ser o seguro. A guarda sozinha não bastou: em
+// 10/12/2026 o log registrava 37 subidas seguidas sob recarga automática e
+// nenhuma sem ela, porque `npm run dev` era o que o dedo digita — e era o único
+// que não gerava curso. Trocar o nome resolve o que a mensagem não resolveu.
+describe('scripts de subida', () => {
+  const scripts = require('../../package.json').scripts;
+
+  test('`npm run dev` NÃO vigia arquivos', () => {
+    expect(scripts.dev).toBeDefined();
+    expect(scripts.dev).not.toMatch(/--watch/);
+  });
+
+  test('a recarga automática se pede por extenso', () => {
+    expect(scripts['dev:watch']).toMatch(/--watch/);
+  });
+
+  test('`npm start` continua subindo sem vigia', () => {
+    expect(scripts.start).toBeDefined();
+    expect(scripts.start).not.toMatch(/--watch/);
+  });
+
+  // Mandar o usuário para um comando que vigia arquivos seria devolvê-lo ao
+  // mesmo erro que a recusa acabou de barrar.
+  test('a recusa aponta para um comando que NÃO vigia', () => {
+    definir(WATCH, '1');
+    const res = respostaFalsa();
+    barrarSobWatch(res, 'plano de aula');
+    const { message } = res.eventos()[0];
+    const apontado = message.match(/suba com `([^`]+)`/);
+    expect(apontado).not.toBeNull();
+    const comando = apontado[1].replace(/^npm run /, '');
+    expect(scripts[comando] || scripts[apontado[1]]).not.toMatch(/--watch/);
   });
 });
 

@@ -7,17 +7,22 @@ código §8, gaps priorizados §9, non-goals §10).
 ## Comandos
 - `npm test` — suíte Jest (deve ficar verde antes e depois de qualquer mudança)
 - `npm run test:coverage` — cobertura com gate de 70% de linhas
-- `node server.js` — sobe em http://localhost:3000 (requer `.env`, ver `.env.example`).
-  **Nunca gere curso com `node --watch server.js`** — e desde a change
-  `sessao-perdida-nao-engana` o próprio servidor recusa: sob `--watch` as rotas
-  geradoras não iniciam (escotilha: `PERMITIR_GERACAO_SOB_WATCH=1`).
-  O `--watch` reinicia o
-  processo a cada toque em `server.js` ou em qualquer módulo que ele `require`,
-  inclusive um toque do OneDrive sincronizando a pasta. No meio de uma geração
-  isso mata a sessão (que vive só em memória) e derruba o SSE com "Erro de
-  conexão com o servidor". No Windows o filho morre sem sinal e sem evento
-  `exit`: não escreve nada em `falhas.log`, então a queda parece um crash sem
-  rastro. Para desenvolver com recarga, pare antes de iniciar uma etapa geradora.
+- `npm run dev` — sobe em http://localhost:3000 (requer `.env`, ver `.env.example`).
+  **É este o comando para usar o sistema e gerar curso.** Equivale a
+  `node server.js`, também disponível como `npm start`.
+- `npm run dev:watch` — o mesmo **com recarga automática**, só para desenvolver
+  código de servidor. **Nunca gere curso por aqui**: sob `--watch` as rotas
+  geradoras recusam iniciar (escotilha: `PERMITIR_GERACAO_SOB_WATCH=1`).
+  O `--watch` reinicia o processo a cada toque em `server.js` ou em qualquer
+  módulo que ele `require`, inclusive um toque do OneDrive sincronizando a
+  pasta. No meio de uma geração isso mata a sessão (que vive só em memória) e
+  derruba o SSE com "Erro de conexão com o servidor". No Windows o filho morre
+  sem sinal e sem evento `exit`: não escreve nada em `falhas.log`, então a queda
+  parece um crash sem rastro.
+  O nome com `:watch` existe porque a guarda sozinha não bastou: em 10/12/2026 o
+  log mostrava 37 subidas seguidas sob recarga automática e nenhuma sem ela —
+  `npm run dev` era o comando que o dedo digita, e era o único que não gerava
+  curso. Agora o comando óbvio é o seguro, e a recarga se pede por extenso.
 - `npm run lint:docs` — confere os comentários JSDoc (deve terminar sem avisos)
 - `npm run docs` — regenera o catálogo de prompts e o site da documentação
   (`docs/api`, ou a pasta que `DOCS_API_DIR` indicar — útil quando o repositório

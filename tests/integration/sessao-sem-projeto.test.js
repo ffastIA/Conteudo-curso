@@ -265,7 +265,7 @@ describe('GET /api/aulas denuncia a sessão sem projeto', () => {
 });
 
 // ── Gerar sob recarga automática é perder o trabalho no meio ────────────────
-// O `npm run dev` é `node --watch server.js`, e a pasta vive dentro do OneDrive:
+// O `npm run dev:watch` é `node --watch server.js`, e a pasta vive no OneDrive:
 // cada sincronização reinicia o processo. No dia do incidente o servidor subiu
 // 47 vezes, sete delas em 65 segundos. A regra já estava no CLAUDE.md desde a
 // véspera e foi violada o dia inteiro — documentação não impede, guarda impede.
@@ -320,8 +320,13 @@ describe('rotas geradoras recusam sob recarga automática', () => {
   test('a mensagem nomeia a causa e a saída', async () => {
     const [erro] = (await sseComProjeto('/api/plano-aula')).filter(e => e.type === 'error');
     expect(erro.message).toMatch(/--watch/);
-    expect(erro.message).toMatch(/node server\.js/);
     expect(erro.message).toMatch(/PERMITIR_GERACAO_SOB_WATCH/);
+    // A saída apontada tem de ser um comando que NÃO vigia arquivos, senão a
+    // recusa devolveria o usuário ao erro que ela acabou de barrar.
+    const [, apontado] = erro.message.match(/suba com `([^`]+)`/) || [];
+    expect(apontado).toBeDefined();
+    const scripts = require('../../package.json').scripts;
+    expect(scripts[apontado.replace(/^npm run /, '')]).not.toMatch(/--watch/);
   });
 
   test('a escotilha deixa passar', async () => {
@@ -339,7 +344,7 @@ describe('rotas geradoras recusam sob recarga automática', () => {
     expect(eventos.find(e => e.sobWatch)).toBeUndefined();
   });
 
-  // Barrar tudo tornaria `npm run dev` inútil para aquilo a que ele serve.
+  // Barrar tudo tornaria `npm run dev:watch` inútil para aquilo a que ele serve.
   test('rotas de leitura continuam respondendo sob watch', async () => {
     const ag = await comProjeto();
     definir(WATCH, '1');
