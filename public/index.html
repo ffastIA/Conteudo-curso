@@ -43,7 +43,12 @@
   <div id="bannerSessaoPerdida" role="alert" style="display:none;padding:10px 14px;margin-bottom:12px;background:#fdecea;border:1px solid #e74c3c;border-radius:6px;font-size:0.9rem">
     <strong>⚠️ A sessão do servidor não tem projeto.</strong>
     O que está na tela é o que o navegador guardou; o servidor foi reiniciado ou a sessão expirou.
-    Carregue o projeto novamente (ou salve a Etapa 1) antes de gerar qualquer etapa.
+    Nada se perdeu: o projeto continua em disco. Carregue o projeto novamente (ou salve a Etapa 1)
+    antes de gerar qualquer etapa.
+    <button type="button" id="acaoRecarregarProjeto" data-acao="recarregarProjetoLembrado"
+            style="display:none;margin-left:10px;padding:4px 12px;border:1px solid #e74c3c;border-radius:6px;background:#fff;color:#c0392b;cursor:pointer;font-size:.85rem">
+      Recarregar projeto
+    </button>
   </div>
 
   <!-- Steps nav -->

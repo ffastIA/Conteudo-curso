@@ -2122,6 +2122,81 @@ function barrarSemProjetoJson(sess, res) {
 }
 
 /**
+ * O servidor está rodando sob um supervisor que o reinicia a cada mudança de
+ * arquivo (`node --watch`)?
+ *
+ * Medido neste projeto (Node 22, Windows): sob `node --watch` o processo filho
+ * tem `process.execArgv === []` — **o argumento não é visível de dentro**. O que
+ * o Node define é a variável de ambiente `WATCH_REPORT_DEPENDENCIES`, e é por
+ * ela que dá para saber.
+ *
+ * Ausência significa "não dá para saber" e devolve `false`: a variável é
+ * mecanismo INTERNO do Node, não API pública, e pode mudar de nome numa versão
+ * futura. Com a ausência liberando, o pior caso de um Node futuro é voltar ao
+ * comportamento de antes desta guarda — nunca uma recusa falsa que trave quem
+ * não está sob watch nenhum.
+ * @returns {boolean}
+ * @example
+ * if (sobSupervisorDeRecarga()) logger.warn('geração vai morrer no meio');
+ */
+function sobSupervisorDeRecarga() {
+  return process.env.WATCH_REPORT_DEPENDENCIES != null;
+}
+
+/**
+ * A escotilha que libera gerar mesmo sob supervisor de recarga.
+ *
+ * Guarda sem saída vira cela: quem souber o risco (projeto fora de pasta
+ * sincronizada, curso curto) continua podendo gerar.
+ * @returns {boolean}
+ */
+function geracaoSobWatchPermitida() {
+  const v = String(process.env.PERMITIR_GERACAO_SOB_WATCH || '').trim().toLowerCase();
+  return v === '1' || v === 'true' || v === 'sim';
+}
+
+/**
+ * Guarda das rotas SSE geradoras contra a recarga automática, no mesmo molde de
+ * {@link barrarSemProjeto}: barrada a requisição, emite `error` e encerra.
+ *
+ * Uma geração dura minutos e a sessão vive só em memória. Um toque em qualquer
+ * módulo que o servidor carrega — inclusive um toque do OneDrive sincronizando
+ * a pasta — mata o processo, derruba o SSE e perde o trabalho pago. No Windows
+ * o filho morre sem sinal e sem evento `exit`: nada vai para `falhas.log` e a
+ * queda parece um crash sem rastro.
+ *
+ * Em 09/12/2026 o servidor subiu 47 vezes num dia, sete delas em 65 segundos, e
+ * um desses reinícios apagou a sessão de um curso cuja Etapa 4 acabara de
+ * concluir com as 20 aulas. A regra já estava escrita no CLAUDE.md e mesmo
+ * assim foi violada o dia inteiro: documentação não impede, guarda impede.
+ *
+ * Só as rotas GERADORAS. Ler config, listar projetos e servir a tela não perdem
+ * nada num reinício, e barrar tudo tornaria `npm run dev` inútil para aquilo a
+ * que ele serve: desenvolver tela.
+ * @param {express.Response} res
+ * @param {string} etapa - Nome legível da etapa, usado na mensagem de recusa.
+ * @returns {boolean} `true` se a requisição foi barrada (o handler deve retornar).
+ * @example
+ * if (barrarSobWatch(res, 'plano de aula')) return;
+ */
+function barrarSobWatch(res, etapa) {
+  if (!sobSupervisorDeRecarga() || geracaoSobWatchPermitida()) return false;
+  logger.warn(`[watch] "${etapa}" recusada: servidor sob recarga automática (node --watch).`);
+  if (!res.headersSent) sseHeaders(res);
+  send(res, {
+    type: 'error',
+    message: `O servidor está rodando com recarga automática (\`node --watch\`, o \`npm run dev\`), e por isso a etapa "${etapa}" não foi iniciada. ` +
+      'Uma geração dura minutos e a sessão vive só na memória do servidor: qualquer toque em arquivo ' +
+      '— até o do OneDrive sincronizando a pasta — reinicia o processo e mata a geração no meio, ' +
+      'sem deixar rastro. Pare o servidor e suba com `node server.js` (ou `npm start`). ' +
+      'Para assumir o risco mesmo assim, defina PERMITIR_GERACAO_SOB_WATCH=1.',
+    sobWatch: true
+  });
+  res.end();
+  return true;
+}
+
+/**
  * Guarda de exclusividade das rotas SSE geradoras: no máximo **uma** etapa em
  * curso por sessão. Barrada a requisição, emite `error` e encerra; liberada,
  * toma a trava para si antes de devolver o controle ao handler.
@@ -2450,6 +2525,9 @@ app.post('/api/bncc/pular', (req, res) => {
 app.get('/api/metodologia', async (req, res) => {
   const sess = getSession(req, res);
   if (barrarSemProjeto(sess, res)) return;
+  // Gera (duas chamadas ao modelo) mas nao tem trava de exclusividade: a guarda
+  // entra aqui para que a rota nao fique de fora do conjunto protegido.
+  if (barrarSobWatch(res, 'metodologia')) return;
   const client = clientAbort(res);
   const { nome, publico, carga, duracao, nivel, proporcaoTeoricoPratico, modalidade, objetivos, preRequisitos } = sess.config;
   try {
@@ -2519,6 +2597,7 @@ app.post('/api/metodologia/confirmar', async (req, res) => {
 app.get('/api/qualidade', async (req, res) => {
   const sess = getSession(req, res);
   if (barrarSemProjeto(sess, res)) return;
+  if (barrarSobWatch(res, 'relatório de qualidade')) return;
   if (barrarEtapaEmCurso(sess, res, 'relatório de qualidade')) return;
   if (!sess.conteudo && !sess.conteudoPorAula?.length) {
     return sseError(res, 'Conclua ao menos a Etapa 5 antes de gerar o relatório de qualidade.');
@@ -2574,6 +2653,7 @@ app.get('/api/qualidade', async (req, res) => {
 app.get('/api/ppc', async (req, res) => {
   const sess = getSession(req, res);
   if (barrarSemProjeto(sess, res)) return;
+  if (barrarSobWatch(res, 'exportação do PPC')) return;
   if (barrarEtapaEmCurso(sess, res, 'exportação do PPC')) return;
   if (!sess.conteudo) {
     return sseError(res, 'Conclua a Etapa 5 antes de gerar o PPC.');
@@ -2847,7 +2927,10 @@ app.get('/api/aulas', (req, res) => {
   const sess = getSession(req, res);
   // Restauração lazy: quando sess.aulas não está em memória (p.ex. após reinício do
   // servidor), tenta recuperar de projeto.json e, se necessário, dos arquivos de conteúdo.
-  if (!sess.aulas?.length && sess.config?.nome) {
+  // A guarda é `temProjeto`, e não `config.nome`: as demais rotas aceitam
+  // `nome` OU `pastaProjeto`, e exigir só `nome` deixava de fora uma sessão que
+  // tem a pasta e portanto já sabe onde procurar.
+  if (!sess.aulas?.length && temProjeto(sess)) {
     try {
       const p = JSON.parse(fs.readFileSync(path.join(scrPath(sess), 'projeto.json'), 'utf-8'));
       if (p.aulas?.length) {
@@ -2864,7 +2947,14 @@ app.get('/api/aulas', (req, res) => {
   // depois de uma queda de conexão no meio da geração, sem recarregar o projeto.
   const estadoAulas = Object.fromEntries(
     Object.entries(estadoAulasAtual(sess)).map(([k, v]) => [k, { estado: v.estado, palavras: v.palavras }]));
-  if (!sess.aulas?.length) return res.json({ aulas: [], estadoAulas });
+  // Lista vazia tem duas causas muito diferentes: "a Etapa 4 ainda não rodou" e
+  // "a sessão não tem projeto" (reinício do servidor, sessão expirada). Sem este
+  // campo elas chegam idênticas ao cliente, e em 09/12/2026 a tela escolheu a
+  // explicação errada: mandou refazer uma Etapa 4 que tinha acabado de concluir.
+  // Aditivo de propósito — 200 e `aulas: []` continuam iguais, porque
+  // `buscarEstadoAulas` consome esta mesma rota só pelo `estadoAulas`.
+  const semProjeto = !temProjeto(sess);
+  if (!sess.aulas?.length) return res.json({ aulas: [], estadoAulas, ...(semProjeto ? { semProjeto: true } : {}) });
   res.json({ aulas: sess.aulas.map((a, i) => ({ idx: i, titulo: a.titulo || `Aula ${i + 1}` })), estadoAulas });
 });
 
@@ -2935,6 +3025,7 @@ async function lerTemasDosObjetivos(sess, client = null) {
 app.get('/api/search', async (req, res) => {
   const sess = getSession(req, res);
   if (barrarSemProjeto(sess, res)) return;
+  if (barrarSobWatch(res, 'pesquisa web')) return;
   if (barrarEtapaEmCurso(sess, res, 'pesquisa web')) return;
   sseHeaders(res);
   const client = clientAbort(res);
@@ -3128,6 +3219,7 @@ app.get('/api/search', async (req, res) => {
 app.get('/api/curadoria/extrair', async (req, res) => {
   const sess = getSession(req, res);
   if (barrarSemProjeto(sess, res)) return;
+  if (barrarSobWatch(res, 'curadoria — extração de temas')) return;
   if (barrarEtapaEmCurso(sess, res, 'curadoria — extração de temas')) return;
   // task 2.1 — verificar pesquisa.txt
   if (!readMemory(sess, 'pesquisa')) {
@@ -3285,6 +3377,7 @@ app.get('/api/curadoria/extrair', async (req, res) => {
 app.get('/api/curadoria/consolidar', async (req, res) => {
   const sess = getSession(req, res);
   if (barrarSemProjeto(sess, res)) return;
+  if (barrarSobWatch(res, 'curadoria — consolidação de temas')) return;
   if (barrarEtapaEmCurso(sess, res, 'curadoria — consolidação de temas')) return;
   const topicosPath = path.join(scrPath(sess), 'topicos_por_pesquisa.json');
   // task 3.1 — verificar arquivo de tópicos
@@ -3452,6 +3545,7 @@ app.post('/api/curadoria/confirmar', async (req, res) => {
 app.get('/api/curadoria/pesquisa-complementar', async (req, res) => {
   const sess = getSession(req, res);
   if (barrarSemProjeto(sess, res)) return;
+  if (barrarSobWatch(res, 'curadoria — pesquisa complementar')) return;
   if (barrarEtapaEmCurso(sess, res, 'curadoria — pesquisa complementar')) return;
   const catalogoPath = path.join(courseScrDir(sess), 'catalogo_temas.json');
   const temaBruto = String(req.query.tema || '').trim();
@@ -3558,6 +3652,7 @@ app.get('/api/curadoria/pesquisa-complementar', async (req, res) => {
 app.get('/api/plano-ensino', async (req, res) => {
   const sess = getSession(req, res);
   if (barrarSemProjeto(sess, res)) return;
+  if (barrarSobWatch(res, 'plano de ensino')) return;
   if (barrarEtapaEmCurso(sess, res, 'plano de ensino')) return;
 
   // tasks 6.1-6.2: catálogo de temas obrigatório
@@ -3749,6 +3844,7 @@ function fundirAulasExcedentes(aulas, numAulas) {
 app.get('/api/plano-aula', async (req, res) => {
   const sess = getSession(req, res);
   if (barrarSemProjeto(sess, res)) return;
+  if (barrarSobWatch(res, 'plano de aula')) return;
   if (barrarEtapaEmCurso(sess, res, 'plano de aula')) return;
   sseHeaders(res);
   const client = clientAbort(res);
@@ -4389,6 +4485,7 @@ app.post('/api/orcamento', (req, res) => {
 app.get('/api/pesquisa-modulos', async (req, res) => {
   const sess = getSession(req, res);
   if (barrarSemProjeto(sess, res)) return;
+  if (barrarSobWatch(res, 'pesquisa por módulo')) return;
   if (barrarEtapaEmCurso(sess, res, 'pesquisa por módulo')) return;
   const aulas = lerAulasDoProjeto(sess);
   if (!aulas.length) return sseError(res, 'Conclua a Etapa 4 (plano de aula) antes de pesquisar por módulo.');
@@ -5291,6 +5388,7 @@ function parseAulasAlvo(valor, total) {
 // responde `error` se N estiver fora do intervalo ou se não houver plano.
 app.get('/api/conteudo', async (req, res) => {
   const sess = getSession(req, res);
+  if (barrarSobWatch(res, 'conteúdo das aulas')) return;
   if (barrarEtapaEmCurso(sess, res, 'conteúdo das aulas')) return;
   // Sessão sem curso configurado: ou a Etapa 1 nunca foi feita, ou o servidor reiniciou e
   // perdeu a sessão (ela vive só em memória). Sem esta recusa a reconexão automática do
@@ -6184,6 +6282,7 @@ function buildDocx(config, stepLabel, content, sites = []) {
 app.get('/api/revisao-qualidade', async (req, res) => {
   const sess = getSession(req, res);
   if (barrarSemProjeto(sess, res)) return;
+  if (barrarSobWatch(res, 'revisão de qualidade')) return;
   if (barrarEtapaEmCurso(sess, res, 'revisão de qualidade')) return;
   restoreConteudoPorAula(sess);
   if (!sess.conteudoPorAula?.length) {
@@ -6498,6 +6597,7 @@ function buildAuditSection(metricasPorAula) {
 app.get('/api/aplicar-melhorias/confirmar', async (req, res) => {
   const sess = getSession(req, res);
   if (barrarSemProjeto(sess, res)) return;
+  if (barrarSobWatch(res, 'aplicação de melhorias')) return;
   if (barrarEtapaEmCurso(sess, res, 'aplicação de melhorias')) return;
 
   restoreConteudoPorAula(sess);
@@ -7459,10 +7559,14 @@ function anexarAoArquivoDeFalhas(bloco) {
  * @returns {void}
  * @example
  * registrarSubida();
- * // falhas.log: [2026-12-09T19:27:11.000Z] === subida pid=19060 ===
+ * // falhas.log: [2026-12-09T19:27:11.000Z] === subida pid=19060 sob=watch ===
  */
 function registrarSubida() {
-  anexarAoArquivoDeFalhas(`[${new Date().toISOString()}] === subida pid=${process.pid} ===\n`);
+  // A marca do supervisor vai NA LINHA da subida porque é ela que uma
+  // investigação futura lê: 47 subidas num dia só contam a história toda se
+  // disserem que vinham de recarga automática, e não de quedas próprias.
+  const sup = sobSupervisorDeRecarga() ? ' sob=watch' : '';
+  anexarAoArquivoDeFalhas(`[${new Date().toISOString()}] === subida pid=${process.pid}${sup} ===\n`);
 }
 
 process.on('unhandledRejection', (motivo) => registrarFalhaFatal('rejeicao-nao-tratada', motivo));
@@ -7479,6 +7583,11 @@ if (require.main === module) {
   // Antes de ouvir a porta: assim uma subida que morra em EADDRINUSE também
   // deixa marca. Sem isso "subiu e morreu na hora" ficaria igual a "não subiu".
   registrarSubida();
+  if (sobSupervisorDeRecarga()) {
+    logger.warn(geracaoSobWatchPermitida()
+      ? '[watch] Recarga automática ligada E PERMITIR_GERACAO_SOB_WATCH definido: uma geração pode morrer no meio sem deixar rastro.'
+      : '[watch] Recarga automática ligada (node --watch): as etapas geradoras vão RECUSAR iniciar. Use `node server.js` para gerar curso.');
+  }
   const servidor = app.listen(PORT, HOST, () => {
     logger.info(`Servidor rodando em http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT} (bind ${HOST})`);
   });
@@ -7514,6 +7623,9 @@ module.exports.validarPastaProjeto = validarPastaProjeto;
 module.exports.registrarFalhaFatal = registrarFalhaFatal;
 module.exports.registrarSubida = registrarSubida;
 module.exports.barrarEtapaEmCurso = barrarEtapaEmCurso;
+module.exports.sobSupervisorDeRecarga = sobSupervisorDeRecarga;
+module.exports.geracaoSobWatchPermitida = geracaoSobWatchPermitida;
+module.exports.barrarSobWatch = barrarSobWatch;
 module.exports.arquivoDeFalhas = arquivoDeFalhas;
 // Expostos para os testes checarem a fronteira entre ler (não cria) e gravar (cria).
 module.exports.scrPath = scrPath;

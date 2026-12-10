@@ -191,3 +191,136 @@ describe('validação de carga e duração na Etapa 1', () => {
     expect(Math.max(1, Math.round((Number(CONFIG.carga) * 60) / Number(CONFIG.duracao)))).toBe(3);
   });
 });
+
+// ── A sessão sem projeto se identifica na lista de aulas ────────────────────
+// Em 09/12/2026 a Etapa 4 concluiu com as 20 aulas. Cinquenta e quatro segundos
+// depois o OneDrive sincronizou a pasta, o `node --watch` reiniciou o processo e
+// a sessão morreu. O clique seguinte, em "Pré-visualizar", recebeu "Verifique se
+// a Etapa 4 foi concluída": falso, e o conselho mais caro que a tela sabia dar —
+// mandava refazer uma etapa paga cujo resultado estava íntegro em disco.
+//
+// `GET /api/aulas` era o buraco: 200, lista vazia e NENHUM sinal, indistinguível
+// de "a Etapa 4 ainda não rodou". Não entra em ROTAS_SSE/ROTAS_JSON acima porque
+// é rota de LEITURA: ela informa, não recusa.
+const PASTA_AULAS = path.join(os.tmpdir(), 'gerador-conteudo-tests', 'sessao-aulas');
+const SCR_AULAS = path.join(PASTA_AULAS, 'scr');
+const CONFIG_AULAS = { ...CONFIG, nome: 'Curso da Lista', pastaProjeto: PASTA_AULAS };
+
+const comProjeto = async () => {
+  const ag = request.agent(app);
+  await ag.post('/api/config').send(CONFIG_AULAS).expect(200);
+  return ag;
+};
+const gravarProjetoComAulas = (aulas) => {
+  fs.mkdirSync(SCR_AULAS, { recursive: true });
+  fs.writeFileSync(path.join(SCR_AULAS, 'projeto.json'),
+    JSON.stringify({ config: CONFIG_AULAS, aulas }), 'utf-8');
+};
+
+describe('GET /api/aulas denuncia a sessão sem projeto', () => {
+  beforeEach(() => { fs.rmSync(PASTA_AULAS, { recursive: true, force: true }); });
+  afterAll(() => { fs.rmSync(PASTA_AULAS, { recursive: true, force: true }); });
+
+  test('sessão vazia: lista vazia COM semProjeto', async () => {
+    const r = await request.agent(app).get('/api/aulas');
+    expect(r.status).toBe(200); // contrato preservado de propósito
+    expect(r.body.aulas).toEqual([]);
+    expect(r.body.semProjeto).toBe(true);
+  });
+
+  // A distinção que faltava: sem ela a tela escolhe a explicação errada.
+  test('projeto configurado e sem plano de aulas: lista vazia SEM semProjeto', async () => {
+    const r = await (await comProjeto()).get('/api/aulas');
+    expect(r.body.aulas).toEqual([]);
+    expect(r.body.semProjeto).toBeUndefined();
+  });
+
+  test('com aulas restauradas do disco, não há semProjeto', async () => {
+    const ag = await comProjeto();
+    gravarProjetoComAulas([{ titulo: 'Aula de JS' }, { titulo: 'Aula de CSS' }]);
+    const r = await ag.get('/api/aulas');
+    expect(r.body.aulas).toHaveLength(2);
+    expect(r.body.semProjeto).toBeUndefined();
+  });
+
+  test('o estado por aula continua vindo junto', async () => {
+    expect((await request.agent(app).get('/api/aulas')).body.estadoAulas).toEqual({});
+  });
+
+  test('a rota de leitura não chama o modelo', async () => {
+    OpenAI.__reset();
+    await request.agent(app).get('/api/aulas');
+    expect(chamadasAoModelo()).toBe(0);
+  });
+});
+
+// ── Gerar sob recarga automática é perder o trabalho no meio ────────────────
+// O `npm run dev` é `node --watch server.js`, e a pasta vive dentro do OneDrive:
+// cada sincronização reinicia o processo. No dia do incidente o servidor subiu
+// 47 vezes, sete delas em 65 segundos. A regra já estava no CLAUDE.md desde a
+// véspera e foi violada o dia inteiro — documentação não impede, guarda impede.
+describe('rotas geradoras recusam sob recarga automática', () => {
+  const WATCH = 'WATCH_REPORT_DEPENDENCIES';
+  const ESCOTILHA = 'PERMITIR_GERACAO_SOB_WATCH';
+  const original = { [WATCH]: process.env[WATCH], [ESCOTILHA]: process.env[ESCOTILHA] };
+  const definir = (k, v) => { if (v === undefined) delete process.env[k]; else process.env[k] = v; };
+
+  afterEach(() => {
+    definir(WATCH, original[WATCH]);
+    definir(ESCOTILHA, original[ESCOTILHA]);
+    fs.rmSync(PASTA_AULAS, { recursive: true, force: true });
+  });
+
+  const sseComProjeto = async (rota) => {
+    const ag = await comProjeto();
+    definir(WATCH, '1');
+    return parseSSE((await coletar(ag.get(rota))).body);
+  };
+
+  test.each(ROTAS_SSE)('%s recusa com a marca sobWatch e não chama o modelo', async (rota) => {
+    OpenAI.__reset();
+    const eventos = await sseComProjeto(rota);
+    const erro = eventos.find(e => e.type === 'error');
+    expect(erro).toBeDefined();
+    expect(erro.sobWatch).toBe(true);
+    expect(chamadasAoModelo()).toBe(0);
+  });
+
+  test('a mensagem nomeia a causa e a saída', async () => {
+    const [erro] = (await sseComProjeto('/api/plano-aula')).filter(e => e.type === 'error');
+    expect(erro.message).toMatch(/--watch/);
+    expect(erro.message).toMatch(/node server\.js/);
+    expect(erro.message).toMatch(/PERMITIR_GERACAO_SOB_WATCH/);
+  });
+
+  test('a escotilha deixa passar', async () => {
+    const ag = await comProjeto();
+    definir(WATCH, '1');
+    definir(ESCOTILHA, '1');
+    const eventos = parseSSE((await coletar(ag.get('/api/plano-aula'))).body);
+    expect(eventos.find(e => e.sobWatch)).toBeUndefined();
+  });
+
+  test('sem supervisor, a rota segue o caminho normal', async () => {
+    const ag = await comProjeto();
+    definir(WATCH, undefined);
+    const eventos = parseSSE((await coletar(ag.get('/api/plano-aula'))).body);
+    expect(eventos.find(e => e.sobWatch)).toBeUndefined();
+  });
+
+  // Barrar tudo tornaria `npm run dev` inútil para aquilo a que ele serve.
+  test('rotas de leitura continuam respondendo sob watch', async () => {
+    const ag = await comProjeto();
+    definir(WATCH, '1');
+    expect((await ag.get('/api/aulas')).status).toBe(200);
+    expect((await ag.get('/api/sessao')).body.configurado).toBe(true);
+  });
+
+  test('carregar projeto continua funcionando sob watch', async () => {
+    const ag = await comProjeto();
+    gravarProjetoComAulas([{ titulo: 'Aula 1' }]);
+    definir(WATCH, '1');
+    expect((await ag.post('/api/carregar-projeto').send({ pasta: PASTA_AULAS })).status).toBe(200);
+    expect((await ag.get('/api/aulas')).body.aulas).toHaveLength(1);
+  });
+});

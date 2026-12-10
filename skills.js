@@ -745,7 +745,8 @@ const planoEnsinoSkill = ({ nome, publico, carga, duracao, nivel, objetivos, eme
  * Só número, título e módulo: os objetivos são o grosso do payload e não ajudam a
  * decidir o que fundir ou desdobrar, enquanto o módulo delimita onde a fusão é
  * legítima. A numeração existe para a instrução poder apontar aulas específicas.
- * @param {Array<{titulo?: string, modulo?: string}>} aulas
+ * @param {Array<Object>} aulas - Aulas da tentativa anterior; de cada uma são
+ *   usados `titulo` e `modulo`, ambos opcionais.
  * @returns {string} Uma linha por aula, ou aviso quando a lista vier vazia.
  * @example
  * listaDaDivisao([{ titulo: 'Variáveis', modulo: 'Fundamentos' }]);

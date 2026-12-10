@@ -8,7 +8,10 @@ código §8, gaps priorizados §9, non-goals §10).
 - `npm test` — suíte Jest (deve ficar verde antes e depois de qualquer mudança)
 - `npm run test:coverage` — cobertura com gate de 70% de linhas
 - `node server.js` — sobe em http://localhost:3000 (requer `.env`, ver `.env.example`).
-  **Nunca gere curso com `node --watch server.js`**: o `--watch` reinicia o
+  **Nunca gere curso com `node --watch server.js`** — e desde a change
+  `sessao-perdida-nao-engana` o próprio servidor recusa: sob `--watch` as rotas
+  geradoras não iniciam (escotilha: `PERMITIR_GERACAO_SOB_WATCH=1`).
+  O `--watch` reinicia o
   processo a cada toque em `server.js` ou em qualquer módulo que ele `require`,
   inclusive um toque do OneDrive sincronizando a pasta. No meio de uma geração
   isso mata a sessão (que vive só em memória) e derruba o SSE com "Erro de

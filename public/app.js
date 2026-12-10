@@ -740,6 +740,10 @@ async function salvarConfigEGerarMetodologia(triggerBtn) {
       throw new Error(data.error || 'Erro ao salvar configuração');
     }
 
+    // A configuração foi aceita: daqui em diante o navegador sabe voltar a este
+    // projeto se o servidor reiniciar.
+    lembrarPastaProjeto(config.pastaProjeto);
+
     const rMet = await fetch('/api/metodologia');
     if (!rMet.ok) {
       const err = await rMet.json().catch(() => ({}));
@@ -1346,7 +1350,8 @@ function executarPlanoAula({ refazer = false } = {}) {
  * A Etapa 4 NÃO é marcada como concluída: nada foi gerado, e marcar daria à
  * tela a aparência de um curso pronto. Os botões voltam a ficar habilitados
  * porque refazer é uma das saídas legítimas.
- * @param {{obtido: number, esperado: number, temasAprovados?: number}} msg - Evento `aulas_nao_cabem`.
+ * @param {Object} msg - Evento `aulas_nao_cabem`, com `obtido` e `esperado`
+ *   (números de aulas) e, quando há catálogo, `temasAprovados`.
  * @returns {void}
  */
 function mostrarPainelAulasNaoCabem(msg) {
@@ -1524,6 +1529,11 @@ async function buscarEstadoAulas() {
   try {
     const r = await fetch('/api/aulas');
     const data = await r.json();
+    // A rota passou a denunciar a sessão sem projeto. Acender o banner AQUI é o
+    // que faz o aviso aparecer durante o uso: `verificarSessao` só roda quando a
+    // janela ganha foco, e um reinício no meio do trabalho não tira o foco de
+    // ninguém — foi assim que o reinício de 09/12/2026 passou despercebido.
+    if (data?.semProjeto) mostrarAvisoSessao(true);
     if (data?.estadoAulas && Object.keys(data.estadoAulas).length) state.estadoAulas = data.estadoAulas;
   } catch { /* servidor fora do ar: segue com o que o cliente já sabe */ }
   return state.estadoAulas || {};
@@ -1843,8 +1853,14 @@ async function executarConteudo({ aulas = null, refazer = false, tentativa = 0 }
 
 /**
  * Abre o modal de escolha da aula a simular na prévia, com a lista de `GET /api/aulas`.
- * Com exatamente uma aula, segue direto para ela; sem nenhuma aula (lista vazia ou falha
- * de rede), avisa o usuário e não inicia geração alguma.
+ * Com exatamente uma aula, segue direto para ela.
+ *
+ * Lista vazia tem TRÊS causas, e elas pedem conselhos opostos: sessão sem projeto
+ * (recarregue o projeto), falha de comunicação (o servidor não respondeu) e plano
+ * de aulas ausente (conclua a Etapa 4). Até 09/12/2026 as três davam a mesma
+ * mensagem, a da Etapa 4 — e um reinício do servidor 54 segundos depois de a
+ * Etapa 4 concluir com 20 aulas mandou o usuário refazer uma etapa paga que
+ * tinha dado certo e cujo resultado estava íntegro em disco.
  * @param {function(number): void} onSelect - Recebe o índice 0-based da aula escolhida.
  * @returns {Promise<void>}
  * @example
@@ -1852,16 +1868,32 @@ async function executarConteudo({ aulas = null, refazer = false, tentativa = 0 }
  */
 async function abrirModalSelecionarAula(onSelect) {
   let aulas = [];
+  let semProjeto = false;
+  let falhaDeComunicacao = false;
   try {
     const r = await fetch('/api/aulas');
+    // `!r.ok` também é falha de comunicação: sem isto, um 500 virava "conclua a
+    // Etapa 4", que é o diagnóstico errado e o conselho mais caro da tela.
+    if (!r.ok) falhaDeComunicacao = true;
     const data = await r.json();
     aulas = data.aulas || [];
-  } catch { /* lista vazia: tratada como falha logo abaixo */ }
+    semProjeto = !!data.semProjeto;
+  } catch { falhaDeComunicacao = true; }
 
   // Lista vazia é falha, não "uma aula": seguir com o índice 0 geraria a aula 1 sem
   // o usuário ter escolhido nada e sem nenhum aviso na tela.
   if (!aulas.length) {
-    alert('Não foi possível obter a lista de aulas do projeto. Verifique se a Etapa 4 (plano de aula) foi concluída e tente de novo.');
+    if (semProjeto) {
+      mostrarAvisoSessao(true);
+      alert('O servidor reiniciou ou a sessão expirou, e por isso ele não tem mais o projeto aberto. '
+        + 'Nada se perdeu: o projeto continua em disco. Carregue o projeto de novo — o aviso no topo da página faz isso — '
+        + 'e siga de onde parou, sem refazer nenhuma etapa.');
+    } else if (falhaDeComunicacao) {
+      alert('Não foi possível falar com o servidor para obter a lista de aulas. '
+        + 'Verifique se ele continua rodando e tente de novo.');
+    } else {
+      alert('O projeto ainda não tem um plano de aulas. Conclua a Etapa 4 (plano de aula) e tente de novo.');
+    }
     return;
   }
   if (aulas.length === 1) {
@@ -2243,6 +2275,9 @@ async function carregarProjetoPorPasta(pasta) {
     });
     const data = await r.json();
     if (!r.ok) { alert(data.error || 'Erro ao carregar projeto'); return; }
+    lembrarPastaProjeto(pasta);
+    // A sessão voltou a ter projeto: o aviso perdeu o objeto.
+    mostrarAvisoSessao(false);
 
     // Cards com os arquivos reais encontrados na pasta selecionada
     const container = document.getElementById('arquivosProjetoCarregado');
@@ -2532,13 +2567,59 @@ async function exportDocx(step) {
 
 // ── Sessão do servidor ───────────────────────────────────────────────────────
 
+const CHAVE_PASTA = 'geradorConteudo.pastaProjeto';
+
 /**
- * Mostra ou esconde o aviso de sessão sem projeto.
+ * Guarda no navegador a pasta do projeto aberto, para que uma sessão perdida
+ * possa ser refeita em um clique.
+ *
+ * No NAVEGADOR, e não no servidor: um ponteiro para "último projeto aberto"
+ * gravado em disco seria um caminho pessoal em arquivo do servidor, e reataria
+ * sessões que o usuário talvez não quisesse reatar. Aqui o caminho fica na
+ * máquina de quem o digitou e some com a limpeza do navegador.
+ * @param {string} pasta
+ * @returns {void}
+ * @example
+ * lembrarPastaProjeto('D:/cursos/meu-curso');
+ */
+function lembrarPastaProjeto(pasta) {
+  // `localStorage` lança em janela privada e com cookies de terceiros bloqueados:
+  // lembrar a pasta é conforto, nunca motivo para derrubar o fluxo.
+  try { if (pasta) localStorage.setItem(CHAVE_PASTA, pasta); } catch { /* sem armazenamento */ }
+}
+
+/**
+ * A pasta do último projeto aberto neste navegador, ou `''`.
+ * @returns {string}
+ */
+function pastaProjetoLembrada() {
+  try { return localStorage.getItem(CHAVE_PASTA) || ''; } catch { return ''; }
+}
+
+/**
+ * Mostra ou esconde o aviso de sessão sem projeto, com a ação de recarregar
+ * quando o navegador sabe de que pasta se trata.
+ *
+ * Sem a pasta, o botão some e sobra o texto de orientação — que continua certo.
+ * Oferecer um botão que não tem para onde ir seria pior que não oferecer nenhum.
  * @param {boolean} visivel
  */
 function mostrarAvisoSessao(visivel) {
   const el = document.getElementById('bannerSessaoPerdida');
   if (el) el.style.display = visivel ? '' : 'none';
+  const acao = document.getElementById('acaoRecarregarProjeto');
+  if (acao) acao.style.display = visivel && pastaProjetoLembrada() ? '' : 'none';
+}
+
+/**
+ * Reconstrói a sessão a partir da pasta que o navegador guardou, sem refazer
+ * nenhuma etapa paga: o projeto inteiro já está em disco.
+ * @returns {Promise<void>}
+ */
+async function recarregarProjetoLembrado() {
+  const pasta = pastaProjetoLembrada();
+  if (!pasta) return;
+  await carregarProjetoPorPasta(pasta);
 }
 
 /**
@@ -2584,7 +2665,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) veri
  */
 const ACOES = {
   exportDocx, abrirImportar, copyResult, retomarGeracao,
-  gerarNovaRevisao, fecharModalImportar,
+  gerarNovaRevisao, fecharModalImportar, recarregarProjetoLembrado,
   goStep: (arg) => goStep(Number(arg))
 };
 
