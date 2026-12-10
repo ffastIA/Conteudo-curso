@@ -220,6 +220,9 @@ function finishLog(panel, msg = 'Concluído') {
 function errLog(panel, msg) {
   const div = document.createElement('div');
   div.className = 'log-line err';
+  // `.log-line` colapsa quebras de linha. Recusas longas (a da recarga
+  // automática tem três parágrafos) viram um bloco corrido sem isto.
+  if (msg.includes('\n')) div.classList.add('multilinha');
   div.textContent = `✖ ${msg}`;
   panel.appendChild(div);
 }

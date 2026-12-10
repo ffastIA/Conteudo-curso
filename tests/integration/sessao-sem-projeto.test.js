@@ -96,6 +96,16 @@ const chamadasAoModelo = () =>
   OpenAI.__getMock().mock.calls.length + OpenAI.__getResponsesMock().mock.calls.length;
 
 describe('rotas SSE com sessão sem projeto', () => {
+  // A guarda do watch passou a vir ANTES desta, e sob recarga automática ela
+  // responde no lugar dela. Apagar a variável aqui deixa isso explícito em vez
+  // de depender de o Jest por acaso nunca rodar sob `node --watch`.
+  const watchOriginal = process.env.WATCH_REPORT_DEPENDENCIES;
+  beforeEach(() => { delete process.env.WATCH_REPORT_DEPENDENCIES; });
+  afterAll(() => {
+    if (watchOriginal === undefined) delete process.env.WATCH_REPORT_DEPENDENCIES;
+    else process.env.WATCH_REPORT_DEPENDENCIES = watchOriginal;
+  });
+
   test.each(ROTAS_SSE)('%s recusa, marca semProjeto e não chama o modelo', async (rota) => {
     const eventos = await sse(rota);
 
@@ -284,6 +294,27 @@ describe('rotas geradoras recusam sob recarga automática', () => {
     expect(erro).toBeDefined();
     expect(erro.sobWatch).toBe(true);
     expect(chamadasAoModelo()).toBe(0);
+  });
+
+  // O caso exato de 09/12/2026: o reinício do watch apagou a sessão, e no clique
+  // seguinte as DUAS condições valiam. A rota anunciava a falta de projeto —
+  // verdadeira e inútil, porque recarregar só dura até o próximo toque de arquivo.
+  test.each(ROTAS_SSE)('%s: sem projeto E sob watch, quem fala é o watch', async (rota) => {
+    definir(WATCH, '1');
+    const eventos = parseSSE((await coletar(request(app).get(rota))).body);
+    const erro = eventos.find(e => e.type === 'error');
+    expect(erro).toBeDefined();
+    expect(erro.sobWatch).toBe(true);
+    expect(erro.semProjeto).toBeUndefined();
+    expect(erro.message).not.toMatch(/Carregue o projeto/i);
+  });
+
+  test('sem watch, a sessão vazia volta a ser o diagnóstico', async () => {
+    definir(WATCH, undefined);
+    const erro = parseSSE((await coletar(request(app).get('/api/plano-aula'))).body)
+      .find(e => e.type === 'error');
+    expect(erro.semProjeto).toBe(true);
+    expect(erro.sobWatch).toBeUndefined();
   });
 
   test('a mensagem nomeia a causa e a saída', async () => {

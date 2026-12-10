@@ -2173,6 +2173,13 @@ function geracaoSobWatchPermitida() {
  * Só as rotas GERADORAS. Ler config, listar projetos e servir a tela não perdem
  * nada num reinício, e barrar tudo tornaria `npm run dev` inútil para aquilo a
  * que ele serve: desenvolver tela.
+ *
+ * **Vem antes de {@link barrarSemProjeto}**, e recusa mesmo com a sessão vazia.
+ * Sob recarga automática a sessão vazia é EFEITO do processo que acabou de
+ * morrer: anunciar a falta de projeto primeiro dá um diagnóstico verdadeiro e
+ * inútil, porque recarregar o projeto só dura até o próximo toque de arquivo.
+ * Em 09/12/2026 foi o que aconteceu: dois cliques no mesmo botão, com dois
+ * reinícios entre eles, deram mensagens diferentes para a mesma causa.
  * @param {express.Response} res
  * @param {string} etapa - Nome legível da etapa, usado na mensagem de recusa.
  * @returns {boolean} `true` se a requisição foi barrada (o handler deve retornar).
@@ -2188,7 +2195,10 @@ function barrarSobWatch(res, etapa) {
     message: `O servidor está rodando com recarga automática (\`node --watch\`, o \`npm run dev\`), e por isso a etapa "${etapa}" não foi iniciada. ` +
       'Uma geração dura minutos e a sessão vive só na memória do servidor: qualquer toque em arquivo ' +
       '— até o do OneDrive sincronizando a pasta — reinicia o processo e mata a geração no meio, ' +
-      'sem deixar rastro. Pare o servidor e suba com `node server.js` (ou `npm start`). ' +
+      'sem deixar rastro. Pare o servidor e suba com `node server.js` (ou `npm start`).\n\n' +
+      'Ao subir de novo a sessão começa vazia, porque ela também vive só em memória: o projeto ' +
+      'vai precisar ser recarregado. Nada se perde em disco, e o aviso no topo da página faz ' +
+      'isso em um clique.\n\n' +
       'Para assumir o risco mesmo assim, defina PERMITIR_GERACAO_SOB_WATCH=1.',
     sobWatch: true
   });
@@ -2524,10 +2534,10 @@ app.post('/api/bncc/pular', (req, res) => {
 // ── GET /api/metodologia ─────────────────────────────────────────────────────
 app.get('/api/metodologia', async (req, res) => {
   const sess = getSession(req, res);
-  if (barrarSemProjeto(sess, res)) return;
   // Gera (duas chamadas ao modelo) mas nao tem trava de exclusividade: a guarda
-  // entra aqui para que a rota nao fique de fora do conjunto protegido.
+  // entra pelo barrarSemProjeto para que a rota nao fique de fora do conjunto.
   if (barrarSobWatch(res, 'metodologia')) return;
+  if (barrarSemProjeto(sess, res)) return;
   const client = clientAbort(res);
   const { nome, publico, carga, duracao, nivel, proporcaoTeoricoPratico, modalidade, objetivos, preRequisitos } = sess.config;
   try {
@@ -2596,8 +2606,8 @@ app.post('/api/metodologia/confirmar', async (req, res) => {
 // ── GET /api/qualidade (SSE) ─────────────────────────────────────────────────
 app.get('/api/qualidade', async (req, res) => {
   const sess = getSession(req, res);
-  if (barrarSemProjeto(sess, res)) return;
   if (barrarSobWatch(res, 'relatório de qualidade')) return;
+  if (barrarSemProjeto(sess, res)) return;
   if (barrarEtapaEmCurso(sess, res, 'relatório de qualidade')) return;
   if (!sess.conteudo && !sess.conteudoPorAula?.length) {
     return sseError(res, 'Conclua ao menos a Etapa 5 antes de gerar o relatório de qualidade.');
@@ -2652,8 +2662,8 @@ app.get('/api/qualidade', async (req, res) => {
 // ── GET /api/ppc (SSE) ───────────────────────────────────────────────────────
 app.get('/api/ppc', async (req, res) => {
   const sess = getSession(req, res);
-  if (barrarSemProjeto(sess, res)) return;
   if (barrarSobWatch(res, 'exportação do PPC')) return;
+  if (barrarSemProjeto(sess, res)) return;
   if (barrarEtapaEmCurso(sess, res, 'exportação do PPC')) return;
   if (!sess.conteudo) {
     return sseError(res, 'Conclua a Etapa 5 antes de gerar o PPC.');
@@ -3024,8 +3034,8 @@ async function lerTemasDosObjetivos(sess, client = null) {
 
 app.get('/api/search', async (req, res) => {
   const sess = getSession(req, res);
-  if (barrarSemProjeto(sess, res)) return;
   if (barrarSobWatch(res, 'pesquisa web')) return;
+  if (barrarSemProjeto(sess, res)) return;
   if (barrarEtapaEmCurso(sess, res, 'pesquisa web')) return;
   sseHeaders(res);
   const client = clientAbort(res);
@@ -3218,8 +3228,8 @@ app.get('/api/search', async (req, res) => {
 // GET /api/curadoria/extrair (SSE): extrai tópicos de cada consulta da pesquisa
 app.get('/api/curadoria/extrair', async (req, res) => {
   const sess = getSession(req, res);
-  if (barrarSemProjeto(sess, res)) return;
   if (barrarSobWatch(res, 'curadoria — extração de temas')) return;
+  if (barrarSemProjeto(sess, res)) return;
   if (barrarEtapaEmCurso(sess, res, 'curadoria — extração de temas')) return;
   // task 2.1 — verificar pesquisa.txt
   if (!readMemory(sess, 'pesquisa')) {
@@ -3376,8 +3386,8 @@ app.get('/api/curadoria/extrair', async (req, res) => {
 // GET /api/curadoria/consolidar (SSE): consolida tópicos em catálogo único
 app.get('/api/curadoria/consolidar', async (req, res) => {
   const sess = getSession(req, res);
-  if (barrarSemProjeto(sess, res)) return;
   if (barrarSobWatch(res, 'curadoria — consolidação de temas')) return;
+  if (barrarSemProjeto(sess, res)) return;
   if (barrarEtapaEmCurso(sess, res, 'curadoria — consolidação de temas')) return;
   const topicosPath = path.join(scrPath(sess), 'topicos_por_pesquisa.json');
   // task 3.1 — verificar arquivo de tópicos
@@ -3544,8 +3554,8 @@ app.post('/api/curadoria/confirmar', async (req, res) => {
 // GET /api/curadoria/pesquisa-complementar (SSE): pesquisa tema faltante
 app.get('/api/curadoria/pesquisa-complementar', async (req, res) => {
   const sess = getSession(req, res);
-  if (barrarSemProjeto(sess, res)) return;
   if (barrarSobWatch(res, 'curadoria — pesquisa complementar')) return;
+  if (barrarSemProjeto(sess, res)) return;
   if (barrarEtapaEmCurso(sess, res, 'curadoria — pesquisa complementar')) return;
   const catalogoPath = path.join(courseScrDir(sess), 'catalogo_temas.json');
   const temaBruto = String(req.query.tema || '').trim();
@@ -3651,8 +3661,8 @@ app.get('/api/curadoria/pesquisa-complementar', async (req, res) => {
 // ── GET /api/plano-ensino (SSE) ─────────────────────────────────────────────
 app.get('/api/plano-ensino', async (req, res) => {
   const sess = getSession(req, res);
-  if (barrarSemProjeto(sess, res)) return;
   if (barrarSobWatch(res, 'plano de ensino')) return;
+  if (barrarSemProjeto(sess, res)) return;
   if (barrarEtapaEmCurso(sess, res, 'plano de ensino')) return;
 
   // tasks 6.1-6.2: catálogo de temas obrigatório
@@ -3843,8 +3853,8 @@ function fundirAulasExcedentes(aulas, numAulas) {
 
 app.get('/api/plano-aula', async (req, res) => {
   const sess = getSession(req, res);
-  if (barrarSemProjeto(sess, res)) return;
   if (barrarSobWatch(res, 'plano de aula')) return;
+  if (barrarSemProjeto(sess, res)) return;
   if (barrarEtapaEmCurso(sess, res, 'plano de aula')) return;
   sseHeaders(res);
   const client = clientAbort(res);
@@ -4484,8 +4494,8 @@ app.post('/api/orcamento', (req, res) => {
 // pesquisa_modulos.txt/.docx. Módulo sem nenhuma citação conta como falha.
 app.get('/api/pesquisa-modulos', async (req, res) => {
   const sess = getSession(req, res);
-  if (barrarSemProjeto(sess, res)) return;
   if (barrarSobWatch(res, 'pesquisa por módulo')) return;
+  if (barrarSemProjeto(sess, res)) return;
   if (barrarEtapaEmCurso(sess, res, 'pesquisa por módulo')) return;
   const aulas = lerAulasDoProjeto(sess);
   if (!aulas.length) return sseError(res, 'Conclua a Etapa 4 (plano de aula) antes de pesquisar por módulo.');
@@ -6281,8 +6291,8 @@ function buildDocx(config, stepLabel, content, sites = []) {
 // informativo e gera relatório com espaço para observações do revisor humano.
 app.get('/api/revisao-qualidade', async (req, res) => {
   const sess = getSession(req, res);
-  if (barrarSemProjeto(sess, res)) return;
   if (barrarSobWatch(res, 'revisão de qualidade')) return;
+  if (barrarSemProjeto(sess, res)) return;
   if (barrarEtapaEmCurso(sess, res, 'revisão de qualidade')) return;
   restoreConteudoPorAula(sess);
   if (!sess.conteudoPorAula?.length) {
@@ -6596,8 +6606,8 @@ function buildAuditSection(metricasPorAula) {
 // Aplica as melhorias por aula (aplicarMelhoriasSkill, sem busca web).
 app.get('/api/aplicar-melhorias/confirmar', async (req, res) => {
   const sess = getSession(req, res);
-  if (barrarSemProjeto(sess, res)) return;
   if (barrarSobWatch(res, 'aplicação de melhorias')) return;
+  if (barrarSemProjeto(sess, res)) return;
   if (barrarEtapaEmCurso(sess, res, 'aplicação de melhorias')) return;
 
   restoreConteudoPorAula(sess);

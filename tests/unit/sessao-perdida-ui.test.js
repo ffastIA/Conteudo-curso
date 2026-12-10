@@ -179,6 +179,50 @@ describe('banner de sessão perdida com ação de recarregar', () => {
     expect(acao.style.display).toBe('none');
   });
 
+  // Em 09/12/2026 o aviso acendeu com o botão pronto — e invisível. O usuário
+  // estava na Etapa 4, a uma página inteira do topo, lendo o erro no log.
+  // Acender fora da área visível não é avisar.
+  test('a faixa gruda no topo da janela enquanto estiver acesa', () => {
+    const banner = HTML.slice(HTML.indexOf('id="bannerSessaoPerdida"'));
+    const estilo = banner.slice(0, banner.indexOf('>'));
+    expect(estilo).toMatch(/position:\s*sticky/);
+    expect(estilo).toMatch(/top:\s*0/);
+    expect(estilo).toMatch(/z-index:/);
+  });
+
+  // `sticky` só cola na janela se nenhum ancestral rolar por conta própria.
+  test('nada no caminho tem overflow que quebraria o sticky', () => {
+    const CSS = fs.readFileSync(path.join(raiz, 'public', 'style.css'), 'utf-8');
+    const regra = (sel) => {
+      const i = CSS.indexOf(sel + ' {');
+      return i < 0 ? '' : CSS.slice(i, CSS.indexOf('}', i));
+    };
+    for (const sel of ['html', 'body', '.main']) {
+      expect(regra(sel)).not.toMatch(/overflow\s*:\s*(auto|scroll|hidden)/);
+    }
+  });
+
+  // A recusa da recarga automática tem três parágrafos, e `.log-line` colapsa
+  // quebras de linha: sem a classe o texto vira um bloco corrido.
+  test('erro com parágrafos preserva as quebras no painel de log', () => {
+    const i = APP.indexOf('function errLog(');
+    const fonte = APP.slice(i, APP.indexOf('\\n}', i));
+    expect(fonte).toContain("includes('\\n')");
+    expect(fonte).toMatch(/multilinha/);
+
+    const CSS = fs.readFileSync(path.join(raiz, 'public', 'style.css'), 'utf-8');
+    const i2 = CSS.indexOf('.log-line.multilinha');
+    expect(i2).toBeGreaterThan(-1);
+    expect(CSS.slice(i2, CSS.indexOf('}', i2))).toMatch(/white-space:\s*pre-wrap/);
+  });
+
+  // Rolar a página sozinha tiraria o usuário de onde ele estava lendo.
+  test('a página NÃO rola sozinha ao acender o aviso', () => {
+    const i = APP.indexOf('function mostrarAvisoSessao(');
+    const fonte = APP.slice(i, APP.indexOf('\n}', i));
+    expect(fonte).not.toMatch(/scrollIntoView|scrollTo|window\.scroll/);
+  });
+
   test('o texto do banner diz que nada se perdeu', () => {
     const banner = HTML.slice(HTML.indexOf('id="bannerSessaoPerdida"'));
     expect(banner.slice(0, banner.indexOf('</div>'))).toMatch(/Nada se perdeu/i);

@@ -139,6 +139,22 @@ describe('barrarSobWatch', () => {
     expect(res.escrito).toHaveLength(0);
   });
 
+  // A instrução "pare o servidor" PRODUZ a perda de sessão. Mandar fazer algo
+  // sem dizer o que custa foi o que empurrou o usuário para o erro seguinte.
+  test('a mensagem diz o que o reinício vai custar', () => {
+    definir(WATCH, '1');
+    const res = respostaFalsa();
+    barrarSobWatch(res, 'plano de aula');
+    const { message } = res.eventos()[0];
+    expect(message).toMatch(/sessão começa vazia|sessão.*vazia/i);
+    expect(message).toMatch(/recarregad/i);
+    expect(message).toMatch(/nada se perde em disco/i);
+  });
+
+  test('a mensagem não depende da sessão: a guarda nem recebe uma', () => {
+    expect(barrarSobWatch.length).toBe(2); // (res, etapa)
+  });
+
   test('a escotilha sozinha não inventa supervisor', () => {
     definir(WATCH, undefined);
     definir(ESCOTILHA, '1');
@@ -161,15 +177,32 @@ describe('cobertura da guarda no código', () => {
     for (const etapa of comTrava) expect(comWatch).toContain(etapa);
   });
 
-  // Ancorado nas linhas de CÓDIGO (indentação de dois espaços), e não no
-  // `@example` do JSDoc: casar com o comentário fazia a ordem passar sempre,
-  // porque o exemplo vive centenas de linhas acima de qualquer rota.
-  test('a guarda vem ANTES da trava em TODAS as rotas: recusar não toma posse da etapa', () => {
-    const pares = [...SERVER.matchAll(/^ {2}if \(barrarSobWatch\(res, '([^']+)'\)\) return;\n {2}if \(barrarEtapaEmCurso\(sess, res, '([^']+)'\)\) return;$/gm)];
-    const comTrava = [...SERVER.matchAll(/^ {2}if \(barrarEtapaEmCurso\(sess, res, '([^']+)'\)\) return;/gm)];
-    // Cada rota com trava tem a guarda IMEDIATAMENTE antes, com o mesmo nome.
-    expect(pares).toHaveLength(comTrava.length);
-    for (const m of pares) expect(m[1]).toBe(m[2]);
+  // A ordem é o conteúdo da correção de 09/12/2026. A guarda nasceu DEPOIS de
+  // `barrarSemProjeto`, ancorada à trava de exclusividade, e sob watch isso fazia
+  // a rota anunciar o sintoma: dois cliques no mesmo botão, com dois reinícios
+  // entre eles, deram mensagens diferentes para a mesma causa. Sob recarga
+  // automática a sessão vazia é EFEITO do processo que acabou de morrer.
+  test('a guarda do watch é a PRIMEIRA de cada rota geradora', () => {
+    const porRota = (rx) => [...SERVER.matchAll(rx)].map(m => m.index);
+    const watch = porRota(/^ {2}if \(barrarSobWatch\(res, '([^']+)'\)\) return;/gm);
+    const semProjeto = porRota(/^ {2}if \(barrarSemProjeto\(sess, res\)\) return;/gm);
+    const travas = porRota(/^ {2}if \(barrarEtapaEmCurso\(sess, res, '([^']+)'\)\) return;/gm);
+    expect(watch.length).toBeGreaterThan(10);
+
+    // Para cada `barrarSemProjeto`, existe um `barrarSobWatch` ANTES dele e mais
+    // perto que qualquer outro: é a guarda da mesma rota.
+    for (const i of semProjeto) {
+      const anterior = watch.filter(w => w < i).pop();
+      expect(anterior).toBeDefined();
+      // Nada de `barrarSemProjeto` entre os dois: senão a guarda é de outra rota.
+      expect(semProjeto.filter(s => s > anterior && s < i)).toHaveLength(0);
+    }
+    // E também antes da trava de exclusividade: recusar não pode tomar posse.
+    for (const i of travas) {
+      const anterior = watch.filter(w => w < i).pop();
+      expect(anterior).toBeDefined();
+      expect(travas.filter(t => t > anterior && t < i)).toHaveLength(0);
+    }
   });
 
   // Gera (duas chamadas ao modelo) mas não tem trava de exclusividade: ficaria

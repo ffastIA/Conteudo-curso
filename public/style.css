@@ -135,6 +135,8 @@ textarea { resize: vertical; min-height: 80px; }
 .log-line.current { color: #b794f4; }
 .log-line.done-line { color: #68d391; }
 .log-line.err { color: #fc8181; }
+/* Mensagem com parágrafos: sem isto as quebras viram espaço e o texto encorpa. */
+.log-line.multilinha { display: block; white-space: pre-wrap; }
 .log-line.warn { color: #f6ad55; }
 .spinner {
   width: 12px; height: 12px;
