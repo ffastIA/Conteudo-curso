@@ -143,6 +143,26 @@ function markDone(step) {
   if (step === 5) atualizarBotoesDependentesDaEtapa5();
 }
 
+/**
+ * Desfaz `markDone`: a etapa deixa de constar como concluída.
+ *
+ * Nunca houve o inverso de `markDone` porque, até aqui, etapa concluída só
+ * acumulava. Carregar um projeto numa página que mostrava outro mantinha as
+ * marcas do anterior — e a marca é justamente o que o usuário lê para saber o
+ * que o projeto já tem. Espelha `markDone`, inclusive no efeito que a Etapa 5
+ * tem sobre os botões que dependem dela.
+ * @param {number} step - Número da etapa (a Etapa 2.5 é `25`).
+ * @returns {void}
+ * @example
+ * unmarkDone(25); // o projeto carregado não tem catálogo de temas
+ */
+function unmarkDone(step) {
+  state.doneSteps.delete(step);
+  const pill = document.querySelector(`.step-pill[data-step="${step}"]`);
+  if (pill) pill.classList.remove('done');
+  if (step === 5) atualizarBotoesDependentesDaEtapa5();
+}
+
 // Botões que disparam uma geração, agrupados por etapa. Desabilitar só o botão
 // principal deixava o "Refazer" acessível no meio de uma geração — e dois
 // disparos da mesma etapa escrevem nos mesmos arquivos do projeto. Em
@@ -1051,6 +1071,37 @@ const SELO_ORIGEM = {
   complementar: '🔍 complementar',
   pesquisa: '📄 pesquisa'
 };
+
+/**
+ * Apaga da tela o catálogo de temas da Etapa 2.5 e a seleção que o acompanha.
+ *
+ * Chamada ao carregar um projeto que não tem catálogo em disco. Sem ela, o
+ * catálogo do projeto anterior continuava visível e clicável sobre uma sessão
+ * que já era de outro projeto: em 10/12/2026 foi assim que um pedido de tema
+ * complementar saiu contra um catálogo inexistente, e a recusa do servidor
+ * chegou à tela como "Erro de conexão ao pesquisar tema.".
+ *
+ * Limpa também `temasConfirmados`, a referência de "o que foi confirmado antes":
+ * mantida de um projeto para outro, ela faria a primeira confirmação do projeto
+ * novo acusar que o plano de ensino envelheceu, comparando conjuntos de cursos
+ * diferentes.
+ * @returns {void}
+ * @example
+ * if (!data.catalogoTemas?.temas?.length) limparCatalogoDaTela();
+ */
+function limparCatalogoDaTela() {
+  catalogoLocal = {};
+  temasConfirmados = null;
+  const tbody = document.getElementById('tbodyCatalogo');
+  if (tbody) tbody.innerHTML = '';
+  const card = document.getElementById('catalogoCard');
+  if (card) card.style.display = 'none';
+  const regenerar = document.getElementById('btnRegenerarCatalogo');
+  if (regenerar) regenerar.style.display = 'none';
+  const aviso = document.getElementById('avisoTemasMudaram');
+  if (aviso) aviso.style.display = 'none';
+  unmarkDone(25);
+}
 
 function renderizarCatalogo(catalogo) {
   catalogoLocal = {};
@@ -2395,6 +2446,11 @@ async function carregarProjetoPorPasta(pasta) {
       renderizarCatalogo(data.catalogoTemas);
       markDone(25);
       if (maxStep < 25 && data.etapasCarregadas.includes('plano_de_ensino')) maxStep = Math.max(maxStep, 3);
+    } else {
+      // O projeto carregado não tem catálogo: o que estiver na tela é de outro
+      // projeto e precisa sair, senão o usuário age sobre um catálogo que a
+      // sessão não tem.
+      limparCatalogoDaTela();
     }
 
     // Restaura estado do preview para não exigir prévia desnecessária após reload

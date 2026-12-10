@@ -35,10 +35,13 @@ e é **obrigatória**, não opcional: `extrair` tira tópicos de cada consulta d
 pesquisa (mais uma busca dedicada aos objetivos do curso), `consolidar` os
 funde num catálogo único classificado por nível, a tela pausa o fluxo para o
 usuário marcar por checkbox o que entra no curso, e `confirmar` grava as
-decisões. `pesquisa-complementar?tema=X` acrescenta um tema que faltou (409 se
-já existir). O gate é explícito: `GET /api/plano-ensino` responde **400** sem
-`scr/catalogo_temas.json` e **400** se nenhum tema estiver selecionado — o
-humano decide o escopo antes que qualquer plano seja gerado. Ver as capabilities
+decisões. `pesquisa-complementar?tema=X` acrescenta um tema que faltou. O gate é
+explícito: `GET /api/plano-ensino` recusa sem `scr/catalogo_temas.json` e recusa
+se nenhum tema estiver selecionado — o humano decide o escopo antes que qualquer
+plano seja gerado. Como as quatro rotas SSE da curadoria e da Etapa 3, essa
+recusa chega como evento `error` em resposta 200 (contrato `sse-error-contract`:
+`EventSource` não lê corpo de resposta não-200, e um 4xx vira "erro de conexão"
+na tela); a do tema duplicado leva `status: 409` no evento. Ver as capabilities
 `curadoria-temas`, `curadoria-extracao`, `curadoria-ui` e
 `curadoria-pesquisa-objetivos`.
 
@@ -535,7 +538,7 @@ internos (`.txt`, `.json`) ficam em `{pastaProjeto}/scr/`:
   scr/pesquisa.json                    — metadados da pesquisa geral (modelo, consultas, fontes, achados, status)
   scr/pesquisa_modulos.json            — pesquisa por módulo (consultas, fontes e achados por módulo)
   scr/topicos_por_pesquisa.json        — tópicos extraídos de cada consulta (Etapa 2.5, entrada da consolidação)
-  scr/catalogo_temas.json              — catálogo de temas com as decisões do usuário (Etapa 2.5; sem ele a Etapa 3 responde 400)
+  scr/catalogo_temas.json              — catálogo de temas com as decisões do usuário (Etapa 2.5; sem ele a Etapa 3 recusa por evento SSE)
   scr/preview_aprovado.txt             — texto de exemplo aprovado na pré-visualização da Etapa 5
   scr/geracao_log.jsonl                — uma linha por chamada ao LLM (traceId, etapa, tokens, custo) e resumo por aula
                                          (JSON Lines, gravado por acréscimo; `geracao_log.json`, o array anterior,

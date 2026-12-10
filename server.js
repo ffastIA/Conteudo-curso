@@ -2059,12 +2059,22 @@ function send(res, obj) {
 /**
  * Erro de pré-condição em rota SSE: EventSource não lê corpo de resposta
  * não-200, então a recusa precisa chegar como evento SSE.
+ *
+ * `extras` existe para a recusa que o frontend precisa distinguir das demais —
+ * hoje só a de tema duplicado, que leva `status: 409`. `type` e `message` são
+ * escritos DEPOIS da mescla: um `extras.message` acidental não apaga o motivo
+ * da recusa, que é a única coisa que o usuário vê.
  * @param {express.Response} res
  * @param {string} message
+ * @param {Object} [extras] - Campos adicionais do evento (ex.: `{ status: 409 }`).
+ * @example
+ * return sseError(res, 'Execute a consolidação antes de adicionar temas.');
+ * @example
+ * return sseError(res, `O tema "${t}" já existe.`, { status: 409, tema });
  */
-function sseError(res, message) {
+function sseError(res, message, extras = {}) {
   sseHeaders(res);
-  send(res, { type: 'error', message });
+  send(res, { ...extras, type: 'error', message });
   res.end();
 }
 
@@ -3312,12 +3322,12 @@ app.get('/api/curadoria/extrair', async (req, res) => {
   if (barrarEtapaEmCurso(sess, res, 'curadoria — extração de temas')) return;
   // task 2.1 — verificar pesquisa.txt
   if (!readMemory(sess, 'pesquisa')) {
-    return res.status(400).json({ error: 'Pesquisa não encontrada. Execute a Etapa 2 (Pesquisa Web) antes da curadoria.' });
+    return sseError(res, 'Pesquisa não encontrada. Execute a Etapa 2 (Pesquisa Web) antes da curadoria.');
   }
   const meta = lerPesquisaMeta(sess);
   const achados = meta?.achados || [];
   if (!achados.length) {
-    return res.status(400).json({ error: 'Nenhum resultado de pesquisa disponível para extração de tópicos.' });
+    return sseError(res, 'Nenhum resultado de pesquisa disponível para extração de tópicos.');
   }
 
   sseHeaders(res);
@@ -3471,7 +3481,7 @@ app.get('/api/curadoria/consolidar', async (req, res) => {
   const topicosPath = path.join(scrPath(sess), 'topicos_por_pesquisa.json');
   // task 3.1 — verificar arquivo de tópicos
   if (!fs.existsSync(topicosPath)) {
-    return res.status(400).json({ error: 'Tópicos extraídos não encontrados. Execute a extração antes de consolidar.' });
+    return sseError(res, 'Tópicos extraídos não encontrados. Execute a extração antes de consolidar.');
   }
 
   // lê níveis selecionados pelo usuário; padrão: apenas basico
@@ -3640,14 +3650,14 @@ app.get('/api/curadoria/pesquisa-complementar', async (req, res) => {
   const temaBruto = String(req.query.tema || '').trim();
 
   if (!temaBruto) {
-    return res.status(400).json({ error: 'Informe o parâmetro ?tema=NomeDoTema' });
+    return sseError(res, 'Informe o parâmetro ?tema=NomeDoTema');
   }
 
   let catalogo;
   try {
     catalogo = JSON.parse(fs.readFileSync(catalogoPath, 'utf-8'));
   } catch {
-    return res.status(400).json({ error: 'Catálogo de temas não encontrado. Execute a consolidação antes de adicionar temas.' });
+    return sseError(res, 'Catálogo de temas não encontrado. Execute a consolidação antes de adicionar temas.');
   }
 
   // task 5.1 — verificar duplicata (normalizado: minúsculas, sem espaços extras)
@@ -3658,7 +3668,7 @@ app.get('/api/curadoria/pesquisa-complementar', async (req, res) => {
     (t.sinonimos || []).some(s => normalizar(s) === temaNorm)
   );
   if (duplicata) {
-    return res.status(409).json({ error: `O tema "${temaBruto}" já existe no catálogo (id: ${duplicata.id}).`, tema: duplicata });
+    return sseError(res, `O tema "${temaBruto}" já existe no catálogo (id: ${duplicata.id}).`, { status: 409, tema: duplicata });
   }
 
   sseHeaders(res);
@@ -3747,17 +3757,17 @@ app.get('/api/plano-ensino', async (req, res) => {
   // tasks 6.1-6.2: catálogo de temas obrigatório
   const catalogoPath = path.join(scrPath(sess), 'catalogo_temas.json');
   if (!fs.existsSync(catalogoPath)) {
-    return res.status(400).json({ error: 'Catálogo de temas não encontrado. Execute a Curadoria de Temas (Etapa 2.5) antes de gerar o plano de ensino.' });
+    return sseError(res, 'Catálogo de temas não encontrado. Execute a Curadoria de Temas (Etapa 2.5) antes de gerar o plano de ensino.');
   }
   let catalogoTemas;
   try {
     catalogoTemas = JSON.parse(fs.readFileSync(catalogoPath, 'utf-8'));
   } catch {
-    return res.status(400).json({ error: 'Catálogo de temas inválido. Execute novamente a Curadoria de Temas.' });
+    return sseError(res, 'Catálogo de temas inválido. Execute novamente a Curadoria de Temas.');
   }
   const temas_selecionados = (catalogoTemas.temas || []).filter(t => t.selecionado);
   if (temas_selecionados.length === 0) {
-    return res.status(400).json({ error: 'Nenhum tema selecionado no catálogo. Confirme ao menos um tema na Curadoria de Temas (Etapa 2.5) antes de gerar o plano de ensino.' });
+    return sseError(res, 'Nenhum tema selecionado no catálogo. Confirme ao menos um tema na Curadoria de Temas (Etapa 2.5) antes de gerar o plano de ensino.');
   }
 
   sseHeaders(res);
