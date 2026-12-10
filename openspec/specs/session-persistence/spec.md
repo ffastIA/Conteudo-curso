@@ -146,6 +146,8 @@ A detecção de sessão perdida existente só era avaliada quando a janela ganha
 
 Respostas JSON que dependem de um projeto na sessão SHALL sinalizar `semProjeto` quando ele falta, para que o cliente diagnostique a causa sem precisar de uma requisição adicional. O cliente SHALL reagir a esse sinal; SHALL NOT passar a consultar o estado da sessão periodicamente.
 
+O aviso SHALL permanecer visível enquanto estiver aceso, qualquer que seja a rolagem da página: acender fora da área visível não é avisar. Em 09/12/2026 o aviso acendeu, com a ação de recuperação pronta, a uma página inteira de distância de onde o usuário lia o erro.
+
 Havendo pasta de projeto conhecida pelo navegador, a interface SHALL oferecer recarregar o projeto em uma ação, reconstruindo a sessão a partir do disco sem refazer nenhuma etapa paga. A pasta SHALL ser guardada apenas no navegador do usuário; o servidor SHALL NOT gravar um ponteiro para o último projeto aberto.
 
 #### Scenario: Lista de aulas pedida em sessão sem projeto
@@ -158,6 +160,12 @@ Havendo pasta de projeto conhecida pelo navegador, a interface SHALL oferecer re
 - WHEN uma resposta sinaliza `semProjeto` durante o uso da tela
 - THEN o banner de sessão perdida é aceso imediatamente
 - AND o usuário não precisa tirar e devolver o foco da janela para ser avisado
+
+#### Scenario: O aviso aceso acompanha a rolagem
+- WHEN o aviso de sessão perdida está aceso
+- AND o usuário está lendo uma etapa distante do topo da página
+- THEN o aviso continua visível sem que ele precise rolar até o topo
+- AND a página NÃO rola sozinha, tirando-o de onde estava
 
 #### Scenario: Recarregar projeto em um clique
 - WHEN o banner de sessão perdida está aceso

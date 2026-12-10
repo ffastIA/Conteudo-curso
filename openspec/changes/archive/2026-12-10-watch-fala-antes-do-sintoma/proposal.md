@@ -33,6 +33,16 @@ dele. O aviso acendeu onde ninguém estava olhando — e acender fora da vista n
 - O aviso de sessão perdida gruda no topo da janela enquanto estiver aceso, em
   vez de ficar onde a rolagem o deixou.
 
+## Non-goals
+
+- **Mexer no `npm run dev` ou retirá-lo.** Decidido antes que a guarda bastaria;
+  o modo de recarga segue servindo ao desenvolvimento de tela.
+- **Suprimir o aviso de sessão perdida quando o servidor está sob watch.** Com a
+  ordem corrigida ele deixa de acender pelas rotas geradoras; `GET /api/aulas`
+  ainda pode acendê-lo, e o caminho que ele oferece continua funcionando.
+- **Persistir sessões em disco.** A sessão seguir em memória é o pressuposto
+  desta mudança, não um problema que ela se propõe a resolver.
+
 ## Impact
 
 - Specs: `guarda-de-recarga-automatica`, `session-persistence`.

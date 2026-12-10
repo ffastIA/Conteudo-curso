@@ -28,6 +28,17 @@ sozinha faz uma por aula.
 - Os leitores aceitam os dois formatos, porque há histórico em disco e uma
   linha de base versionada no formato antigo.
 
+## Non-goals
+
+- **Converter o formato antigo por conta própria.** Converter ao subir mexeria,
+  sem pedir, em arquivo de curso que o usuário tem em disco, e uma conversão
+  interrompida deixaria o histórico truncado. Os leitores aceitam os dois.
+- **Mudar os campos da entrada ou o que a UI mostra.** É mudança de como se
+  grava, não do que se grava.
+- **Garantir a contagem exata de entradas a cada instante.** Com a poda disparada
+  por tamanho, o arquivo passa do teto entre uma poda e outra; o que fica
+  garantido é que ele não passa do limiar.
+
 ## Impact
 
 - Spec: `llm-observability`.

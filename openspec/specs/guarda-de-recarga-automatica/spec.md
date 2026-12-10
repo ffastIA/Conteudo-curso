@@ -18,6 +18,10 @@ Uma geração dura minutos e a sessão vive só em memória: um toque em qualque
 
 A regra já estava escrita na documentação do projeto e mesmo assim foi violada o dia inteiro: documentação não impede, guarda impede.
 
+A verificação do supervisor SHALL preceder qualquer outra guarda da rota, inclusive a de projeto na sessão, e SHALL recusar mesmo quando a sessão está vazia. Sob recarga automática a sessão vazia é EFEITO do processo que acabou de morrer: anunciar a falta de projeto primeiro devolve um diagnóstico verdadeiro e inútil, porque recarregar o projeto só dura até o próximo toque de arquivo.
+
+A recusa SHALL informar que parar o servidor apaga a sessão e que o projeto precisará ser recarregado, sem perda em disco. Uma instrução que produz o próximo erro está incompleta: em 09/12/2026 o usuário seguiu a recusa, reiniciou e caiu direto na mensagem de sessão perdida.
+
 Rotas de leitura, a interface e o carregamento de projeto SHALL continuar funcionando sob o supervisor, para que o modo de desenvolvimento siga servindo ao desenvolvimento de tela.
 
 #### Scenario: Etapa geradora recusada sob watch
@@ -40,6 +44,19 @@ Rotas de leitura, a interface e o carregamento de projeto SHALL continuar funcio
 - WHEN o servidor roda sob supervisor de recarga
 - AND a variável `PERMITIR_GERACAO_SOB_WATCH` está ligada
 - THEN as rotas geradoras prosseguem normalmente
+
+#### Scenario: Sessão sem projeto E supervisor: fala o supervisor
+- WHEN o servidor roda sob supervisor de recarga
+- AND a sessão não tem projeto
+- AND o cliente abre uma rota SSE geradora
+- THEN a recusa é a do supervisor, e NÃO a de projeto ausente
+- AND a mensagem NÃO manda carregar o projeto como se isso resolvesse
+
+#### Scenario: A recusa diz o que o reinício vai custar
+- WHEN uma etapa geradora é recusada por causa do supervisor
+- THEN a mensagem avisa que parar o servidor apaga a sessão
+- AND avisa que o projeto precisará ser recarregado
+- AND esclarece que nada se perde em disco
 
 #### Scenario: Rotas de leitura não são afetadas
 - WHEN o servidor roda sob supervisor de recarga
