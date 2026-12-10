@@ -70,6 +70,54 @@ conferidos contra uso real. `uso.json` do projeto grava consumo por etapa
 (`registrarConsumo`), então há de onde tirar. Fixar número sem medir produziria
 estimativa com cara de precisão e sem lastro — pior que não ter estimativa.
 
+## Medição (amostra de 10/12/2026)
+
+Fonte: os logs de geração (`scr/geracao_log.json[l]`) de cursos reais já
+gerados — 2934 chamadas brutas, **619 descartadas como duplicatas** (pastas de
+curso copiadas repetem as mesmas chamadas; a deduplicação é por `traceId`).
+Sem descartá-las, a extração da curadoria vinha com o dobro de peso na faixa
+mais barata e puxava a média para baixo.
+
+**Aferição do método:** o perfil `pesquisa-modulos`, que já existia, declara
+19.000/1.700 tokens; o medido é 19.235/1.844 (n=26). O perfil bate com a média
+por chamada, então é essa a estatística que os perfis novos usam — e é a certa
+para somar sobre N unidades.
+
+| Etapa (chave de log) | n | entrada (média) | saída (média) | faixa de entrada |
+|---|---|---|---|---|
+| `search` — consulta | 36 | 19.330 | 1.335 | 18.860 – 19.982 |
+| `search` — temas dos objetivos | 2 | 672 | 253 | 672 – 672 |
+| `curadoria_extrair` | 23 | 4.922 | 1.011 | 265 – 17.677 |
+| `curadoria_consolidar` | 4 | 7.620 | 1.252 | 4.167 – 10.537 |
+
+As duas populações de `search` se separam sozinhas: a leitura dos temas usa o
+modelo de economia e gasta ~672 tokens; a consulta usa o de pesquisa e gasta
+~19.300. Elas dividem a mesma chave de log porque esta é derivada do caminho
+(`/api/search`), não da chamada.
+
+**Correção dos perfis da curadoria**, escritos de mesa na change que os criou e
+nunca conferidos: `curadoria-extracao` ia de 2.000/400 para 4.900/1.000 — a
+saída estava 2,5× subestimada; `curadoria-consolidacao` ia de 6.000/1.200 para
+7.600/1.250.
+
+**Confiança, honestamente:** `search`→consulta (n=36) é sólido e concentrado.
+Os outros três são amostras pequenas. A extração varia 66× entre a menor e a
+maior chamada, porque o seu insumo é o achado de uma consulta e há consultas
+quase vazias; a média é a estimativa certa para o total, mas não descreve
+nenhuma chamada típica. Com n=2 e n=4, `temas-objetivos` e a consolidação valem
+pelo que são: melhores que o chute anterior, e ainda dentro da faixa 0,7–1,6.
+
+**O fator de calibração não corrige isto.** `fatorCalibracao` é de escopo
+`unidade` e o que está gravado para estas etapas é de escopo `chamada`, que
+`fatorDe` recusa cruzar — logo vale 1, e os números do perfil carregam a
+estimativa sozinhos. Não há risco de correção dupla, e também não há rede: se o
+perfil errar, a estimativa erra.
+
+**Fora da conta, deliberadamente:** `curadoria_pesquisa-complementar` (n=10) é
+disparada à mão pelo usuário, que digita um tema e clica para adicioná-lo. Não
+faz parte do fluxo automático da Etapa 2.5 e por isso não entra na estimativa
+que antecede a etapa.
+
 ## Risks / Trade-offs
 
 - **Perfil chutado dá falsa confiança** → os números de `pesquisa-curso` e a

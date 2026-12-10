@@ -68,27 +68,51 @@ function goStep(n) {
   });
 
   atualizarBotoesDependentesDaEtapa5();
-  if (n >= 5) atualizarEstimativas();
+  if (STEPS_COM_ESTIMATIVA.has(n)) atualizarEstimativas();
 }
 
+/**
+ * Etapas da navegação que exibem estimativa de custo. A lista é explícita porque a
+ * anterior era `n >= 5`, comparação numérica que pegava a Etapa 2.5 por acidente
+ * (25 ≥ 5) e deixava a Etapa 2 de fora — exatamente a que esta change passou a
+ * estimar. Step 5 cobre dois elementos (pesquisa por módulo e conteúdo).
+ * @type {Set<number>}
+ */
+const STEPS_COM_ESTIMATIVA = new Set([2, 25, 5, 6]);
+
 // Estimativa de tokens e custo ANTES das etapas pesadas (faixa, não valor exato).
+/**
+ * Etapas com estimativa na tela: `[etapa da API, id do elemento, rótulo, aviso de
+ * zero]`. O quarto item só existe para a etapa cujo zero é informação e não
+ * ausência: a curadoria mede o que a pesquisa guardou, e sem pesquisa o lugar
+ * certo de dizer isso é onde o custo apareceria.
+ * Cada linha é um array de 3 ou 4 posições, nessa ordem.
+ * @type {Array<Array<string>>}
+ */
 const ESTIMATIVAS = [
+  ['pesquisa-curso', 'estimativaPesquisaCurso', 'Pesquisa do curso'],
+  ['curadoria', 'estimativaCuradoria', 'Curadoria de temas',
+    '💡 Curadoria (estimativa): disponível depois da Etapa 2 — a conta sai das consultas que a pesquisa guardar.'],
   ['pesquisa-modulos', 'estimativaPesquisaModulos', 'Pesquisa por módulo'],
   ['conteudo', 'estimativaConteudo', 'Geração do conteúdo'],
   ['revisao', 'estimativaRevisao', 'Revisão de qualidade']
 ];
 /**
- * Busca e exibe a faixa estimada de tokens e custo das etapas pesadas
- * (pesquisa por módulo, conteúdo e revisão) via `GET /api/estimativa`.
+ * Busca e exibe a faixa estimada de tokens e custo das etapas que chamam a API
+ * (pesquisa do curso, curadoria, pesquisa por módulo, conteúdo e revisão) via
+ * `GET /api/estimativa`.
  * @returns {Promise<void>}
  */
 async function atualizarEstimativas() {
-  for (const [etapa, id, rotulo] of ESTIMATIVAS) {
+  for (const [etapa, id, rotulo, avisoZero] of ESTIMATIVAS) {
     const el = document.getElementById(id);
     if (!el) continue;
     try {
       const r = await fetch(`/api/estimativa?etapa=${etapa}`);
       const e = await r.json();
+      // Zero unidades com aviso próprio é resposta, não falta de resposta: apagar
+      // o texto deixaria a etapa sem explicação nenhuma na tela.
+      if (r.ok && !e.unidades && avisoZero) { el.textContent = avisoZero; continue; }
       if (!r.ok || !e.unidades) { el.textContent = ''; continue; }
       const faixa = e.custoUsd
         ? `US$ ${e.custoUsd.minimo.toFixed(2)} a ${e.custoUsd.maximo.toFixed(2)}`
@@ -802,7 +826,11 @@ document.getElementById('btnSalvarMetodologia').addEventListener('click', async 
  * @param {boolean} [opcoes.confirmarDivergencia=false] - O usuário viu o aviso de que nome ou
  *   público-alvo descrevem outro assunto e mandou pesquisar assim mesmo.
  */
-function executarPesquisa({ semBusca = false, confirmarDivergencia = false } = {}) {
+async function executarPesquisa({ semBusca = false, confirmarDivergencia = false } = {}) {
+  // A confirmação de saldo vem ANTES de mexer na tela: abrir o painel de log e
+  // só depois perguntar deixaria a etapa com cara de iniciada se o usuário
+  // cancelasse. A pesquisa sem web também passa aqui — ela gasta menos, mas gasta.
+  if (!(await confirmarEstimativa('pesquisa-curso'))) return;
   const topicos = encodeURIComponent(document.getElementById('topicos').value.trim());
   const limite = document.getElementById('limite').value || 3;
 
@@ -1269,7 +1297,9 @@ async function adicionarTemaComplementar() {
   };
 }
 
-document.getElementById('btnGerarCatalogo').addEventListener('click', () => {
+document.getElementById('btnGerarCatalogo').addEventListener('click', async () => {
+  // Mesma ordem da Etapa 2: perguntar antes de acender o log e travar os botões.
+  if (!(await confirmarEstimativa('curadoria'))) return;
   const btn = document.getElementById('btnGerarCatalogo');
   const logEl = document.getElementById('logCuradoria');
   logEl.style.display = 'block';
@@ -1279,7 +1309,8 @@ document.getElementById('btnGerarCatalogo').addEventListener('click', () => {
   executarExtracao(logPanel, btn);
 });
 
-document.getElementById('btnRegenerarCatalogo').addEventListener('click', () => {
+document.getElementById('btnRegenerarCatalogo').addEventListener('click', async () => {
+  if (!(await confirmarEstimativa('curadoria'))) return;
   const btn = document.getElementById('btnRegenerarCatalogo');
   const logEl = document.getElementById('logCuradoria');
   logEl.style.display = 'block';

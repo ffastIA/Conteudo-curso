@@ -26,9 +26,21 @@ const PERFIS = {
   'pesquisa-modulos': { unidade: 'módulo', entrada: 19_000, saida: 1_700, modelo: 'pesquisa' },
   conteudo: { unidade: 'aula', entrada: 108_000, saida: 4_100, modelo: 'economia' },
   revisao: { unidade: 'aula', entrada: 18_000, saida: 900, modelo: 'economia' },
-  // Curadoria de temas (Etapa 2.5)
-  'curadoria-extracao':    { unidade: 'consulta', entrada: 2_000, saida: 400, modelo: 'economia' },
-  'curadoria-consolidacao':{ unidade: 'catálogo', entrada: 6_000, saida: 1_200, modelo: 'pesquisa' }
+  // Pesquisa do curso (Etapa 2). Medidos em 10/12/2026 sobre os logs de geração de
+  // cursos reais, deduplicados por `traceId`: a consulta gasta 19.330/1.335 (n=36) e
+  // a leitura dos temas, 672/253 (n=2). As duas dividem a chave de log `search`,
+  // derivada do caminho da rota, mas gastam em papéis diferentes e por isso são dois
+  // perfis: embutir uma na outra erraria toda vez que o modelo de um papel mudasse.
+  'pesquisa-curso':   { unidade: 'consulta', entrada: 19_300, saida: 1_300, modelo: 'pesquisa' },
+  'temas-objetivos':  { unidade: 'chamada', entrada: 700, saida: 250, modelo: 'economia' },
+  // Curadoria de temas (Etapa 2.5). Escritos de mesa na change que os criou e
+  // corrigidos em 10/12/2026 contra uso real: a extração era 2.000/400 e mede
+  // 4.922/1.011 (n=23) — a saída estava 2,5× subestimada; a consolidação era
+  // 6.000/1.200 e mede 7.620/1.252 (n=4). A extração varia 66× entre chamadas,
+  // porque seu insumo é o achado de uma consulta: a média estima bem o total de N
+  // extrações e não descreve nenhuma chamada isolada.
+  'curadoria-extracao':    { unidade: 'consulta', entrada: 4_900, saida: 1_000, modelo: 'economia' },
+  'curadoria-consolidacao':{ unidade: 'catálogo', entrada: 7_600, saida: 1_250, modelo: 'pesquisa' }
 };
 const FAIXA_MIN = 0.7;
 const FAIXA_MAX = 1.6;
@@ -78,6 +90,74 @@ function estimarEtapa(etapa, { unidades, modelos, precos = carregarPrecos(), fat
       maximo: Number((base * k * FAIXA_MAX).toFixed(4))
     },
     fatorCalibracao: k,
+    estimativa: true
+  };
+}
+
+/**
+ * Estimativa de uma etapa que gasta em **mais de um papel**, somando perfis.
+ *
+ * As Etapas 2 e 2.5 não cabem num perfil só: a pesquisa do curso lê os temas dos
+ * objetivos com o modelo de economia e depois abre N consultas com o de pesquisa;
+ * a curadoria extrai com um e consolida com o outro. Um perfil "gordo", com os
+ * tokens da parte barata embutidos, erraria toda vez que o roteamento por papel
+ * mudasse — e mudar o modelo de um papel é exatamente o que a governança de custo
+ * faz. Cada parte calibra pela sua própria etapa; a faixa é a do total.
+ *
+ * Parte com perfil inexistente é ignorada, e `null` só volta quando **nenhuma**
+ * parte resolve — assim uma etapa nova sem perfil não vira total silenciosamente
+ * menor.
+ * @param {string} etapa - Nome da etapa composta, para aparecer no resultado (ex.: `pesquisa-curso`).
+ * @param {Object} opcoes
+ * @param {Array<Object>} opcoes.partes - Perfis a somar: `{ etapa, unidades }` e,
+ *   opcionalmente, `fator` (calibração daquela parte; 1 quando ausente).
+ * @param {Object} opcoes.modelos - Modelo de cada papel (`pesquisa`, `economia`).
+ * @param {Object} [opcoes.precos=carregarPrecos()]
+ * @returns {?{etapa: string, unidade: string, unidades: number, modelo: string,
+ *   tokens: Object, custoUsd: ?Object, partes: Object[], composta: boolean, estimativa: boolean}}
+ * @example
+ * // Uma consulta de pesquisa mais a chamada que lê os temas dos objetivos.
+ * // O modelo de cada papel vem da configuração, nunca fixo aqui.
+ * estimarEtapaComposta('pesquisa-curso', {
+ *   partes: [{ etapa: 'temas-objetivos', unidades: 1 }, { etapa: 'pesquisa-curso', unidades: 4 }],
+ *   modelos: { pesquisa: modelos.modeloPesquisa(), economia: modelos.modeloEconomia() }
+ * });
+ */
+function estimarEtapaComposta(etapa, { partes, modelos, precos = carregarPrecos() }) {
+  const calculadas = (partes || [])
+    .map(p => estimarEtapa(p.etapa, { unidades: p.unidades, modelos, precos, fator: p.fator }))
+    .filter(Boolean);
+  if (!calculadas.length) return null;
+  const entrada = calculadas.reduce((t, p) => t + p.tokens.entrada, 0);
+  const saida = calculadas.reduce((t, p) => t + p.tokens.saida, 0);
+  // Uma parte sem preço (modelo fora da tabela) contamina o total: somar zero
+  // diria um número menor com cara de completo. O total inteiro vira null.
+  const semPreco = calculadas.some(p => p.custoUsd === null);
+  const esperado = semPreco ? null : calculadas.reduce((t, p) => t + p.custoUsd.esperado, 0);
+  // A unidade e o modelo exibidos são os da parte que domina o gasto: é ela que o
+  // usuário reconhece como "o que esta etapa faz".
+  const principal = calculadas.reduce((a, b) =>
+    ((b.custoUsd?.esperado ?? 0) > (a.custoUsd?.esperado ?? 0) ? b : a));
+  return {
+    etapa,
+    unidade: principal.unidade,
+    unidades: principal.unidades,
+    modelo: principal.modelo,
+    tokens: {
+      entrada, saida, total: entrada + saida,
+      minimo: Math.round((entrada + saida) * FAIXA_MIN),
+      maximo: Math.round((entrada + saida) * FAIXA_MAX)
+    },
+    custoUsd: esperado === null ? null : {
+      minimo: Number((esperado * FAIXA_MIN).toFixed(4)),
+      esperado: Number(esperado.toFixed(4)),
+      maximo: Number((esperado * FAIXA_MAX).toFixed(4))
+    },
+    partes: calculadas.map(p => ({
+      etapa: p.etapa, unidade: p.unidade, unidades: p.unidades, modelo: p.modelo,
+      tokens: p.tokens.total, custoUsd: p.custoUsd?.esperado ?? null, fatorCalibracao: p.fatorCalibracao
+    })),
+    composta: true,
     estimativa: true
   };
 }
@@ -381,4 +461,4 @@ function criarDisjuntor({ limite = 5, esperaMs = 60_000, agora = () => Date.now(
   };
 }
 
-module.exports = { estimarEtapa, estimarCustoChamada, estimarTokens, verificarOrcamento, lerOrcamento, tarifaBuscaWeb, custoBlocoBuscaMini, valorDoConsumo, relatorioDeConsumo, carregarCambio, comReais, criarDisjuntor, PERFIS };
+module.exports = { estimarEtapa, estimarEtapaComposta, estimarCustoChamada, estimarTokens, verificarOrcamento, lerOrcamento, tarifaBuscaWeb, custoBlocoBuscaMini, valorDoConsumo, relatorioDeConsumo, carregarCambio, comReais, criarDisjuntor, PERFIS };

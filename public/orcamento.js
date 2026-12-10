@@ -563,7 +563,7 @@ async function decidirDisjuntor(info, logPanel = null) {
 /**
  * Antes de uma etapa pesada, pede confirmação se a faixa máxima da estimativa passar
  * do saldo restante (sugerindo um novo teto).
- * @param {string} etapa - Ex.: `conteudo`, `revisao`, `pesquisa-modulos`.
+ * @param {string} etapa - Ex.: `pesquisa-curso`, `curadoria`, `conteudo`, `revisao`, `pesquisa-modulos`.
  * @returns {Promise<boolean>} `true` para seguir (também quando a estimativa falha).
  */
 async function confirmarEstimativa(etapa) {

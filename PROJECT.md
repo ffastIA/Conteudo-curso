@@ -83,7 +83,10 @@ Endpoints transversais (não amarrados a uma etapa específica):
 avisar que a sessão caiu),
 `GET /api/tokens` (consumo acumulado), `GET /api/consumo` (tokens por modelo e
 valor em US$ pela tabela de preços), `GET /api/estimativa` (tokens e custo
-estimados antes de pesquisa por módulo, conteúdo e revisão),
+estimados antes de pesquisa do curso, curadoria de temas, pesquisa por módulo,
+conteúdo e revisão; a unidade da pesquisa do curso e da curadoria é a **consulta**,
+não a aula, e as duas somam dois perfis de consumo porque gastam em papéis
+diferentes — etapa fora da lista é recusada com 400 que nomeia as aceitas),
 `POST /api/carregar-projeto` (retomar projeto existente),
 `POST /api/importar` + `POST /api/importar/confirmar` (reimportar `.docx`
 editado), `POST /api/export/:step` (exportar qualquer etapa),
@@ -605,7 +608,7 @@ ${pedagCtxBlock(metodologia, bnccContext)}`
 | G05 | Confiabilidade | ✅ Resolvido | Espera adaptativa de 429 (`retry-after`, backoff com teto), repetição de falhas transitórias e geração retomável (`geracao-retomavel`); retry dedicado da pesquisa web (`web-search-resilience`) |
 | G06 | Observabilidade | ✅ Resolvido | Logger JSON próprio (`logger.js`, `LOG_LEVEL`) com `etapa`, `aula` e `reqId` (= `traceId`), sem segredos (`custo-e-logs`) |
 | G07 | Testes | Melhorado | Baseline (`test-verification-baseline`): gate de cobertura 70% de linhas (real ~90%), mock da OpenAI que rejeita o que a API real rejeita, com erros, Responses API e truncamento; confira o número atual com `npm test` (57 suítes e 876 testes em 2026-12-07; eram 63 e 923 em 2026-11-05 — a queda é a remoção das suítes de slides e vídeo junto com as etapas, em `6a2470d`) — a verificação com a chave real (`scripts/smoke-pesquisa.js`) continua manual |
-| G08 | UX | ✅ Resolvido | `GET /api/estimativa` e a UI mostram a faixa de tokens/custo antes de pesquisa por módulo, conteúdo e revisão; custo acumulado em `projeto.json`; `ORCAMENTO_USD` opcional (`custo-e-logs`) |
+| G08 | UX | ✅ Resolvido | `GET /api/estimativa` e a UI mostram a faixa de tokens/custo antes de pesquisa do curso, curadoria, pesquisa por módulo, conteúdo e revisão; custo acumulado em `projeto.json`; `ORCAMENTO_USD` opcional (`custo-e-logs`, `estimativa-das-etapas-2-e-2-5`) |
 | G09 | Portabilidade | Baixo | Seletor nativo de pasta é Windows-only por design (PowerShell + `System.Windows.Forms`) |
 | G10 | Escalabilidade | Baixo | Sem rate limiting próprio — múltiplos usuários podem esgotar quota da API (a espera de 429 e `CONTEUDO_PARALELISMO` ≤ 2 só protegem uma instância) |
 | G11 | Qualidade | ✅ Resolvido | Avaliação sobre texto truncado: a revisão, o score e o relatório passam a ler a aula e os documentos inteiros, com map-reduce por seção quando não cabem (`avaliacao-conteudo-integral`) |

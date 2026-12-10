@@ -4507,13 +4507,56 @@ app.post('/api/pesquisa-modulos/pular', (req, res) => {
   res.json({ ok: true, status: 'pulada' });
 });
 
+/**
+ * Etapas que `GET /api/estimativa` sabe estimar. As compostas gastam em mais de um
+ * papel e por isso não têm perfil próprio em {@link custo.PERFIS}: elas somam os
+ * perfis das suas partes.
+ * @type {string[]}
+ */
+const ETAPAS_COM_ESTIMATIVA = ['pesquisa-curso', 'curadoria', 'pesquisa-modulos', 'conteudo', 'revisao'];
+
+/**
+ * Quantas consultas a Etapa 2 vai realmente abrir, pela mesma regra da rota que as
+ * abre (`GET /api/search`): as planejadas, cortadas pelo teto do perfil de custo,
+ * mais a de referências educacionais quando a BNCC está ativa — que não conta no teto.
+ *
+ * O planejamento é função pura, então estimar não gasta chamada. Com os temas dos
+ * objetivos ainda não lidos, o planejador acrescenta a consulta de degradação
+ * (`c_obj`), que some quando a etapa roda de verdade: nos perfis Econômico e Padrão
+ * o teto corta antes e não há diferença; no Premium sem BNCC a estimativa pode sair
+ * uma consulta maior que o gasto. Superestimar é o lado certo de errar aqui.
+ * @param {Object} sess - Sessão do usuário.
+ * @returns {number} Número de consultas.
+ * @example
+ * consultasDaPesquisaDoCurso(sess); // 4 no perfil Padrão sem BNCC
+ */
+function consultasDaPesquisaDoCurso(sess) {
+  const cfg = sess.config || {};
+  const planejadas = skills.planejarConsultasPesquisa({
+    nome: cfg.nome, nivel: cfg.nivel, publico: cfg.publico, topicos: cfg.topicos,
+    objetivos: cfg.objetivos, temasObjetivos: sess.temasObjetivos?.temas || [],
+    bnccAtivo: !!sess.bncc?.ativo, ano: new Date().getFullYear()
+  });
+  const limite = (governanca.perfil(sess).consultasPesquisa || planejadas.length) + (sess.bncc?.ativo ? 1 : 0);
+  return Math.min(planejadas.length, Math.max(1, limite));
+}
+
 // ── GET /api/estimativa — tokens e custo estimados ANTES de uma etapa pesada ──
-// ?etapa=pesquisa-modulos | conteudo | revisao. É estimativa (faixa), calibrada
-// com a linha de base; não inclui o custo por chamada da ferramenta web_search.
+// ?etapa=pesquisa-curso | curadoria | pesquisa-modulos | conteudo | revisao. É
+// estimativa (faixa), calibrada com a linha de base; não inclui o custo por chamada
+// da ferramenta web_search.
 app.get('/api/estimativa', (req, res) => {
   const sess = getSession(req, res);
   const etapa = String(req.query.etapa || '');
-  if (!custo.PERFIS[etapa]) return res.status(400).json({ error: 'etapa inválida (pesquisa-modulos, conteudo ou revisao)' });
+  // A lista nomeada vem antes do perfil: etapa composta não tem perfil próprio, e
+  // etapa nova sem estimativa precisa falhar dizendo o que existe — cair no ramo
+  // final e ser contada em aulas daria um número plausível sobre a unidade errada.
+  if (!ETAPAS_COM_ESTIMATIVA.includes(etapa)) {
+    return res.status(400).json({
+      error: `etapa sem estimativa: "${etapa || '(vazia)'}". Etapas com estimativa: ${ETAPAS_COM_ESTIMATIVA.join(', ')}.`,
+      etapasAceitas: ETAPAS_COM_ESTIMATIVA
+    });
+  }
   const aulas = lerAulasDoProjeto(sess);
   let unidades;
   if (etapa === 'pesquisa-modulos') {
@@ -4526,21 +4569,40 @@ app.get('/api/estimativa', (req, res) => {
       const horas = Number(sess.config?.carga), min = Number(sess.config?.duracao);
       unidades = horas > 0 && min > 0 ? Math.round(horas * 60 / min) : 0;
     }
+  } else if (etapa === 'pesquisa-curso') {
+    unidades = consultasDaPesquisaDoCurso(sess);
+  } else if (etapa === 'curadoria') {
+    // Uma extração por consulta que a pesquisa guardou com achado. Sem pesquisa
+    // gravada é zero, e não um número tirado da quantidade de aulas: a curadoria
+    // gasta por consulta, e dizer "20 aulas" aqui seria medir na unidade errada.
+    unidades = (lerPesquisaMeta(sess)?.achados || []).length;
   } else {
     unidades = aulas.length;
   }
   // Modelo de cada etapa pelo papel/perfil (redação no conteúdo, avaliação na revisão) e fator
   // de calibração com o uso real da etapa equivalente (rota de geração).
-  const etapaRota = { revisao: 'revisao-qualidade' }[etapa] || etapa;
+  const etapaRota = { revisao: 'revisao-qualidade', 'pesquisa-curso': 'search', curadoria: 'curadoria_extrair' }[etapa] || etapa;
   const perfilAtivo = governanca.perfil(sess);
   const economia = etapa === 'conteudo'
     ? governanca.modeloDoPapel(sess, 'redacao', skills.modeloConteudo())
     : governanca.modeloDoPapel(sess, 'avaliacao');
-  const estimativa = custo.estimarEtapa(etapa, {
-    unidades,
-    modelos: { pesquisa: governanca.modeloDoPapel(sess, 'pesquisa', skills.modeloPesquisa()), economia },
-    fator: governanca.fatorCalibracao(sess, etapaRota)
-  });
+  const modelos = { pesquisa: governanca.modeloDoPapel(sess, 'pesquisa', skills.modeloPesquisa()), economia };
+  // Etapa que gasta em dois papéis soma dois perfis; cada parte calibra pela sua
+  // própria chave, porque o erro de uma não fala pela outra.
+  const partes = {
+    'pesquisa-curso': [
+      { etapa: 'temas-objetivos', unidades: 1, fator: governanca.fatorCalibracao(sess, 'search') },
+      { etapa: 'pesquisa-curso', unidades, fator: governanca.fatorCalibracao(sess, 'search') }
+    ],
+    curadoria: [
+      { etapa: 'curadoria-extracao', unidades, fator: governanca.fatorCalibracao(sess, 'curadoria_extrair') },
+      // Sem consulta nenhuma não há o que consolidar: a Etapa 2 vem antes.
+      { etapa: 'curadoria-consolidacao', unidades: unidades > 0 ? 1 : 0, fator: governanca.fatorCalibracao(sess, 'curadoria_consolidar') }
+    ]
+  }[etapa];
+  const estimativa = partes
+    ? custo.estimarEtapaComposta(etapa, { partes, modelos })
+    : custo.estimarEtapa(etapa, { unidades, modelos, fator: governanca.fatorCalibracao(sess, etapaRota) });
   const saldo = governanca.saldoRestante(sess, etapaRota);
   res.json({
     ...estimativa,
