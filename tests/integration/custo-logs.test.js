@@ -10,6 +10,7 @@ const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const app = require('../../server');
+const { lerGeracaoLog } = require('../../server');
 
 const PASTA = path.join(os.tmpdir(), 'gerador-conteudo-tests', 'curso-custo-logs');
 const SCR = path.join(PASTA, 'scr');
@@ -218,7 +219,7 @@ describe('tarifa da busca web no custo gravado', () => {
     OpenAI.__setUsage(10_000, 1_000);
     OpenAI.__setBuscasWeb(buscasPorResposta);
     await sse(ag, '/api/search');
-    const log = JSON.parse(fs.readFileSync(path.join(SCR, 'geracao_log.json'), 'utf-8'));
+    const log = lerGeracaoLog(SCR);
     // A Etapa 2 também lê os temas dos objetivos (modelo de economia, sem busca
     // web). A tarifa aqui é a da busca: a conta é sobre as consultas de pesquisa.
     return log.filter(l => l.consulta); // só as chamadas por consulta de pesquisa

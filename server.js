@@ -2321,26 +2321,99 @@ function enriquecerDone(obj) {
   };
 }
 
+/** Teto de entradas guardadas no log de geração: diagnóstico, não arquivo permanente. */
+const MAX_ENTRADAS_GERACAO_LOG = 2000;
+
 /**
- * scr/geracao_log.json — uma linha por chamada ao LLM, com o traceId para
- * cruzar o registro local com o painel do Langfuse. Só com projeto identificável.
- * Acrescenta uma entrada em scr/geracao_log.json (últimas 2000), só com projeto
- * identificável. Nunca interrompe a geração.
- * @param {Object} sess
- * @param {Object} entrada
+ * Tamanho a partir do qual a poda do log de geração é disparada. Podá-lo é relê-lo
+ * e reescrevê-lo — exatamente o que o formato de acréscimo existe para evitar —,
+ * então o preço é pago de longe em longe, nunca por chamada.
+ */
+const PODA_GERACAO_LOG_BYTES = 1024 * 1024;
+
+/**
+ * Caminho do log de geração no formato de acréscimo (uma entrada por linha).
+ * @param {Object} sess - Sessão com projeto identificável.
+ * @returns {string} Caminho de `scr/geracao_log.jsonl`.
+ * @example caminhoGeracaoLog(sess) // => '.../scr/geracao_log.jsonl'
+ */
+function caminhoGeracaoLog(sess) {
+  return path.join(courseScrDir(sess), 'geracao_log.jsonl');
+}
+
+/**
+ * Descarta as entradas mais antigas do log de geração até o teto.
+ *
+ * Só é chamada quando o arquivo passa de {@link PODA_GERACAO_LOG_BYTES}: é a única
+ * operação cara que resta, e por isso não entra no caminho de cada chamada.
+ * @param {string} arquivo - Caminho do `.jsonl`.
+ * @returns {void}
+ * @example podarGeracaoLog('.../geracao_log.jsonl')
+ */
+function podarGeracaoLog(arquivo) {
+  const linhas = fs.readFileSync(arquivo, 'utf-8').split('\n').filter(l => l.trim());
+  if (linhas.length <= MAX_ENTRADAS_GERACAO_LOG) return;
+  const mantidas = linhas.slice(-MAX_ENTRADAS_GERACAO_LOG);
+  fs.writeFileSync(arquivo, mantidas.join('\n') + '\n', 'utf-8');
+}
+
+/**
+ * Acrescenta uma entrada ao log de geração — uma linha por chamada ao LLM, com o
+ * traceId para cruzar o registro local com o painel do Langfuse. Só com projeto
+ * identificável, e nunca interrompe a geração.
+ *
+ * Grava por acréscimo (JSON Lines), e não reescrevendo um array: array JSON só é
+ * válido fechado, então somar uma linha custava o tamanho do todo. Com o teto de
+ * entradas isso não sumia, apenas saturava — medido em 09/12/2026, 1968 entradas,
+ * 665 KB, 23 ms de parse e serialização por chamada, numa pasta que costuma estar
+ * sincronizada. O custo agora é o tamanho da entrada.
+ * @param {Object} sess - Sessão com projeto identificável.
+ * @param {Object} entrada - Campos da entrada (traceId, etapa, tokens, custo...).
+ * @returns {void}
+ * @example anexarGeracaoLog(sess, { traceId: 'abc', etapa: 'conteudo' })
  */
 function anexarGeracaoLog(sess, entrada) {
   if (!sess || !(sess.config?.nome || sess.config?.pastaProjeto)) return;
   try {
-    const arquivo = path.join(courseScrDir(sess), 'geracao_log.json');
-    let dados = [];
-    try { dados = JSON.parse(fs.readFileSync(arquivo, 'utf-8')); } catch { /* arquivo novo ou ilegível */ }
-    if (!Array.isArray(dados)) dados = [];
-    dados.push({ ...entrada, em: new Date().toISOString() });
-    fs.writeFileSync(arquivo, JSON.stringify(dados.slice(-2000), null, 2), 'utf-8');
+    const arquivo = caminhoGeracaoLog(sess);
+    const linha = JSON.stringify({ ...entrada, em: new Date().toISOString() });
+    fs.appendFileSync(arquivo, linha + '\n', 'utf-8');
+    let tamanho = 0;
+    try { tamanho = fs.statSync(arquivo).size; } catch { /* recém-criado */ }
+    if (tamanho > PODA_GERACAO_LOG_BYTES) podarGeracaoLog(arquivo);
   } catch (err) {
-    logger.warn('[geracao_log] não foi possível gravar geracao_log.json:', err.message);
+    logger.warn('[geracao_log] não foi possível gravar o log de geração:', err.message);
   }
+}
+
+/**
+ * Lê o log de geração de uma pasta `scr`, aceitando os dois formatos.
+ *
+ * O `.jsonl` é o formato de acréscimo; o `.json` é o array anterior, que segue em
+ * disco nos projetos dos usuários e na linha de base versionada. Nada é convertido
+ * por conta própria: converter ao subir mexeria sem pedir no arquivo do usuário, e
+ * uma conversão interrompida deixaria o histórico truncado.
+ *
+ * Linha ilegível é ignorada: num arquivo de acréscimo, uma escrita interrompida
+ * corrompe a última linha, não o arquivo.
+ * @param {string} scrDir - Pasta `scr` do projeto.
+ * @returns {Array<Object>} Entradas na ordem em que foram gravadas.
+ * @example lerGeracaoLog('.../scr') // => [{ traceId: 'abc', ... }]
+ */
+function lerGeracaoLog(scrDir) {
+  const jsonl = path.join(scrDir, 'geracao_log.jsonl');
+  if (fs.existsSync(jsonl)) {
+    const entradas = [];
+    for (const linha of fs.readFileSync(jsonl, 'utf-8').split('\n')) {
+      if (!linha.trim()) continue;
+      try { entradas.push(JSON.parse(linha)); } catch { /* linha truncada */ }
+    }
+    return entradas;
+  }
+  try {
+    const dados = JSON.parse(fs.readFileSync(path.join(scrDir, 'geracao_log.json'), 'utf-8'));
+    return Array.isArray(dados) ? dados : [];
+  } catch { return []; }
 }
 
 /**
@@ -2382,7 +2455,12 @@ function persistirCustoProjeto(sess) {
     const tmp = `${arquivo}.tmp-${process.pid}`;
     fs.writeFileSync(tmp, JSON.stringify(projeto, null, 2), 'utf-8');
     fs.renameSync(tmp, arquivo);
-  } catch { /* sem projeto.json ainda: o custo vai junto no próximo saveProject */ }
+  } catch {
+    // Sem projeto.json ainda: o custo vai junto no próximo saveProject. Mas o
+    // temporário leva o PID no nome e nunca seria reaproveitado — sem isto ele
+    // ficaria na pasta do curso para sempre.
+    try { fs.unlinkSync(tmp); } catch { /* temporário ausente */ }
+  }
 }
 
 /**
@@ -7636,6 +7714,12 @@ module.exports.barrarEtapaEmCurso = barrarEtapaEmCurso;
 module.exports.sobSupervisorDeRecarga = sobSupervisorDeRecarga;
 module.exports.geracaoSobWatchPermitida = geracaoSobWatchPermitida;
 module.exports.barrarSobWatch = barrarSobWatch;
+module.exports.anexarGeracaoLog = anexarGeracaoLog;
+module.exports.lerGeracaoLog = lerGeracaoLog;
+module.exports.caminhoGeracaoLog = caminhoGeracaoLog;
+module.exports.podarGeracaoLog = podarGeracaoLog;
+module.exports.MAX_ENTRADAS_GERACAO_LOG = MAX_ENTRADAS_GERACAO_LOG;
+module.exports.PODA_GERACAO_LOG_BYTES = PODA_GERACAO_LOG_BYTES;
 module.exports.arquivoDeFalhas = arquivoDeFalhas;
 // Expostos para os testes checarem a fronteira entre ler (não cria) e gravar (cria).
 module.exports.scrPath = scrPath;

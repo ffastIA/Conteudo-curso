@@ -34,17 +34,36 @@ const { contarPalavras, TOKENS_POR_PALAVRA, MARGEM_ORCAMENTO } = require(path.jo
  * @returns {?{curso: string, tokens: number, palavras: number, fator: number}}
  *   `null` quando a pasta não tem os dois lados da conta.
  */
-function medirCurso(dir) {
-  const logPath = path.join(dir, 'geracao_log.json');
-  if (!fs.existsSync(logPath)) return null;
-
-  let registros;
-  try {
-    const bruto = JSON.parse(fs.readFileSync(logPath, 'utf-8'));
-    registros = Array.isArray(bruto) ? bruto : (bruto.chamadas || bruto.linhas || []);
-  } catch {
-    return null;
+/**
+ * Lê o log de geração de uma pasta, aceitando os dois formatos.
+ *
+ * `.jsonl` é o formato de acréscimo adotado em 10/12/2026; `.json` é o array
+ * anterior, que segue nos projetos dos usuários e na linha de base versionada.
+ * Linha ilegível é ignorada: numa escrita por acréscimo, uma interrupção corrompe
+ * a última linha, não o arquivo.
+ * @param {string} dir - Pasta que contém o log.
+ * @returns {Array<Object>} Entradas na ordem em que foram gravadas.
+ * @example lerGeracaoLog('docs/baseline/capcut') // => [{ etapa: 'conteudo', ... }]
+ */
+function lerGeracaoLog(dir) {
+  const jsonl = path.join(dir, 'geracao_log.jsonl');
+  if (fs.existsSync(jsonl)) {
+    const entradas = [];
+    for (const linha of fs.readFileSync(jsonl, 'utf-8').split('\n')) {
+      if (!linha.trim()) continue;
+      try { entradas.push(JSON.parse(linha)); } catch { /* linha truncada */ }
+    }
+    return entradas;
   }
+  try {
+    const bruto = JSON.parse(fs.readFileSync(path.join(dir, 'geracao_log.json'), 'utf-8'));
+    return Array.isArray(bruto) ? bruto : (bruto.chamadas || bruto.linhas || []);
+  } catch { return []; }
+}
+
+function medirCurso(dir) {
+  const registros = lerGeracaoLog(dir);
+  if (!registros.length) return null;
 
   const tokens = registros
     .filter(r => r.etapa === 'conteudo')

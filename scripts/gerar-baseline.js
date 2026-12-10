@@ -86,6 +86,31 @@ async function sse(caminho, rotulo) {
 const PASTA_REDIGIDA = '<redigido pelo gerar-baseline.js>';
 
 const lerJson = (arquivo, padrao = null) => { try { return JSON.parse(fs.readFileSync(arquivo, 'utf-8')); } catch { return padrao; } };
+
+/**
+ * Lê o log de geração de uma pasta, aceitando os dois formatos.
+ *
+ * `.jsonl` é o formato de acréscimo adotado em 10/12/2026; `.json` é o array
+ * anterior, que segue nos projetos dos usuários e na linha de base versionada.
+ * Linha ilegível é ignorada: numa escrita por acréscimo, uma interrupção corrompe
+ * a última linha, não o arquivo.
+ * @param {string} dir - Pasta que contém o log.
+ * @returns {Array<Object>} Entradas na ordem em que foram gravadas.
+ * @example lerGeracaoLog('docs/baseline/capcut') // => [{ etapa: 'conteudo', ... }]
+ */
+function lerGeracaoLog(dir) {
+  const jsonl = path.join(dir, 'geracao_log.jsonl');
+  if (fs.existsSync(jsonl)) {
+    const entradas = [];
+    for (const linha of fs.readFileSync(jsonl, 'utf-8').split('\n')) {
+      if (!linha.trim()) continue;
+      try { entradas.push(JSON.parse(linha)); } catch { /* linha truncada */ }
+    }
+    return entradas;
+  }
+  const bruto = lerJson(path.join(dir, 'geracao_log.json'), []);
+  return Array.isArray(bruto) ? bruto : (bruto.chamadas || bruto.linhas || []);
+}
 const dominio = (url) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } };
 
 function coletarMetricas(pasta) {
@@ -115,7 +140,7 @@ function coletarMetricas(pasta) {
   const dominios = new Set([...urls.keys()].map(dominio).filter(Boolean));
   const notas = lerJson(path.join(scr, 'notas_aulas.json'), []);
   const validas = notas.map(n => n.nota).filter(n => typeof n === 'number');
-  const log = lerJson(path.join(scr, 'geracao_log.json'), []);
+  const log = lerGeracaoLog(scr);
   const usd = log.reduce((s, l) => s + (typeof l.custoUsd === 'number' ? l.custoUsd : 0), 0);
   const tokens = lerJson(path.join(scr, 'token_usage.json'), {})?.total?.total ?? null;
   const media = (xs) => (xs.length ? Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 100) / 100 : null);

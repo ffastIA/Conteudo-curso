@@ -8,6 +8,7 @@ const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const app = require('../../server');
+const { lerGeracaoLog } = require('../../server');
 
 const PASTA = path.join(os.tmpdir(), 'gerador-conteudo-tests', 'curso-secoes');
 const SCR = path.join(PASTA, 'scr');
@@ -151,7 +152,9 @@ describe('geração por seções (duas passadas)', () => {
     expect(estado.palavras).toBeGreaterThan(2000);
     expect(estado.secoes.map(s => s.titulo)).toEqual(['Variáveis em JavaScript', 'Funções em JavaScript', 'Síntese']);
 
-    const log = JSON.parse(fs.readFileSync(path.join(SCR, 'geracao_log.json'), 'utf-8'));
+    // O log de geração virou JSON Lines em 10/12/2026: lido pelo leitor do próprio
+    // servidor, que aceita os dois formatos.
+    const log = lerGeracaoLog(SCR);
     const linhaAula = log.find(l => l.tipo === 'aula' && l.aula === 1);
     expect(linhaAula).toMatchObject({ estado: 'completa', finishReason: 'stop', modo: 'secoes' });
     expect(linhaAula.palavras).toBeGreaterThan(2000);

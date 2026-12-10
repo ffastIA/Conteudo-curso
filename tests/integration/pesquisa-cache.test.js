@@ -11,6 +11,7 @@ const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const app = require('../../server');
+const { lerGeracaoLog } = require('../../server');
 
 const BASE = path.join(os.tmpdir(), 'gerador-conteudo-tests', 'pesquisa-cache');
 const PASTA = path.join(BASE, 'curso');
@@ -284,7 +285,7 @@ describe('tokens em cache da OpenAI nas chamadas', () => {
     OpenAI.__setCachedTokens(8_000);
     const ag = await sessao();
     await sse(ag, '/api/search?semCache=1');
-    const log = json('geracao_log.json').filter(r => r.tokens);
+    const log = lerGeracaoLog(SCR).filter(r => r.tokens);
     expect(log.length).toBeGreaterThan(0);
     for (const r of log) expect(r.tokens.entradaEmCache).toBe(8_000);
     // O preço é por modelo: a Etapa 2 busca com gpt-4o e, antes das buscas, lê os
@@ -303,6 +304,6 @@ describe('tokens em cache da OpenAI nas chamadas', () => {
     OpenAI.__setUsage(10_000, 1_000);
     const ag = await sessao();
     await sse(ag, '/api/search?semCache=1');
-    for (const r of json('geracao_log.json').filter(x => x.tokens)) expect(r.tokens.entradaEmCache).toBe(0);
+    for (const r of lerGeracaoLog(SCR).filter(x => x.tokens)) expect(r.tokens.entradaEmCache).toBe(0);
   });
 });

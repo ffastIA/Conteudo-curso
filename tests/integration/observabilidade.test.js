@@ -17,6 +17,7 @@ const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const app = require('../../server');
+const { lerGeracaoLog } = require('../../server');
 
 const VALID_CONFIG = {
   nome: 'Curso de Observabilidade',
@@ -30,7 +31,8 @@ const VALID_CONFIG = {
   preRequisitos: '',
   pastaProjeto: path.join(os.tmpdir(), 'gerador-conteudo-tests', 'curso-observabilidade')
 };
-const GERACAO_LOG = path.join(VALID_CONFIG.pastaProjeto, 'scr', 'geracao_log.json');
+const SCR_LOG = path.join(VALID_CONFIG.pastaProjeto, 'scr');
+const GERACAO_LOG = path.join(SCR_LOG, 'geracao_log.jsonl');
 const CATALOGO_DEFAULT = JSON.stringify({ temas: [{ id: 'T01', tema: 'Tema Principal', sinonimos: [], fontes: ['c1'], frequencia: 1.0, nivel: 'basico', sugerido: true, justificativa: 'Teste.', origem: 'pesquisa', selecionado: true }] });
 
 beforeAll(() => {
@@ -176,7 +178,7 @@ describe('toda chamada à OpenAI vira generation com tokens, custo e finish_reas
     expect(done.custoUsd).toBeGreaterThan(0);
     expect(done.traceUrl).toBe(`http://langfuse.test:3001/project/proj-teste/traces/${done.traceId}`);
 
-    const log = JSON.parse(fs.readFileSync(GERACAO_LOG, 'utf-8'));
+    const log = lerGeracaoLog(SCR_LOG);
     expect(log.some(l => l.traceId === done.traceId && l.etapa === 'plano-ensino' && l.tokens.total === 30)).toBe(true);
   });
 

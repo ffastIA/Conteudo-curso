@@ -534,7 +534,9 @@ internos (`.txt`, `.json`) ficam em `{pastaProjeto}/scr/`:
   scr/topicos_por_pesquisa.json        — tópicos extraídos de cada consulta (Etapa 2.5, entrada da consolidação)
   scr/catalogo_temas.json              — catálogo de temas com as decisões do usuário (Etapa 2.5; sem ele a Etapa 3 responde 400)
   scr/preview_aprovado.txt             — texto de exemplo aprovado na pré-visualização da Etapa 5
-  scr/geracao_log.json                 — uma linha por chamada ao LLM (traceId, etapa, tokens, custo) e resumo por aula
+  scr/geracao_log.jsonl                — uma linha por chamada ao LLM (traceId, etapa, tokens, custo) e resumo por aula
+                                         (JSON Lines, gravado por acréscimo; `geracao_log.json`, o array anterior,
+                                          continua sendo lido onde existir)
   scr/curadoria_log.json               — decisões de curadoria confirmadas (Etapa 2.5; uma entrada por confirmação)
   scr/revisao_log.json, notas_aulas.json — registro de leitura e notas da revisão de qualidade
   scr/plano_aula_progresso.json        — progresso temporário do plano de aula (removido ao consolidar)

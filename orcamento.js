@@ -266,12 +266,16 @@ function criarGovernanca({
   function gravarUso(sess) {
     const arquivo = arquivoUso(sess);
     if (!arquivo) return;
+    // O temporário leva o PID no nome, então um resto de processo morto nunca é
+    // reaproveitado: fica na pasta do curso para sempre. Em 10/12/2026 havia um
+    // `uso.json.tmp-40868` órfão em disco, de uma escrita interrompida.
+    const tmp = `${arquivo}.tmp-${process.pid}`;
     try {
       fs.mkdirSync(path.dirname(arquivo), { recursive: true });
-      const tmp = `${arquivo}.tmp-${process.pid}`;
       fs.writeFileSync(tmp, JSON.stringify(usoDe(sess), null, 2), 'utf-8');
       fs.renameSync(tmp, arquivo);
     } catch (err) {
+      try { fs.unlinkSync(tmp); } catch { /* temporário ausente */ }
       avisarUma('gravar-uso', `[orcamento] não foi possível gravar uso.json: ${err.message}`);
     }
   }
@@ -307,11 +311,12 @@ function criarGovernanca({
   function somarDiario(usd) {
     const total = totalDiario();
     if (diarioDesligado) return;
+    const tmp = `${arquivoDiario()}.tmp-${process.pid}`;
     try {
-      const tmp = `${arquivoDiario()}.tmp-${process.pid}`;
       fs.writeFileSync(tmp, JSON.stringify({ data: hojeLocal(agora()), totalUsd: arred(total + usd) }, null, 2), 'utf-8');
       fs.renameSync(tmp, arquivoDiario());
     } catch (err) {
+      try { fs.unlinkSync(tmp); } catch { /* temporário ausente */ }
       diarioDesligado = true;
       avisarUma('diario', `[orcamento] o arquivo de gasto diário não pôde ser gravado (${err.message}) — teto diário desligado`);
     }
