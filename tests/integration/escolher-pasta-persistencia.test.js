@@ -37,6 +37,9 @@ beforeEach(() => {
 
 afterEach(() => {
   delete process.env.ULTIMA_PASTA_FILE;
+  // `beforeEach` cria uma pasta por caso de teste. Sem isto ela ficava em
+  // %TEMP% para sempre: eram ~610 pastas `gc-ultima-pasta-*` acumuladas.
+  fs.rmSync(tmp, { recursive: true, force: true });
 });
 
 afterAll(() => {

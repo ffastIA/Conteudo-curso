@@ -27,7 +27,20 @@ beforeAll(() => {
   jest.spyOn(console, 'error').mockImplementation(() => {});
 });
 
+// Toda pasta temporária criada por um teste entra aqui para o `afterAll` apagar.
+const pastasCriadas = [];
+function pastaTemp(prefixo) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefixo));
+  pastasCriadas.push(dir);
+  return dir;
+}
+
 afterAll(() => {
+  // Apaga as pastas que os testes criaram: sem isto cada execução deixava
+  // uma pasta por teste em %TEMP%, que só crescia.
+  for (const d of pastasCriadas) fs.rmSync(d, { recursive: true, force: true });
+  pastasCriadas.length = 0;
+
   jest.restoreAllMocks();
 });
 
@@ -146,7 +159,7 @@ describe('POST /api/export/ementa', () => {
 // ── POST /api/export/:step — gera .docx válido em disco ──────────────────────
 describe('POST /api/export/plano-ensino', () => {
   test('com conteúdo gera .docx válido (assinatura ZIP) na pastaProjeto', async () => {
-    const pastaProjeto = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-export-'));
+    const pastaProjeto = pastaTemp('gc-export-');
     const ag = request.agent(app);
     await ag.post('/api/config').send({ ...VALID_CONFIG, pastaProjeto });
     await ag.post('/api/importar/confirmar').send({
@@ -177,7 +190,7 @@ describe('POST /api/export/plano-ensino', () => {
 // ── POST /api/carregar-projeto — reconstrói sessão a partir do disco ─────────
 describe('POST /api/carregar-projeto', () => {
   test('pasta com projeto.json válido e ementa.txt carrega a etapa', async () => {
-    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-carregar-'));
+    const baseDir = pastaTemp('gc-carregar-');
     const scrDir = path.join(baseDir, 'scr');
     fs.mkdirSync(scrDir, { recursive: true });
     fs.writeFileSync(path.join(scrDir, 'projeto.json'), JSON.stringify({
@@ -211,7 +224,7 @@ describe('POST /api/carregar-projeto', () => {
   });
 
   test('projeto.json corrompido retorna 200 com aviso de corrupção', async () => {
-    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-carregar-corrompido-'));
+    const baseDir = pastaTemp('gc-carregar-corrompido-');
     const scrDir = path.join(baseDir, 'scr');
     fs.mkdirSync(scrDir, { recursive: true });
     fs.writeFileSync(path.join(scrDir, 'projeto.json'), '{{{ isso não é JSON válido', 'utf-8');

@@ -43,6 +43,14 @@ async function sessaoConfigurada() {
   return ag;
 }
 
+// Toda pasta temporária criada por um teste entra aqui para o `afterAll` apagar.
+const pastasCriadas = [];
+function pastaTemp(prefixo) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefixo));
+  pastasCriadas.push(dir);
+  return dir;
+}
+
 beforeAll(() => {
   jest.spyOn(console, 'log').mockImplementation(() => {});
   jest.spyOn(console, 'error').mockImplementation(() => {});
@@ -50,6 +58,10 @@ beforeAll(() => {
 
 afterAll(() => {
   jest.restoreAllMocks();
+  // Apaga as pastas que os testes criaram: sem isto cada execução deixava
+  // uma pasta por teste em %TEMP%, que só crescia.
+  for (const d of pastasCriadas) fs.rmSync(d, { recursive: true, force: true });
+  pastasCriadas.length = 0;
 });
 
 beforeEach(() => {
@@ -208,7 +220,7 @@ describe('GET /api/plano-aula (SSE streaming)', () => {
 // de upload multipart é frágil e desnecessário para exercitar este handler).
 describe('GET /api/aplicar-melhorias/confirmar (SSE)', () => {
   test('com sessão populada completa o ciclo sem evento error', async () => {
-    const pastaProjeto = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-melhorias-'));
+    const pastaProjeto = pastaTemp('gc-melhorias-');
     const ag = agent();
     await ag.post('/api/config').send({ ...VALID_CONFIG, pastaProjeto });
 

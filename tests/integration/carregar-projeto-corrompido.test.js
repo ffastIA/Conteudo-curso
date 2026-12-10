@@ -8,8 +8,13 @@ const path = require('path');
 const fs = require('fs');
 const app = require('../../server');
 
+// Toda pasta criada aqui fica registrada para o `afterAll` varrer: sem isso
+// cada execução deixava uma pasta por teste em %TEMP%.
+const pastasCriadas = [];
+
 function novaPasta(prefixo) {
   const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), prefixo));
+  pastasCriadas.push(baseDir);
   const scrDir = path.join(baseDir, 'scr');
   fs.mkdirSync(scrDir, { recursive: true });
   return { baseDir, scrDir };
@@ -23,6 +28,11 @@ beforeAll(() => {
 
 afterAll(() => {
   jest.restoreAllMocks();
+  // Apaga as pastas que os testes criaram: sem isto cada execução deixava
+  // uma pasta por teste em %TEMP%, que só crescia.
+  for (const d of pastasCriadas) fs.rmSync(d, { recursive: true, force: true });
+  pastasCriadas.length = 0;
+
 });
 
 describe('POST /api/carregar-projeto com projeto.json corrompido', () => {
@@ -107,7 +117,7 @@ describe('POST /api/carregar-projeto com projeto.json corrompido', () => {
 
 describe('saveProject — gravação atômica', () => {
   test('projeto.json fica válido e sem temporário residual', async () => {
-    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-atomico-'));
+    const { baseDir } = novaPasta('gc-atomico-');
     const agent = request.agent(app);
 
     const res = await agent.post('/api/config').send({
