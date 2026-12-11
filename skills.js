@@ -19,7 +19,7 @@
 const { MODEL_RESEARCH, MODEL_ECONOMY, modeloPesquisa, modeloEconomia, modeloConteudo, modeloDivisao } = require('./config/modelos');
 // Fonte única do tipo da seção (`sinótico` | `sintese` | `conteudo`). O módulo é puro
 // e não importa `skills.js`, então não há ciclo.
-const { tipoDaSecao } = require('./conteudo-secoes');
+const { tipoDaSecao, faixaDaMeta } = require('./conteudo-secoes');
 
 /**
  * Definição de uma chamada ao LLM, devolvida por todas as skills.
@@ -1111,7 +1111,7 @@ const roteiroAulaSkill = ({ metaPalavras, maxObjetivos = 12, correcao, exemplosD
     `- NO MÁXIMO ${maxObjetivos} seções de objetivo (a "Síntese" e o "Quadro Sinótico" não contam ` +
     `nesse limite). Se a aula tiver mais objetivos que isso, agrupe os correlatos — não os descarte.\n` +
     `- Títulos curtos (até 80 caracteres), sem numeração nem pontuação final, específicos do tema.\n` +
-    `- Meta aproximada de ${metaPalavras} palavras para CADA seção de objetivo.\n` +
+    `- Extensão de CADA seção de objetivo: entre ${faixaDaMeta(metaPalavras).piso} e ${metaPalavras} palavras.\n` +
     (ctx.proporcaoTeoricoPratico ? `- Indique em "tipo" se a seção é "teorica" ou "pratica", respeitando a proporção teórico/prático.\n` : '') +
     // Só no escopo "por aula". No escopo "por objetivo" a distribuição é
     // determinada e atribuída mecanicamente — perguntar ao modelo o que já se
@@ -1182,8 +1182,8 @@ function blocoExemplos(quantidade, metaPalavras) {
     `próprio da área desta aula: um algoritmo em programação, uma receita em culinária, ` +
     `um procedimento, um cálculo resolvido, uma cláusula. NÃO é uma analogia nem um ` +
     `parágrafo explicativo — esses continuam no texto corrido da subseção.\n` +
-    `- Os blocos de exemplo NÃO contam no limite de ${metaPalavras} palavras: esse limite ` +
-    `é da prosa, e o orçamento da resposta já reserva espaço para eles à parte.`;
+    `- Os blocos de exemplo NÃO contam na faixa de extensão (até ${metaPalavras} palavras): ` +
+    `a faixa é da prosa, e o orçamento da resposta já reserva espaço para eles à parte.`;
 }
 
 /**
@@ -1226,8 +1226,12 @@ const secaoConteudoSkill = ({ secao, secoesPlanejadas, resumoEscritas, metaPalav
       pedagCtxBlock(ctx.metodologia, ctx.bnccContext) + orientacoesBlock(ctx.orientacoes, { escopo: 'secao' }) + `\n\n` +
       `Resumo das seções já escritas (não repita o que já foi dito):\n${resumoEscritas || 'nenhuma — esta é a primeira seção'}\n\n` +
       `SEÇÃO A REDIGIR AGORA: "${secao.titulo}"${secao.objetivo ? ` — ${secao.objetivo}` : ''}\n` +
-      `Extensão: NO MÁXIMO ${metaPalavras} palavras — este é um limite, não uma sugestão, e o orçamento da resposta é dimensionado por ele. ` +
-      `Escreva a seção COMPLETA dentro desse limite, sem interrompê-la, e não escreva outras seções.` +
+      // Faixa, e não só teto: o piso é o mesmo que a verificação de completude
+      // cobra. Pedir "no máximo N" e reprovar abaixo de 0,8N reprovava o modelo
+      // por obedecer — ver faixaDaMeta em conteudo-secoes.js.
+      `Extensão: ENTRE ${faixaDaMeta(metaPalavras).piso} E ${metaPalavras} palavras. ` +
+      `O mínimo é tão obrigatório quanto o máximo: abaixo dele a seção é recusada e devolvida para reescrita. ` +
+      `Escreva a seção COMPLETA dentro dessa faixa, sem interrompê-la, e não escreva outras seções.` +
       orientacoesRegras(ctx.orientacoes, secao) +
       estruturaFixaBlock(ctx, secao) + `\n` +
       (ctx.pesquisaBloco && ctx.pesquisaBloco.includes('Regras de citação')

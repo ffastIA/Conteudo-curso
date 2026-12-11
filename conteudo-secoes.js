@@ -36,6 +36,66 @@ const MAX_SECOES_ABSOLUTO = 20;
 
 const FATOR_MINIMO = 0.8; // abaixo de 80% da meta a seção é considerada curta
 
+/**
+ * Faixa de extensão de uma seção: o teto é a meta, o piso é o mínimo que a
+ * verificação de completude aceita.
+ *
+ * Existe para que o prompt peça exatamente o que a verificação cobra. Até
+ * 10/12/2026 o prompt dizia "NO MÁXIMO N palavras" e a verificação reprovava
+ * abaixo de `N × FATOR_MINIMO`: o modelo obedecia ao teto e era reprovado pelo
+ * piso que ninguém lhe havia pedido. As 20 aulas de um curso inteiro saíram
+ * marcadas curtas por isso.
+ *
+ * Só o teto dimensiona o orçamento de saída da chamada — derivar o orçamento do
+ * piso devolveria o problema que a derivação pela meta resolveu.
+ * @param {number} meta - Meta de palavras da seção (o teto da faixa).
+ * @returns {{piso: number, teto: number}}
+ * @example
+ * faixaDaMeta(1500); // => { piso: 1200, teto: 1500 }
+ */
+function faixaDaMeta(meta) {
+  const teto = Number(meta) > 0 ? Math.round(Number(meta)) : 0;
+  return { piso: Math.round(teto * FATOR_MINIMO), teto };
+}
+
+/** A partir desta fração de seções curtas, o suspeito é a meta, não a redação. */
+const FRACAO_CURTAS_PARA_ALERTA = 0.5;
+
+/**
+ * Cria o emissor do aviso de meta desalinhada — uma instância por geração.
+ *
+ * A passada de expansão existe para a seção que saiu curta por acaso. Quando
+ * dispara em quase todas, o errado é a meta: gasta-se uma chamada extra por
+ * seção sem nenhuma chance de alcançá-la. Em 10/12/2026 isso rodou em 108 das
+ * 127 seções de um curso — o dobro do custo da etapa — e nada na tela disse ao
+ * usuário o que estava acontecendo.
+ *
+ * O aviso sai uma vez por geração: num curso de 20 aulas, um por aula vira
+ * ruído e deixa de ser lido. Ele informa e não interrompe nada — mudar a meta é
+ * decisão de quem monta o curso.
+ * @returns {function({totalSecoes: number, curtas: number, aula: number}): ?string}
+ *   Devolve a mensagem na primeira aula que satisfizer a condição e `null` nas
+ *   demais chamadas.
+ * @example
+ * const avisar = criarAvisoDeMetaDesalinhada();
+ * avisar({ totalSecoes: 6, curtas: 5, aula: 1 }); // => 'Aula 1: 5 de 6 seções...'
+ * avisar({ totalSecoes: 6, curtas: 6, aula: 2 }); // => null (já avisou)
+ */
+function criarAvisoDeMetaDesalinhada() {
+  let emitido = false;
+  return ({ totalSecoes, curtas, aula }) => {
+    const total = Math.max(0, Math.round(Number(totalSecoes) || 0));
+    const nCurtas = Math.max(0, Math.round(Number(curtas) || 0));
+    if (emitido || total < 1) return null;
+    if (nCurtas < Math.ceil(total * FRACAO_CURTAS_PARA_ALERTA)) return null;
+    emitido = true;
+    return `Aula ${aula}: ${nCurtas} de ${total} seções ficaram abaixo da meta. `
+      + 'Isso indica que a meta de palavras está acima do que o modelo entrega por seção — '
+      + 'cada seção curta custa uma chamada extra de expansão que não tem como alcançá-la. '
+      + 'Reduza PALAVRAS_MAX_POR_OBJETIVO (no .env) para aproximá-la do que vem sendo entregue.';
+  };
+}
+
 // Seções que consolidam em vez de ensinar conteúdo novo pedem menos texto que
 // uma seção de objetivo. O sinótico é revisão da aula anterior; a síntese
 // fecha a atual.
@@ -55,7 +115,25 @@ const PESO_SINOTICO = 0.5;
 // tamanho de `minutos × densidade` e repartia esse total entre as seções, o que
 // produzia o efeito perverso de a aula MAIS ambiciosa sair MAIS rasa em cada
 // ponto: 60 min com 2 objetivos dava 900 por objetivo; com 5 objetivos, 360.
-const PALAVRAS_MAX_POR_OBJETIVO = 6000;
+// MEDIDO em 10/12/2026, curso de 20 aulas, modelo de redação `gpt-4o-mini`:
+// seção de objetivo com teto de 4.500 palavras entregou mediana 1.234, p10
+// 1.053, máximo 1.618 (n=68). Dobrar o teto de 2.250 para 4.500 moveu a entrega
+// de 1.018 para 1.234 — o teto quase não governa o volume.
+//
+// 1.500 põe o piso da faixa (1.200, por FATOR_MINIMO) logo abaixo da mediana
+// medida. O valor anterior, 6.000, pedia 4.500 por seção e reprovava TODAS:
+// 85% das seções daquele curso foram para a passada de expansão, e nenhuma aula
+// saiu do estado "curta" — quase o dobro do custo da etapa, sem efeito.
+//
+// Confirmação independente: até 08/12 esta constante era o teto da AULA inteira
+// (6.000), repartido entre ~5 seções, ou ~1.200 por seção. Mesma ordem de
+// grandeza, por outro caminho.
+//
+// A medição é de curso básico/intermediário. Nível avançado (fator 1,15) e
+// outros modelos pedem medição própria — recalibrar com
+// scripts/calibrar-fator-tokens.js e com as palavras por seção de `projeto.json`.
+const PALAVRAS_MAX_POR_OBJETIVO = 1500;
+const PALAVRAS_ENTREGUES_POR_CHAMADA = 1234; // mediana da medição acima
 const META_PALAVRAS_MIN = 800;
 
 // ── Exemplos como artefato ───────────────────────────────────────────────────
@@ -719,9 +797,9 @@ function limparFechamentosForaDeEscopo(secoes, { ultimaAula = false } = {}) {
 module.exports = {
   contarPalavras, parseRoteiroAula, metaPorObjetivo, metasPorSecao,
   verificarCompletude, caudaAberta, blocoDeCodigoAberto, ehSintese, ehMesmoTitulo,
-  tipoDaSecao, limparFechamentosForaDeEscopo, FATOR_MINIMO,
+  tipoDaSecao, limparFechamentosForaDeEscopo, FATOR_MINIMO, faixaDaMeta, criarAvisoDeMetaDesalinhada, FRACAO_CURTAS_PARA_ALERTA,
   orcamentoDeSaida, palavrasQueCabem, cabeNoTeto,
-  PALAVRAS_MAX_POR_OBJETIVO, META_PALAVRAS_MIN, FATORES_NIVEL,
+  PALAVRAS_MAX_POR_OBJETIVO, PALAVRAS_ENTREGUES_POR_CHAMADA, META_PALAVRAS_MIN, FATORES_NIVEL,
   MAX_OBJETIVOS_PADRAO, MAX_SECOES_ABSOLUTO,
   contarPalavrasSemExemplos, contarExemplos, semBlocosDeExemplo,
   normalizarExemplos, exemplosPorSecao,

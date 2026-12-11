@@ -5695,6 +5695,9 @@ app.get('/api/conteudo', async (req, res) => {
     if (paralelismo > 1) send(res, { type: 'progress', message: `Gerando até ${paralelismo} aulas em paralelo (o texto aparece ao final).` });
 
     const resultados = new Array(aulas.length); // { heading, texto, entrada } por aula
+    // Uma instância por geração: a meta é a mesma para todas as aulas, então o
+    // aviso vale uma vez — repetido a cada aula, deixaria de ser lido.
+    const avisarMetaDesalinhada = conteudoSecoes.criarAvisoDeMetaDesalinhada();
     const puladas = [];
     let proximo = 0;
     let falha = null;
@@ -5831,6 +5834,14 @@ app.get('/api/conteudo', async (req, res) => {
           }
           if (estado === 'curta') {
             send(res, { type: 'warning', text: `Aula ${i + 1} ficou curta (${resultado.palavras} palavras; seções abaixo da meta: ${resultado.curtas.join(', ')}).` });
+          }
+          // Maioria das seções curta não é azar de redação: é meta fora de alcance.
+          const avisoMeta = avisarMetaDesalinhada({
+            totalSecoes: resultado.secoes?.length || 0, curtas: resultado.curtas?.length || 0, aula: i + 1
+          });
+          if (avisoMeta) {
+            logger.warn(`[conteudo] ${avisoMeta}`);
+            send(res, { type: 'warning', text: avisoMeta });
           }
         }
         registrarGeracaoAula(sess, {

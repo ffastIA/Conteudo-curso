@@ -197,16 +197,16 @@ A conta fecha por construção. `metaPorObjetivo` limita cada objetivo a
 `PALAVRAS_MAX_POR_OBJETIVO`, e `metasPorSecao` só aplica pesos ≤ 1, então
 nenhuma seção pede mais que esse teto; e o teto efetivo é sempre
 `min(configurado, palavrasQueCabem(teto do modelo))` — nenhum valor de ambiente
-consegue produzir um pedido que não caiba. Com os padrões: 6.000 × 1,8 × 1,25 =
-13.500 < 16.000.
+consegue produzir um pedido que não caiba. Com os padrões: 1.500 × 1,8 × 1,25 =
+3.375 < 16.000.
 
 A invariante é **por chamada**, e cada seção é uma chamada. Por isso o total da
 aula pode crescer sem limite com o número de objetivos — 12 objetivos geram 12
-pedidos de 6.000, nunca um de 72.000.
+pedidos de 1.500, nunca um de 18.000.
 
 Quem limita esse total é o outro fator: `MAX_OBJETIVOS_POR_AULA`. O tamanho da
-aula é `(objetivos + 1) × PALAVRAS_MAX_POR_OBJETIVO`, então 12 e 6.000
-autorizam ~78.000 palavras. O teto **não** protege contra truncamento — a
+aula é `(objetivos + 1) × PALAVRAS_MAX_POR_OBJETIVO`, então 12 e 1.500
+autorizam ~19.500 palavras. O teto **não** protege contra truncamento — a
 invariante acima já faz isso, e vale igual com 2 ou com 12 objetivos; o que ele
 limita é custo, tempo e tamanho do documento final.
 
@@ -222,7 +222,7 @@ recusado como resposta degenerada, antes de qualquer juízo pedagógico.
 
 | Variável | Padrão | O que controla |
 |---|---|---|
-| `PALAVRAS_MAX_POR_OBJETIVO` | 6000 | tamanho da **prosa**; cada objetivo de aprendizagem mira este valor. A duração da aula **não** entra na conta |
+| `PALAVRAS_MAX_POR_OBJETIVO` | 1500 | tamanho da **prosa**; cada objetivo de aprendizagem mira este valor, e o piso pedido é 80% dele. A duração da aula **não** entra na conta. **Calibrado por medição** — ver abaixo |
 | `MAX_OBJETIVOS_POR_AULA` | 12 | seções de objetivo no roteiro (síntese e sinótico não contam); limita o total da aula, não o truncamento |
 | `PALAVRAS_POR_EXEMPLO` | 400 | espaço reservado para cada artefato de exemplo. **Não medido** — a linha de base não tem artefatos |
 | `MAX_TOKENS_AULA` | 16000 | teto de saída do modelo (gpt-4o-mini não entrega mais) |
@@ -243,16 +243,28 @@ efeito perverso de a aula **mais ambiciosa** sair **mais rasa** em cada ponto:
 60 min com 2 objetivos dava 900 por objetivo; com 5 objetivos, 360. Agora o
 total da aula é consequência de quantos objetivos ela tem.
 
-**Efeito conhecido do padrão atual.** Medido na linha de base, o modelo entrega
-entre 264 e 681 palavras por seção, contra a meta de 6.000. As seções serão
-marcadas `curta`, dispararão a passada de expansão (+1 chamada cada) e crescem,
-mas tendem a não alcançar a meta. O estado `curta` deixa de distinguir aula boa
-de ruim enquanto a meta estiver acima da capacidade por chamada — passa a
-significar "não chegou à ambição declarada", não "ficou defeituosa".
+**A meta é uma faixa, e o padrão vem de medição.** `faixaDaMeta` deriva o piso
+da meta pelo mesmo `FATOR_MINIMO` que a verificação de completude cobra, e é o
+piso que `secaoConteudoSkill` e `roteiroAulaSkill` declaram ao modelo junto do
+teto. Só o teto dimensiona o orçamento de saída.
 
-Isso é escolha de produto, feita com o dado à vista. Para material mais enxuto,
-baixar `PALAVRAS_MAX_POR_OBJETIVO` (720 reproduz o dimensionamento anterior de
-uma aula de 60 min com 3 seções).
+Até 10/12/2026 o prompt dizia "NO MÁXIMO N palavras" e a verificação reprovava
+abaixo de `N × 0,8`: o pedido não tinha piso, e o modelo era reprovado por
+obedecer ao teto. Com teto de 6.000 (meta efetiva de 4.500 por seção), as 20
+aulas de um curso saíram marcadas `curta` entregando mediana de 1.234 palavras
+por seção; 108 das 127 seções foram para a passada de expansão, dobrando o custo
+da etapa, e nenhuma aula saiu do estado `curta`.
+
+O padrão de 1.500 põe o piso (1.200) logo abaixo da entrega mediana medida. Com
+isso `curta` volta a distinguir aula boa de ruim, e a expansão volta a ser
+exceção. Subir o teto não produz texto maior — dobrá-lo de 2.250 para 4.500
+moveu a entrega de 1.018 para 1.234 apenas; produz aula reprovada e chamada
+gasta. Antes de mexer, meça: as palavras por seção ficam em `estadoAulas`.
+
+Quando metade ou mais das seções de uma aula volta curta,
+`criarAvisoDeMetaDesalinhada` denuncia a meta na tela e no log, uma vez por
+geração. Foi a ausência desse aviso que deixou 85% de expansões inúteis passarem
+despercebidas.
 
 **Exemplos são artefatos, e têm orçamento próprio.** Um exemplo aqui é o que o
 aluno acompanha — um algoritmo, uma receita, um procedimento —, delimitado por
@@ -271,8 +283,9 @@ O orçamento soma as duas parcelas, e os dois parâmetros disputam o mesmo teto:
 metaProsa + exemplos × PALAVRAS_POR_EXEMPLO ≤ palavrasQueCabem(16000) = 7111
 ```
 
-Com 6.000 e 3 exemplos a soma dá 7.200, e `metaMaxPorObjetivo()` reduz a prosa
-para 5.911 — avisando, como já fazia. Escolher mais exemplos custa prosa.
+Com o padrão de 1.500 e 3 exemplos a soma dá 2.700, bem dentro do orçamento; a
+redução automática da prosa por `metaMaxPorObjetivo()` — que avisa, como já
+fazia — só aparece com tetos muito maiores. Escolher mais exemplos custa prosa.
 
 Exemplo faltando rebaixa a seção a `curta`, **não** a `incompleta`: incompleta é
 saída quebrada e bloqueia as etapas seguintes; faltar exemplo é ambição

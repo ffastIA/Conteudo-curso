@@ -168,7 +168,9 @@ describe('roteiroAulaSkill', () => {
   // pelas seções", o modelo planejava uma aula inteira do tamanho de uma seção.
   test('a meta é apresentada como de CADA seção, não da aula inteira', () => {
     const skill = roteiroAulaSkill({ ...CTX, metaPalavras: 6000 });
-    expect(skill.user).toContain('6000 palavras para CADA seção de objetivo');
+    // A meta é faixa, não número solto: o piso é o mesmo que a verificação de
+    // completude cobra (change meta-de-palavras-alcancavel).
+    expect(skill.user).toContain('Extensão de CADA seção de objetivo: entre 4800 e 6000 palavras');
     expect(skill.user).not.toContain('no total, distribuídas pelas seções');
   });
 
@@ -235,7 +237,7 @@ describe('secaoConteudoSkill — artefatos de exemplo', () => {
     const skill = secaoConteudoSkill({ ...BASE, exemplos: 2 });
     expect(skill.user).toContain('#### Exemplo 1');
     expect(skill.user).toContain('#### Exemplo 2');
-    expect(skill.user).toContain('NÃO contam no limite de 900 palavras');
+    expect(skill.user).toContain('NÃO contam na faixa de extensão (até 900 palavras)');
     expect(skill.user).toContain('ARTEFATO CONCRETO');
   });
 

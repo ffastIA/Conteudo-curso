@@ -589,7 +589,7 @@ Regras do planejamento:
 - Uma seção para CADA objetivo de aprendizagem (na ordem dos objetivos), mais uma seção final "Síntese".
 - NO MÁXIMO {{maxObjetivos}} seções de objetivo (a "Síntese" e o "Quadro Sinótico" não contam nesse limite). Se a aula tiver mais objetivos que isso, agrupe os correlatos — não os descarte.
 - Títulos curtos (até 80 caracteres), sem numeração nem pontuação final, específicos do tema.
-- Meta aproximada de 2700 palavras para CADA seção de objetivo.
+- Extensão de CADA seção de objetivo: entre 2160 e 2700 palavras.
 - Indique em "tipo" se a seção é "teorica" ou "pratica", respeitando a proporção teórico/prático.
 - Esta aula deve conter 1 exemplo(s) no TOTAL — artefatos concretos que o aluno acompanha (um algoritmo, uma receita, um procedimento), no formato próprio da área. Decida em qual(is) seção(ões) cada um faz mais sentido e declare a quantidade no campo "exemplos" de cada seção. A SOMA de "exemplos" tem de ser exatamente 1; use 0 nas seções que não levam exemplo, e nunca na "Síntese" nem no "Quadro Sinótico".
 
@@ -681,7 +681,7 @@ Resumo das seções já escritas (não repita o que já foi dito):
 {{resumoEscritas}}
 
 SEÇÃO A REDIGIR AGORA: "{{secao.titulo}}" — {{secao.objetivo}}
-Extensão: NO MÁXIMO 2700 palavras — este é um limite, não uma sugestão, e o orçamento da resposta é dimensionado por ele. Escreva a seção COMPLETA dentro desse limite, sem interrompê-la, e não escreva outras seções.
+Extensão: ENTRE 2160 E 2700 palavras. O mínimo é tão obrigatório quanto o máximo: abaixo dele a seção é recusada e devolvida para reescrita. Escreva a seção COMPLETA dentro dessa faixa, sem interrompê-la, e não escreva outras seções.
 
 ## Elementos Estruturais Obrigatórios
 - OBRIGATÓRIO: ao final desta seção, inclua "**✅ Verificação de Aprendizagem:**" com 2 perguntas de múltipla escolha ou reflexão sobre o conteúdo DESTA seção
@@ -692,7 +692,7 @@ Formato: comece exatamente com a linha "## {{secao.titulo}}". Depois use as subs
 EXEMPLOS DESTA SEÇÃO — 1 exemplo:
 - Dentro de "### Exemplos práticos", inclua 1 bloco iniciado por "#### Exemplo 1", cada um com um título curto após o número.
 - Cada bloco é um ARTEFATO CONCRETO que o aluno acompanha passo a passo, no formato próprio da área desta aula: um algoritmo em programação, uma receita em culinária, um procedimento, um cálculo resolvido, uma cláusula. NÃO é uma analogia nem um parágrafo explicativo — esses continuam no texto corrido da subseção.
-- Os blocos de exemplo NÃO contam no limite de 2700 palavras: esse limite é da prosa, e o orçamento da resposta já reserva espaço para eles à parte.
+- Os blocos de exemplo NÃO contam na faixa de extensão (até 2700 palavras): a faixa é da prosa, e o orçamento da resposta já reserva espaço para eles à parte.
 ```
 
 ---

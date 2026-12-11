@@ -123,19 +123,21 @@ describe('A INVARIANTE: nenhum pedido da Etapa 5 excede o teto do modelo', () =>
   });
 
   test('o pior caso concebível — uma seção no teto por objetivo — ainda cabe', () => {
-    expect(c.orcamentoDeSaida(c.PALAVRAS_MAX_POR_OBJETIVO)).toBe(13500);
+    // 13.500 enquanto o teto era 6.000; 3.375 depois da recalibração por
+    // medição (change meta-de-palavras-alcancavel).
+    expect(c.orcamentoDeSaida(c.PALAVRAS_MAX_POR_OBJETIVO)).toBe(3375);
     expect(c.orcamentoDeSaida(c.PALAVRAS_MAX_POR_OBJETIVO)).toBeLessThan(c.TETO_SAIDA_PADRAO);
   });
 
   // O total da aula NÃO é limitado — ele cresce com o número de objetivos, e é
   // justamente esse o ponto do modelo. A invariante é por CHAMADA, e cada
-  // seção é uma chamada: 12 objetivos geram 12 pedidos de 6.000, não um de
-  // 72.000.
+  // seção é uma chamada: 12 objetivos geram 12 pedidos de 1.500, não um de
+  // 18.000.
   test('o total da aula cresce com os objetivos, sem violar a invariante por chamada', () => {
     const meta = c.metaPorObjetivo({ nivel: 'intermediario' });
     const doze = Array.from({ length: 12 }, (_, i) => ({ titulo: `Objetivo ${i + 1}` }));
     const metas = c.metasPorSecao(meta, doze);
-    expect(metas.reduce((a, b) => a + b, 0)).toBe(72000);
+    expect(metas.reduce((a, b) => a + b, 0)).toBe(18000);
     for (const m of metas) expect(c.orcamentoDeSaida(m)).toBeLessThan(c.TETO_SAIDA_PADRAO);
   });
 
@@ -149,14 +151,22 @@ describe('A INVARIANTE: nenhum pedido da Etapa 5 excede o teto do modelo', () =>
 describe('metaPorObjetivo — dimensionamento por objetivo de aprendizagem', () => {
   // ESTE é o único teste que fixa o padrão de produto. Mudá-lo é decisão
   // deliberada; os demais passam o teto explicitamente e não se movem com ela.
-  test('o padrão de produto: 6.000 palavras por objetivo', () => {
-    expect(c.PALAVRAS_MAX_POR_OBJETIVO).toBe(6000);
-    expect(c.metaPorObjetivo({ nivel: 'intermediario' })).toBe(6000);
-    expect(c.metaPorObjetivo({ nivel: 'basico' })).toBe(5400);
+  // Era 6.000 até 10/12/2026, quando a medição mostrou o modelo entregando
+  // mediana de 1.234 palavras por seção: o teto pedia 4.500, reprovava TODAS as
+  // seções e gastava uma expansão em cada uma, sem chance de alcançá-lo
+  // (change meta-de-palavras-alcancavel). 1.500 põe o piso cobrado (1.200)
+  // logo abaixo da entrega medida.
+  test('o padrão de produto: 1.500 palavras por objetivo', () => {
+    expect(c.PALAVRAS_MAX_POR_OBJETIVO).toBe(1500);
+    expect(c.metaPorObjetivo({ nivel: 'intermediario' })).toBe(1500);
+    expect(c.metaPorObjetivo({ nivel: 'basico' })).toBe(1350);
     // Como o parâmetro é um MÁXIMO, o fator de nível só reduz: avançado
     // (×1,15) bate no teto e empata com intermediário. Para diferenciar no
     // topo, baixa-se o máximo.
-    expect(c.metaPorObjetivo({ nivel: 'avancado' })).toBe(6000);
+    expect(c.metaPorObjetivo({ nivel: 'avancado' })).toBe(1500);
+    // O piso declarado ao modelo cabe no que ele entrega — é o invariante da
+    // calibração, detalhado em tests/unit/meta-de-palavras-alcancavel.test.js.
+    expect(c.faixaDaMeta(c.PALAVRAS_MAX_POR_OBJETIVO).piso).toBeLessThanOrEqual(c.PALAVRAS_ENTREGUES_POR_CHAMADA);
   });
 
   test('a duração da aula não entra na conta', () => {

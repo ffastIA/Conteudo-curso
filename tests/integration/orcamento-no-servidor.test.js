@@ -234,10 +234,17 @@ describe('a Etapa 6 decide a escapatória antes de montar o prompt', () => {
   });
 });
 
-describe('os prompts declaram limite, não aproximação', () => {
-  test('a seção recebe "NO MÁXIMO", não "cerca de"', () => {
-    expect(SKILLS).toContain('NO MÁXIMO ${metaPalavras} palavras');
-    expect(SKILLS).not.toContain('Meta: cerca de ${metaPalavras} palavras');
+describe('os prompts declaram faixa, não aproximação', () => {
+  // Era "NO MÁXIMO ${metaPalavras} palavras" até a change
+  // meta-de-palavras-alcancavel: o teto sozinho era pedido e o piso era cobrado
+  // pela verificação de completude, que reprovava o modelo por obedecer.
+  test('a seção recebe piso e teto, não "cerca de" nem só teto', () => {
+    // Recorte: `planoAulaSkill` (Etapa 4) segue declarando só o teto, de
+    // propósito — não há verificação de 80% sobre o plano de aula.
+    const secao = SKILLS.slice(SKILLS.indexOf('const secaoConteudoSkill'), SKILLS.indexOf('const expandirSecaoSkill'));
+    expect(secao).toContain('ENTRE ${faixaDaMeta(metaPalavras).piso} E ${metaPalavras} palavras');
+    expect(secao).not.toContain('Meta: cerca de ${metaPalavras} palavras');
+    expect(secao).not.toContain('NO MÁXIMO ${metaPalavras} palavras');
   });
 
   test('o plano de aula passou a declarar tamanho', () => {
