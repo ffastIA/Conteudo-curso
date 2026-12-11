@@ -5117,8 +5117,73 @@ function pesquisaModulosFingerprint(sess) {
  */
 function assinaturaAula(sess, aula) {
   return require('node:crypto').createHash('sha1')
-    .update(JSON.stringify([aula.titulo, aula.modulo || '', aula.objetivos || '', sess.config.nivel, sess.config.publico, sess.config.duracao, sess.config.preRequisitos || '', pesquisaModulosFingerprint(sess)]))
+    // O dimensionamento entra aqui pelo mesmo motivo que o fingerprint da
+    // pesquisa: a aula gerada sob outra meta não vale mais. Sem ele, recalibrar
+    // a meta não chegava ao material — as aulas da execução anterior passavam
+    // por prontas, inclusive as marcadas `curta`, que `aulaJaCompleta` aceita.
+    .update(JSON.stringify([aula.titulo, aula.modulo || '', aula.objetivos || '', sess.config.nivel, sess.config.publico, sess.config.duracao, sess.config.preRequisitos || '', pesquisaModulosFingerprint(sess), dimensionamentoAula(sess)]))
     .digest('hex').slice(0, 12);
+}
+
+/**
+ * Dimensionamento efetivamente aplicado a uma aula: entra na assinatura de
+ * completude e é gravado em `estadoAulas` para que a refação possa ser
+ * explicada em números.
+ *
+ * São os valores **aplicados**, não as constantes do `.env`: a meta é o produto
+ * de quatro limites (teto configurado, orçamento de tokens, entrega medida e
+ * fator de nível) mais o piso, e duas configurações diferentes podem levar à
+ * mesma meta — hashear a constante bruta refaria o curso à toa.
+ *
+ * `exemplos` e `escopo` entram porque mudam o contrato da seção, não só o seu
+ * tamanho: é deles que sai quantos blocos numerados ela deve entregar.
+ * @param {Object} sess - Sessão do projeto.
+ * @returns {{objetivo: number, consolidacao: number, exemplos: number, escopo: string}}
+ * @example
+ * dimensionamentoAula(sess); // => { objetivo: 810, consolidacao: 1080, exemplos: 2, escopo: 'objetivo' }
+ */
+function dimensionamentoAula(sess) {
+  const nivel = sess.config?.nivel;
+  const ex = exemplosDaConfig(sess);
+  return {
+    objetivo: metaDeProsa({ nivel, exemplos: ex.quantidade }),
+    consolidacao: metaDeProsa({ nivel, exemplos: 0 }),
+    exemplos: ex.quantidade,
+    escopo: ex.escopo
+  };
+}
+
+/**
+ * Por que uma aula já gravada vai ser refeita, quando o motivo é o
+ * dimensionamento — a mensagem que a tela mostra antes de gastar a chamada.
+ *
+ * Refazer um curso de 20 aulas é caro, e a invalidação sozinha trocaria um
+ * defeito por outro: em vez de recalibrar sem efeito, o usuário clicaria
+ * "Gerar" esperando retomar e veria tudo ser regerado sem explicação.
+ * @param {Object} sess - Sessão do projeto.
+ * @param {number} i - Índice 0-based da aula.
+ * @returns {?string} Mensagem, ou `null` quando a causa não é o dimensionamento
+ *   (definição da aula alterada, aula inexistente) — aí vale o silêncio de hoje.
+ * @example
+ * motivoDeRefazerPorDimensionamento(sess, 2);
+ * // => 'Aula 3: gerada com meta de 1350 palavras por objetivo; agora são 810 — será refeita.'
+ */
+function motivoDeRefazerPorDimensionamento(sess, i) {
+  const numero = String(i + 1).padStart(2, '0');
+  const anterior = sess.estadoAulas?.[numero]?.dimensionamento;
+  const atual = dimensionamentoAula(sess);
+  if (!sess.estadoAulas?.[numero]) return null;
+  if (!anterior) {
+    return `Aula ${i + 1}: foi gerada antes de o dimensionamento passar a ser registrado — será refeita `
+      + `com a meta atual de ${atual.objetivo} palavras por objetivo.`;
+  }
+  if (JSON.stringify(anterior) === JSON.stringify(atual)) return null;
+  const partes = [];
+  if (anterior.objetivo !== atual.objetivo) partes.push(`meta por objetivo de ${anterior.objetivo} para ${atual.objetivo}`);
+  if (anterior.consolidacao !== atual.consolidacao) partes.push(`base da síntese e do sinótico de ${anterior.consolidacao} para ${atual.consolidacao}`);
+  if (anterior.exemplos !== atual.exemplos) partes.push(`exemplos por seção de ${anterior.exemplos} para ${atual.exemplos}`);
+  if (anterior.escopo !== atual.escopo) partes.push(`escopo dos exemplos de "${anterior.escopo}" para "${atual.escopo}"`);
+  return `Aula ${i + 1}: o dimensionamento mudou (${partes.join('; ')}) — será refeita.`;
 }
 
 /**
@@ -5732,6 +5797,12 @@ app.get('/api/conteudo', async (req, res) => {
       }
 
       if (client.disconnected) return;
+      // A aula existe e não foi pulada: se a causa é o dimensionamento, diga em
+      // números, antes de gastar a chamada.
+      if (!preview && !refazer) {
+        const motivo = motivoDeRefazerPorDimensionamento(sess, i);
+        if (motivo) send(res, { type: 'warning', text: motivo });
+      }
       observabilidade.definirContexto({ aula: i + 1 });
       governanca.aplicarDegradacao(sess); // perfil só muda entre aulas
       // Regenerar de propósito (aulas alvo ou "refazer") desfaz um "pular" anterior.
@@ -5817,6 +5888,7 @@ app.get('/api/conteudo', async (req, res) => {
           dossie: dossie.modo === 'nenhum' ? undefined : { modo: dossie.modo, fontes: dossie.fontes },
           citacoes: citacoes || undefined,
           assinatura: assinaturaAula(sess, aula),
+          dimensionamento: dimensionamentoAula(sess),
           geradoEm: new Date().toISOString()
         };
         const partialPath = path.join(courseScrDir(sess), `aula${numero}_conteudo.partial.txt`);
@@ -7856,3 +7928,7 @@ module.exports.readScoreHistorico = readScoreHistorico;
 module.exports.persistScoreHistorico = persistScoreHistorico;
 module.exports.fundirAulasExcedentes = fundirAulasExcedentes;
 module.exports.toleranciaFusaoAulas = toleranciaFusaoAulas;
+module.exports.assinaturaAula = assinaturaAula;
+module.exports.aulaJaCompleta = aulaJaCompleta;
+module.exports.dimensionamentoAula = dimensionamentoAula;
+module.exports.motivoDeRefazerPorDimensionamento = motivoDeRefazerPorDimensionamento;

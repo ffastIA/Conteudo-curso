@@ -235,6 +235,42 @@ describe('conteúdo retomável: pula aulas completas', () => {
     expect(refeito.find(e => e.type === 'done').puladas).toEqual([]);
   });
 
+  // Change assinatura-cobre-o-dimensionamento: recalibrar a meta tem de chegar
+  // ao material. Antes não chegava — a assinatura não cobria o dimensionamento,
+  // e as aulas da execução anterior passavam por prontas com metas que já não
+  // existiam, inclusive as marcadas `curta`, que `aulaJaCompleta` aceita.
+  test('recalibrar a meta refaz as aulas e a tela diz por quê, sem precisar de refazer tudo', async () => {
+    const ag = await sessaoComPlano();
+    OpenAI.__setResponder(() => 'Texto da aula completo e fechado.');
+    await sse(ag, '/api/conteudo');
+    const antes = json('projeto.json').estadoAulas['01'].dimensionamento;
+    expect(antes.objetivo).toBeGreaterThan(0);
+
+    OpenAI.__reset();
+    OpenAI.__setResponder(() => 'Texto da aula completo e fechado.');
+    const anterior = process.env.PALAVRAS_MAX_POR_OBJETIVO;
+    process.env.PALAVRAS_MAX_POR_OBJETIVO = '900';
+    let eventos;
+    try {
+      eventos = await sse(ag, '/api/conteudo');
+    } finally {
+      if (anterior === undefined) delete process.env.PALAVRAS_MAX_POR_OBJETIVO;
+      else process.env.PALAVRAS_MAX_POR_OBJETIVO = anterior;
+    }
+
+    // Nada pulado: as três aulas foram geradas sob a meta antiga.
+    expect(eventos.find(e => e.type === 'done').puladas).toEqual([]);
+    expect(chatCalls().length).toBeGreaterThan(0);
+
+    const avisos = eventos.filter(e => e.type === 'warning' && /o dimensionamento mudou/.test(e.text));
+    expect(avisos).toHaveLength(3);
+    const [, de, para] = avisos[0].text.match(/meta por objetivo de (\d+) para (\d+)/);
+    expect(Number(de)).toBe(antes.objetivo);
+    expect(Number(para)).not.toBe(antes.objetivo);
+    // E o novo dimensionamento fica gravado, para a próxima execução comparar.
+    expect(json('projeto.json').estadoAulas['01'].dimensionamento.objetivo).toBe(Number(para));
+  });
+
   test('após uma queda: carregar-projeto + nova execução gera só a aula que faltava', async () => {
     const ag = await sessaoComPlano();
     OpenAI.__setResponder(() => 'Texto da aula completo e fechado.');

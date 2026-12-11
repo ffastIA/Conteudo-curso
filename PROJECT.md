@@ -279,6 +279,20 @@ entregavam ~1.018.
 Antes de mexer em qualquer um desses números, meça: as palavras por seção ficam
 em `estadoAulas`, no `projeto.json` do curso.
 
+**Recalibrar invalida o que foi gerado sob a meta antiga.** `assinaturaAula`
+inclui o dimensionamento aplicado — meta por objetivo, base da consolidação,
+quantidade e escopo dos exemplos —, pelo mesmo motivo que já inclui o
+fingerprint da pesquisa por módulo. Sem isso a recalibração não chegava ao
+material: `aulaJaCompleta` aceita `curta` como pronta (uma aula curta é
+utilizável, só não alcançou a ambição declarada), então as aulas da execução
+anterior passavam por prontas com metas que já não existiam.
+
+O dimensionamento aplicado é gravado em `estadoAulas[NN].dimensionamento`, e
+quando uma aula é refeita por essa razão a Etapa 5 avisa com os dois números —
+refazer um curso é caro, e a causa não pode ficar implícita. O que entra na
+assinatura são os valores **aplicados**, não as constantes do `.env`: duas
+configurações que resultem na mesma meta não refazem nada.
+
 Quando metade ou mais das seções de uma aula volta curta,
 `criarAvisoDeMetaDesalinhada` denuncia a meta na tela e no log, uma vez por
 geração. Foi a ausência desse aviso que deixou 85% de expansões inúteis passarem
