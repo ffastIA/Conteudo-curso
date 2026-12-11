@@ -197,6 +197,17 @@ function metaMaxPorObjetivo(exemplosPorSecao = 0) {
       `(${ORCAMENTO.teto} tokens${reserva ? `, ${reserva} palavras reservadas para exemplos` : ''}); usando ${cabe}.`);
     return cabe;
   }
+  // Terceiro limite, MEDIDO: o que o modelo entrega de prosa numa chamada, já
+  // descontados os artefatos. Caber no orçamento de tokens não basta — o teto
+  // de 6.000 cabia, e reprovava todas as seções. Ver
+  // `prosaEntreguePorChamada` em conteudo-secoes.js.
+  const entrega = conteudoSecoes.prosaEntreguePorChamada(n);
+  if (pedido > entrega) {
+    avisarUmaVez(`[conteudo] PALAVRAS_MAX_POR_OBJETIVO=${pedido} está acima do que o modelo ` +
+      `entrega de prosa por chamada com ${n} artefato(s) de exemplo; usando ${entrega}. ` +
+      `Pedir mais não produz texto maior — produz seção reprovada e expansão gasta.`);
+    return entrega;
+  }
   return pedido;
 }
 

@@ -5283,11 +5283,12 @@ function comTituloDaSecao(texto, titulo) {
  * `conteudo-secoes.limparFechamentosForaDeEscopo` remove, antes e depois da expansão,
  * o que o modelo tiver escrito fora de escopo — avisando o cliente por evento `warning`.
  * @param {Object} dados - `res`, `sess`, `client`, `ctxSkill` (contexto comum da skill),
- *   `aula`, `metaPalavrasObjetivo` e `preview` (pré-visualização não grava nada em disco,
- *   nem o texto parcial de uma aula interrompida).
+ *   `aula`, `metaPalavrasObjetivo`, `metaPalavrasConsolidacao` (capacidade da chamada sem
+ *   reserva de artefato, base do peso da síntese e do quadro sinótico) e `preview`
+ *   (pré-visualização não grava nada em disco, nem o texto parcial de uma aula interrompida).
  * @returns {Promise<Object>} Texto da aula, seções e resultado da verificação de completude.
  */
-async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalavrasObjetivo, exemplos, preview = false }) {
+async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalavrasObjetivo, metaPalavrasConsolidacao = null, exemplos, preview = false }) {
   const i = ctxSkill.index;
   send(res, { type: 'progress', message: `Aula ${i + 1}: planejando as seções...` });
   let plano = null;
@@ -5340,7 +5341,7 @@ async function gerarAulaPorSecoes({ res, sess, client, ctxSkill, aula, metaPalav
     return null;
   }
 
-  const metas = conteudoSecoes.metasPorSecao(metaPalavrasObjetivo, plano);
+  const metas = conteudoSecoes.metasPorSecao(metaPalavrasObjetivo, plano, { baseConsolidacao: metaPalavrasConsolidacao });
   const exemplosDaSecao = conteudoSecoes.exemplosPorSecao(plano, escolha);
   // `tipo` precisa chegar à skill: é ele que define o formato da seção e quais
   // elementos de fechamento ela pode ter (sem ele, toda seção vira "síntese da aula").
@@ -5676,6 +5677,11 @@ app.get('/api/conteudo', async (req, res) => {
     // orçamento vive e pode ser executada por teste. A meta é só da PROSA.
     const exemplos = exemplosDaConfig(sess);
     const metaPalavrasObjetivo = metaDeProsa({ nivel, exemplos: exemplos.quantidade });
+    // Síntese e quadro sinótico não carregam artefato de exemplo, então o peso
+    // delas se aplica à capacidade da chamada SEM a reserva dos artefatos —
+    // senão os exemplos das seções de objetivo encurtariam as duas seções que
+    // não têm exemplo nenhum.
+    const metaPalavrasConsolidacao = metaDeProsa({ nivel, exemplos: 0 });
     send(res, {
       type: 'progress',
       message: alvo
@@ -5765,7 +5771,7 @@ app.get('/api/conteudo', async (req, res) => {
         resultado = await governanca.emUnidade(sess, { etapa: 'conteudo', tipo: 'aula', numero: i + 1, estimativaBaseUsd: estimativaDaAula(sess) }, async () => {
           let r = null;
           if (conteudoModo() === 'secoes') {
-            r = await gerarAulaPorSecoes({ res: resAula, sess, client, ctxSkill, aula, metaPalavrasObjetivo, exemplos, preview });
+            r = await gerarAulaPorSecoes({ res: resAula, sess, client, ctxSkill, aula, metaPalavrasObjetivo, metaPalavrasConsolidacao, exemplos, preview });
             // O aviso de desistência é emitido dentro de gerarAulaPorSecoes, que é
             // quem conhece a causa (JSON inválido x objetivos demais).
           }

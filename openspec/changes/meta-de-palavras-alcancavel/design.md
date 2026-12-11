@@ -99,12 +99,68 @@ num curso de 20 aulas, um aviso por aula vira ruído e o usuário deixa de ler.
 O aviso **não** interrompe nem altera a geração. Ele informa; a decisão de
 mudar a meta é de quem monta o curso.
 
+### Decisão 5 — O artefato de exemplo sai da mesma chamada que a prosa
+
+A primeira calibração ancorou no número errado. Medi **palavras totais** (mediana
+1.234) e pus o piso em 1.200, mas a verificação mede `contarPalavrasSemExemplos`
+— só a prosa. Gerando o curso sob essa calibração, em 11/12/2026:
+
+| Medida (n=52 seções de objetivo, 2 artefatos cada) | Valor |
+|---|---|
+| Total da chamada | min 929 · p10 1.039 · **mediana 1.192** · p90 1.419 |
+| Prosa (o que a verificação mede) | min 601 · p10 730 · **mediana 892** · p90 1.091 |
+| Artefatos | mediana 296, ou ~148 por artefato |
+| Seções reprovadas pela prosa | **88%** |
+
+A conclusão é mais forte que a da primeira medição: **o total por chamada é
+~1.200 palavras, qualquer que seja o teto** — 1.018 com teto de 2.250, 1.234 com
+4.500, 1.192 com 1.350 — e **o artefato não é texto extra**: sai de dentro desse
+total. Pedir 2 exemplos custa ~300 palavras de prosa.
+
+`prosaEntreguePorChamada(exemplos)` torna esse desconto explícito, e entra em
+`metaMaxPorObjetivo` como **terceiro limite**, ao lado do teto editorial (`.env`)
+e do que cabe no orçamento de tokens. O lugar não é novo: aquela função já era o
+`Math.min` onde os limites se encontram. Caber no orçamento nunca foi suficiente
+— o teto de 6.000 cabia, e reprovava tudo.
+
+Simulação do piso contra a prosa medida, que fixou o número:
+
+| Meta de prosa | Piso (80%) | Seções curtas |
+|---|---|---|
+| 800 | 640 | 2% |
+| **900** | **720** | **10%** |
+| 1.000 | 800 | 25% |
+| 1.200 | 960 | 65% |
+
+900 é a meta com 2 artefatos (`1200 − 2×150`), e deixa a expansão como exceção.
+
+### Decisão 6 — O peso da consolidação parte da capacidade, não da meta descontada
+
+Síntese e quadro sinótico não carregam artefato. Com o peso aplicado sobre a meta
+do objetivo, o desconto dos artefatos alcançava as duas seções que não têm
+artefato nenhum — pediam 675 e entregavam 676, presas ao teto, quando sem teto
+entregavam ~1.018. O peso cortava texto que o modelo escreveria.
+
+`metasPorSecao` passa a aceitar `baseConsolidacao`: a capacidade de prosa de uma
+chamada sem reserva de artefato, que o `server.js` obtém chamando a mesma
+`metaDeProsa({ nivel, exemplos: 0 })` — reusando toda a cadeia de limites em vez
+de recalculá-la. O peso sobe de 0,5 para **0,75**: a consolidação continua
+pedindo menos que a seção de objetivo em total (900 contra 1.200), mas deixa de
+ser cortada abaixo do que o modelo entrega.
+
+Omitido o parâmetro, o comportamento é o anterior — o peso cai sobre
+`metaObjetivo`. É o que mantém os testes que não conhecem a base.
+
 ## Risks / Trade-offs
 
-- **O piso pode não ser obedecido.** O modelo pode continuar entregando ~1.234
-  mesmo com piso de 1.200 pedido — nesse caso a mudança acerta o diagnóstico mas
-  não aumenta o texto. A medição em curso real é o que decide, e ela está nas
-  tarefas.
+- **O piso não é obedecido, e isso está medido.** Com a faixa declarada, a
+  entrega ficou em 1.192 por chamada contra 1.234 antes: estatisticamente a
+  mesma. Pedir o piso não aumentou o texto. A mudança acerta o diagnóstico e o
+  custo, não o volume.
+- **O volume por aula só se move pelo número de seções.** Como o total por
+  chamada é constante, a única alavanca real sobre o tamanho da aula é quantos
+  objetivos ela tem — não a meta. Quem quiser aula maior aumenta
+  `MAX_OBJETIVOS_POR_AULA`, não `PALAVRAS_MAX_POR_OBJETIVO`.
 - **A medição é de um curso só**, básico/intermediário, num modelo só. Como o
   fator de nível não ultrapassa o teto, nenhum nível pede mais que 1.500 — mas
   um modelo mais generoso por chamada mudaria o número certo. Fica registrado

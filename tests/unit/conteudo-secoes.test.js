@@ -244,12 +244,12 @@ describe('metas de palavras', () => {
     expect(metaPorObjetivo({ maxPorObjetivo: 300 })).toBe(800);                     // piso
   });
 
-  test('aplica o peso do tipo: síntese e sinótico pesam metade', () => {
+  test('aplica o peso do tipo: síntese e sinótico consolidam e pedem menos', () => {
     const metas = metasPorSecao(1000, [
       { titulo: 'A seção' }, { titulo: 'B seção' },
       { titulo: 'Quadro Sinótico', tipo: 'sinótico' }, { titulo: 'Síntese' }
     ]);
-    expect(metas).toEqual([1000, 1000, 500, 500]);
+    expect(metas).toEqual([1000, 1000, 750, 750]);
   });
 });
 

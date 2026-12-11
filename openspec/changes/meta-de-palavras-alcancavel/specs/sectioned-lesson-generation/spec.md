@@ -40,6 +40,13 @@ medido, e a medição que o sustenta SHALL estar registrada junto da constante.
 Um teto fora de alcance não produz texto maior: produz aula reprovada e chamadas
 de expansão gastas à toa.
 
+A meta de prosa SHALL descontar os artefatos de exemplo que a seção se
+compromete a entregar. O artefato não é texto extra: ele sai do mesmo total que
+o modelo escreve numa chamada, e a verificação de completude mede só a prosa.
+Medido em 11/12/2026: com 2 artefatos por seção, o total de 1.192 palavras se
+repartiu em 892 de prosa e 296 de artefato, e 88% das seções foram reprovadas
+pela prosa que os artefatos consumiram.
+
 #### Scenario: Meta apresentada por seção
 - **WHEN** o prompt do roteiro é montado com uma meta de palavras
 - **THEN** o texto declara essa meta como sendo de cada seção de objetivo
@@ -47,7 +54,26 @@ de expansão gastas à toa.
 
 #### Scenario: Teto padrão cabe na entrega medida
 - **WHEN** o teto padrão por objetivo é lido da configuração ou do código
-- **THEN** o piso que dele resulta não excede a entrega mediana registrada na medição
+- **THEN** ele não excede o total que o modelo entrega por chamada, registrado na medição
+
+#### Scenario: Mais artefatos, menos prosa pedida
+- **WHEN** a quantidade de exemplos por seção aumenta
+- **THEN** a meta de prosa da seção de objetivo diminui na proporção do que os
+  artefatos consomem
+- **AND** o sistema avisa uma vez que limitou o teto configurado na medição
+
+### Requirement: Peso da consolidação não paga pelos artefatos
+A meta da síntese e do quadro sinótico SHALL ser derivada da capacidade de prosa de uma chamada **sem** reserva de artefato, e não da meta já descontada da seção de objetivo. Essas seções não carregam artefato de exemplo: fazer o desconto alcançá-las encurta texto que o modelo escreveria.
+
+Medido em 11/12/2026: com o peso aplicado sobre a meta do objetivo, as duas seções pediam 675 palavras e entregavam 676 — presas ao teto —, enquanto sem teto entregavam ~1.018.
+
+#### Scenario: Seção de objetivo com artefatos, consolidação sem
+- **WHEN** a aula pede artefatos de exemplo nas seções de objetivo
+- **THEN** a meta da síntese e do quadro sinótico não é reduzida por esses artefatos
+
+#### Scenario: A consolidação continua pedindo menos que o objetivo
+- **WHEN** as metas de uma aula são calculadas sobre a mesma base
+- **THEN** a meta da síntese e do quadro sinótico é menor que a da seção de objetivo
 
 ## ADDED Requirements
 

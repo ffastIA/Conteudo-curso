@@ -18,9 +18,12 @@ const path = require('path');
 const conteudoSecoes = require('../../conteudo-secoes');
 const skills = require('../../skills');
 
+const orcamentoEtapa5 = require('../../orcamento-etapa5');
+
 const {
   faixaDaMeta, FATOR_MINIMO, verificarCompletude, metaPorObjetivo, orcamentoDeSaida,
-  criarAvisoDeMetaDesalinhada, FRACAO_CURTAS_PARA_ALERTA,
+  criarAvisoDeMetaDesalinhada, FRACAO_CURTAS_PARA_ALERTA, metasPorSecao,
+  prosaEntreguePorChamada, PALAVRAS_POR_ARTEFATO_ENTREGUE, PESO_SINTESE, PESO_SINOTICO,
   PALAVRAS_MAX_POR_OBJETIVO, PALAVRAS_ENTREGUES_POR_CHAMADA, TOKENS_POR_PALAVRA, MARGEM_ORCAMENTO
 } = conteudoSecoes;
 
@@ -98,25 +101,76 @@ describe('o prompt pede o que a verificação cobra', () => {
 });
 
 describe('o teto padrão cabe na entrega medida', () => {
-  test('o piso resultante não excede a entrega mediana registrada', () => {
+  test('o teto não excede o total que o modelo entrega por chamada', () => {
     // Sabotagem coberta: voltar PALAVRAS_MAX_POR_OBJETIVO a 6000 derruba este
-    // teste (piso 4800 contra mediana 1234).
-    expect(faixaDaMeta(PALAVRAS_MAX_POR_OBJETIVO).piso).toBeLessThanOrEqual(PALAVRAS_ENTREGUES_POR_CHAMADA);
+    // teste (6000 contra 1200 entregues).
+    expect(PALAVRAS_MAX_POR_OBJETIVO).toBeLessThanOrEqual(PALAVRAS_ENTREGUES_POR_CHAMADA);
   });
 
-  test('nenhum nível pede mais que o teto, e o básico fica logo acima do p10 medido', () => {
+  test('nenhum nível pede mais que o teto', () => {
     // O fator de nível entra num min(), então só reduz: avançado empata com o teto.
     expect(metaPorObjetivo({ nivel: 'avancado' })).toBe(PALAVRAS_MAX_POR_OBJETIVO);
     expect(metaPorObjetivo({ nivel: 'padrao' })).toBe(PALAVRAS_MAX_POR_OBJETIVO);
     expect(metaPorObjetivo({ nivel: 'basico' })).toBeLessThan(PALAVRAS_MAX_POR_OBJETIVO);
-    for (const nivel of ['basico', 'padrao', 'avancado']) {
-      expect(faixaDaMeta(metaPorObjetivo({ nivel })).piso).toBeLessThanOrEqual(PALAVRAS_ENTREGUES_POR_CHAMADA);
-    }
   });
 
   test('a medição que sustenta o número está registrada junto dele', () => {
-    expect(FONTE_SECOES).toMatch(/MEDIDO em [\d/]+[\s\S]{0,1400}const PALAVRAS_MAX_POR_OBJETIVO/);
+    expect(FONTE_SECOES).toMatch(/MEDIDO em [\d/]+[\s\S]{0,1600}const PALAVRAS_MAX_POR_OBJETIVO/);
     expect(PALAVRAS_ENTREGUES_POR_CHAMADA).toBeGreaterThan(0);
+  });
+});
+
+// A segunda correção da change, descoberta medindo o curso gerado sob a
+// primeira: o artefato de exemplo NÃO é texto extra — sai do mesmo total de
+// ~1.200 palavras que o modelo escreve por chamada. A verificação mede só a
+// prosa, então cada artefato pedido reduz a prosa disponível, e ignorar isso
+// reprovou 88% das seções de objetivo com 2 exemplos cada.
+describe('o artefato de exemplo sai da mesma chamada que a prosa', () => {
+  test('cada artefato pedido desconta a prosa esperada', () => {
+    expect(prosaEntreguePorChamada(0)).toBe(PALAVRAS_ENTREGUES_POR_CHAMADA);
+    expect(prosaEntreguePorChamada(1)).toBe(PALAVRAS_ENTREGUES_POR_CHAMADA - PALAVRAS_POR_ARTEFATO_ENTREGUE);
+    expect(prosaEntreguePorChamada(2)).toBe(PALAVRAS_ENTREGUES_POR_CHAMADA - 2 * PALAVRAS_POR_ARTEFATO_ENTREGUE);
+    expect(prosaEntreguePorChamada(99)).toBe(0); // nunca negativo
+  });
+
+  test('a meta de prosa cai quando se pedem mais exemplos', () => {
+    const semExemplo = orcamentoEtapa5.metaDeProsa({ nivel: 'padrao', exemplos: 0 });
+    const comDois = orcamentoEtapa5.metaDeProsa({ nivel: 'padrao', exemplos: 2 });
+    expect(comDois).toBeLessThan(semExemplo);
+    expect(comDois).toBeLessThanOrEqual(prosaEntreguePorChamada(2));
+    // Sabotagem coberta: tirar o limite medido de `metaMaxPorObjetivo` faz a
+    // meta ficar igual com e sem exemplo, que é o defeito corrigido aqui.
+    expect(faixaDaMeta(comDois).piso).toBeLessThanOrEqual(prosaEntreguePorChamada(2));
+  });
+});
+
+describe('a consolidação não paga pelos artefatos que não carrega', () => {
+  const secoes = [
+    { titulo: 'Quadro Sinótico', tipo: 'sinótico' },
+    { titulo: 'Objetivo A' },
+    { titulo: 'Síntese' }
+  ];
+
+  test('o peso cai sobre a base informada, não sobre a meta descontada', () => {
+    const [sinotico, objetivo, sintese] = metasPorSecao(900, secoes, { baseConsolidacao: 1200 });
+    expect(objetivo).toBe(900);
+    expect(sinotico).toBe(Math.round(1200 * PESO_SINOTICO));
+    expect(sintese).toBe(Math.round(1200 * PESO_SINTESE));
+    // Sem a base, o desconto dos artefatos encurtaria as duas seções que não
+    // têm artefato nenhum.
+    expect(metasPorSecao(900, secoes)[2]).toBeLessThan(sintese);
+  });
+
+  test('a consolidação pede menos que o objetivo quando a base é a mesma', () => {
+    const metas = metasPorSecao(1200, secoes, { baseConsolidacao: 1200 });
+    expect(metas[0]).toBeLessThan(metas[1]);
+    expect(PESO_SINTESE).toBeLessThan(1);
+  });
+
+  test('o servidor calcula a base com zero exemplos e a propaga', () => {
+    const servidor = fs.readFileSync(path.join(__dirname, '..', '..', 'server.js'), 'utf-8');
+    expect(servidor).toContain("metaDeProsa({ nivel, exemplos: 0 })");
+    expect(servidor).toContain('{ baseConsolidacao: metaPalavrasConsolidacao }');
   });
 });
 

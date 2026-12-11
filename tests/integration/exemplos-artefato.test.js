@@ -48,7 +48,9 @@ const secCom = (titulo, exemplos = 1, prosa = 700) =>
     `#### Exemplo ${i + 1} — Caso ${i + 1}\n\npasso um\npasso dois`).join('\n\n') +
   `\n\n### Erros comuns\n\n${palavras(40)}`;
 
-const SINTESE = `## Síntese\n\n${palavras(400)}`;
+// 600 palavras: acima do piso de 432 (80% de 540, que é PESO_SINTESE da
+// capacidade da chamada depois da change meta-de-palavras-alcancavel).
+const SINTESE = `## Síntese\n\n${palavras(600)}`;
 
 beforeAll(() => {
   jest.spyOn(console, 'log').mockImplementation(() => {});

@@ -123,21 +123,21 @@ describe('A INVARIANTE: nenhum pedido da Etapa 5 excede o teto do modelo', () =>
   });
 
   test('o pior caso concebível — uma seção no teto por objetivo — ainda cabe', () => {
-    // 13.500 enquanto o teto era 6.000; 3.375 depois da recalibração por
+    // 13.500 enquanto o teto era 6.000; 2.700 depois da recalibração por
     // medição (change meta-de-palavras-alcancavel).
-    expect(c.orcamentoDeSaida(c.PALAVRAS_MAX_POR_OBJETIVO)).toBe(3375);
+    expect(c.orcamentoDeSaida(c.PALAVRAS_MAX_POR_OBJETIVO)).toBe(2700);
     expect(c.orcamentoDeSaida(c.PALAVRAS_MAX_POR_OBJETIVO)).toBeLessThan(c.TETO_SAIDA_PADRAO);
   });
 
   // O total da aula NÃO é limitado — ele cresce com o número de objetivos, e é
   // justamente esse o ponto do modelo. A invariante é por CHAMADA, e cada
-  // seção é uma chamada: 12 objetivos geram 12 pedidos de 1.500, não um de
-  // 18.000.
+  // seção é uma chamada: 12 objetivos geram 12 pedidos de 1.200, não um de
+  // 14.400.
   test('o total da aula cresce com os objetivos, sem violar a invariante por chamada', () => {
     const meta = c.metaPorObjetivo({ nivel: 'intermediario' });
     const doze = Array.from({ length: 12 }, (_, i) => ({ titulo: `Objetivo ${i + 1}` }));
     const metas = c.metasPorSecao(meta, doze);
-    expect(metas.reduce((a, b) => a + b, 0)).toBe(18000);
+    expect(metas.reduce((a, b) => a + b, 0)).toBe(14400);
     for (const m of metas) expect(c.orcamentoDeSaida(m)).toBeLessThan(c.TETO_SAIDA_PADRAO);
   });
 
@@ -151,22 +151,22 @@ describe('A INVARIANTE: nenhum pedido da Etapa 5 excede o teto do modelo', () =>
 describe('metaPorObjetivo — dimensionamento por objetivo de aprendizagem', () => {
   // ESTE é o único teste que fixa o padrão de produto. Mudá-lo é decisão
   // deliberada; os demais passam o teto explicitamente e não se movem com ela.
-  // Era 6.000 até 10/12/2026, quando a medição mostrou o modelo entregando
-  // mediana de 1.234 palavras por seção: o teto pedia 4.500, reprovava TODAS as
-  // seções e gastava uma expansão em cada uma, sem chance de alcançá-lo
-  // (change meta-de-palavras-alcancavel). 1.500 põe o piso cobrado (1.200)
-  // logo abaixo da entrega medida.
-  test('o padrão de produto: 1.500 palavras por objetivo', () => {
-    expect(c.PALAVRAS_MAX_POR_OBJETIVO).toBe(1500);
-    expect(c.metaPorObjetivo({ nivel: 'intermediario' })).toBe(1500);
-    expect(c.metaPorObjetivo({ nivel: 'basico' })).toBe(1350);
+  // Era 6.000 até 10/12/2026: o teto pedia 4.500 de prosa por seção, reprovava
+  // TODAS e gastava uma expansão em cada uma sem chance de alcançá-lo. 1.200 é
+  // o TOTAL que o modelo entrega por chamada, medido — o desconto dos artefatos
+  // de exemplo sai dele em `prosaEntreguePorChamada`
+  // (change meta-de-palavras-alcancavel).
+  test('o padrão de produto: 1.200 palavras por objetivo', () => {
+    expect(c.PALAVRAS_MAX_POR_OBJETIVO).toBe(1200);
+    expect(c.metaPorObjetivo({ nivel: 'intermediario' })).toBe(1200);
+    expect(c.metaPorObjetivo({ nivel: 'basico' })).toBe(1080);
     // Como o parâmetro é um MÁXIMO, o fator de nível só reduz: avançado
     // (×1,15) bate no teto e empata com intermediário. Para diferenciar no
     // topo, baixa-se o máximo.
-    expect(c.metaPorObjetivo({ nivel: 'avancado' })).toBe(1500);
-    // O piso declarado ao modelo cabe no que ele entrega — é o invariante da
-    // calibração, detalhado em tests/unit/meta-de-palavras-alcancavel.test.js.
-    expect(c.faixaDaMeta(c.PALAVRAS_MAX_POR_OBJETIVO).piso).toBeLessThanOrEqual(c.PALAVRAS_ENTREGUES_POR_CHAMADA);
+    expect(c.metaPorObjetivo({ nivel: 'avancado' })).toBe(1200);
+    // O teto é a própria entrega medida: sem artefato, pedir mais é pedir o que
+    // o modelo não escreve.
+    expect(c.PALAVRAS_MAX_POR_OBJETIVO).toBeLessThanOrEqual(c.prosaEntreguePorChamada(0));
   });
 
   test('a duração da aula não entra na conta', () => {
@@ -208,8 +208,23 @@ describe('metaPorObjetivo — dimensionamento por objetivo de aprendizagem', () 
       { titulo: 'Objetivo B' },
       { titulo: 'Síntese' }
     ]);
-    // Sinótico e síntese consolidam: metade. Objetivos: a meta cheia.
-    expect(metas).toEqual([3000, 6000, 6000, 3000]);
+    // Sinótico e síntese consolidam: PESO_* da base. Objetivos: a meta cheia.
+    expect(metas).toEqual([4500, 6000, 6000, 4500]);
+  });
+
+  // O peso cai sobre a CAPACIDADE da chamada, não sobre a meta do objetivo: a
+  // consolidação não carrega artefato de exemplo, então o desconto que os
+  // artefatos impõem à seção de objetivo não deve encurtá-la
+  // (change meta-de-palavras-alcancavel).
+  test('a base da consolidação é independente da meta do objetivo', () => {
+    const metas = c.metasPorSecao(900, [
+      { titulo: 'Quadro Sinótico', tipo: 'sinótico' },
+      { titulo: 'Objetivo A' },
+      { titulo: 'Síntese' }
+    ], { baseConsolidacao: 1200 });
+    expect(metas).toEqual([900, 900, 900]);
+    // Sem a base, o peso cairia sobre a meta já descontada e encurtaria as duas.
+    expect(c.metasPorSecao(900, [{ titulo: 'Síntese' }])).toEqual([675]);
   });
 
   test('acrescentar um objetivo AUMENTA o material, em vez de diluí-lo', () => {

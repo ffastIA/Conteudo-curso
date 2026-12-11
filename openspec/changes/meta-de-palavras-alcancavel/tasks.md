@@ -36,12 +36,24 @@
 - [x] 6.8 Ajustar os testes existentes que fixam o texto "NO MÁXIMO"
 - [x] 6.9 Sabotagens: voltar "NO MÁXIMO" sozinho (cai 6.3); piso com constante própria (cai 6.2); padrão de volta a 6000 (cai 6.5); orçamento derivado do piso (cai 6.6)
 
+## 8. Correção após medir o curso gerado (11/12/2026)
+
+- [x] 8.1 `conteudo-secoes.js`: `prosaEntreguePorChamada(exemplos)` e as constantes medidas (`PALAVRAS_ENTREGUES_POR_CHAMADA`, `PALAVRAS_POR_ARTEFATO_ENTREGUE`)
+- [x] 8.2 `conteudo-secoes.js`: `PALAVRAS_MAX_POR_OBJETIVO` de 1500 para 1200 (total medido por chamada), com a medição corrigida registrada
+- [x] 8.3 `orcamento-etapa5.js`: o limite medido entra em `metaMaxPorObjetivo`, com aviso único quando limita
+- [x] 8.4 `conteudo-secoes.js`: `metasPorSecao` aceita `baseConsolidacao`; peso de 0,5 para 0,75
+- [x] 8.5 `server.js`: calcula a base com zero exemplos e propaga por `gerarAulaPorSecoes`
+- [x] 8.6 `.env` e `.env.example`: 1200
+- [x] 8.7 Testes do desconto de artefato, da base da consolidação e do aviso de limite
+- [x] 8.8 Sabotagens: tirar o limite medido; ignorar `baseConsolidacao`; voltar o peso a 0,5
+- [x] 8.9 Redimensionar as fixtures de síntese escritas para o peso de 0,5
+
 ## 7. Fechamento
 
 - [x] 7.1 `npm run lint:docs` sem avisos
 - [x] 7.2 `npm run docs` e `docs/tutoriais/catalogo-de-prompts.md` no commit
 - [x] 7.3 `npm test` verde
 - [x] 7.4 `openspec validate --all`
-- [ ] 7.5 Medição em curso real: gerar uma aula em `?preview=1` e anotar as palavras por seção
-- [ ] 7.6 Comparar com a mediana atual (1.234) e registrar o par no `design.md`
+- [x] 7.5 Medição em curso real: gerar uma aula em `?preview=1` e anotar as palavras por seção
+- [x] 7.6 Comparar com a mediana atual (1.234) e registrar o par no `design.md`
 - [ ] 7.7 Conferir no log que a taxa de expansão caiu dos 85% medidos em 10/12

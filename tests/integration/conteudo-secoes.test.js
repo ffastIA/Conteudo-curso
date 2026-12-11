@@ -26,8 +26,9 @@ const CONFIG = {
   pastaProjeto: PASTA
 };
 
-// Meta da aula: 60 min × 30 palavras (intermediário) = 1800; com 2 seções
-// planejadas + síntese as metas são [720, 720, 360] e o mínimo é 80% delas.
+// Com o teto fixado em 720 abaixo, as metas são [720, 720, 540]: a síntese pesa
+// PESO_SINTESE da capacidade da chamada, e não metade da meta do objetivo
+// (change meta-de-palavras-alcancavel). O mínimo é 80% de cada uma.
 const palavras = (n, p = 'conteudo') => Array.from({ length: n }, () => p).join(' ');
 const ROTEIRO = JSON.stringify({ secoes: [
   { titulo: 'Variáveis em JavaScript', objetivo: 'Declarar variáveis', tipo: 'teorica' },
@@ -36,7 +37,7 @@ const ROTEIRO = JSON.stringify({ secoes: [
 const sec = (titulo, n = 800) => `## ${titulo}\n\n${palavras(n)} fim.`;
 const SEC1 = sec('Variáveis em JavaScript');
 const SEC2 = sec('Funções em JavaScript');
-const SEC3 = sec('Síntese', 400);
+const SEC3 = sec('Síntese', 600);  // acima do piso de 432 (80% de 540)
 
 beforeAll(() => {
   jest.spyOn(console, 'log').mockImplementation(() => {});
@@ -112,9 +113,9 @@ describe('geração por seções (duas passadas)', () => {
     expect(c[0].response_format).toEqual({ type: 'json_object' });
     expect(c[0].stream).toBeUndefined();
     // O teto de cada chamada é DERIVADO da meta daquela seção, não um número
-    // fixo (change orcamento-de-saida-derivado-da-meta). Com CONFIG de 60 min
-    // intermediário a aula mira 1.800 palavras, repartidas 720/720/360 — a
-    // síntese pesa metade. Os orçamentos acompanham: 1620/1620/810.
+    // fixo (change orcamento-de-saida-derivado-da-meta). Com o teto fixado em
+    // 720, as metas são 720/720/540 — a síntese pesa PESO_SINTESE da capacidade
+    // da chamada. Os orçamentos acompanham, na mesma proporção.
     const conteudoSecoes = require('../../conteudo-secoes');
     const metasEsperadas = conteudoSecoes.metasPorSecao(
       // Mesmo teto que o beforeAll fixou — sem ele, este cálculo usaria o
@@ -442,7 +443,7 @@ describe('síntese reconhecida pelo tipo, não pelo título', () => {
       { titulo: 'Funções em JavaScript', objetivo: 'Criar funções', tipo: 'pratica' },
       { titulo: 'Reflexão sobre a Aplicação no Cotidiano', objetivo: 'Consolidar', tipo: 'sintese' }
     ] });
-    OpenAI.__setResponses([roteiro, SEC1, SEC2, sec('Reflexão sobre a Aplicação no Cotidiano', 400)]);
+    OpenAI.__setResponses([roteiro, SEC1, SEC2, sec('Reflexão sobre a Aplicação no Cotidiano', 600)]);
 
     const eventos = await sse(ag, '/api/conteudo');
 

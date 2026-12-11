@@ -99,8 +99,14 @@ function criarAvisoDeMetaDesalinhada() {
 // Seções que consolidam em vez de ensinar conteúdo novo pedem menos texto que
 // uma seção de objetivo. O sinótico é revisão da aula anterior; a síntese
 // fecha a atual.
-const PESO_SINTESE = 0.5;
-const PESO_SINOTICO = 0.5;
+//
+// O peso se aplica à CAPACIDADE da chamada (prosa sem artefato), não à meta da
+// seção de objetivo — ver `metasPorSecao`. Com 0,5 sobre a meta do objetivo,
+// medido em 11/12/2026, as duas seções pediam 675 palavras e entregavam 676:
+// presas ao teto, quando sem teto entregavam ~1.018. O peso estava cortando
+// texto que o modelo escreveria.
+const PESO_SINTESE = 0.75;
+const PESO_SINOTICO = 0.75;
 
 // ── Tamanho do material e orçamento de saída ─────────────────────────────────
 // Constantes nomeadas, e não literais soltos numa expressão, porque
@@ -115,25 +121,52 @@ const PESO_SINOTICO = 0.5;
 // tamanho de `minutos × densidade` e repartia esse total entre as seções, o que
 // produzia o efeito perverso de a aula MAIS ambiciosa sair MAIS rasa em cada
 // ponto: 60 min com 2 objetivos dava 900 por objetivo; com 5 objetivos, 360.
-// MEDIDO em 10/12/2026, curso de 20 aulas, modelo de redação `gpt-4o-mini`:
-// seção de objetivo com teto de 4.500 palavras entregou mediana 1.234, p10
-// 1.053, máximo 1.618 (n=68). Dobrar o teto de 2.250 para 4.500 moveu a entrega
-// de 1.018 para 1.234 — o teto quase não governa o volume.
+// MEDIDO em 11/12/2026, modelo de redação `gpt-4o-mini`, n=52 seções de
+// objetivo com 2 artefatos de exemplo cada:
 //
-// 1.500 põe o piso da faixa (1.200, por FATOR_MINIMO) logo abaixo da mediana
-// medida. O valor anterior, 6.000, pedia 4.500 por seção e reprovava TODAS:
-// 85% das seções daquele curso foram para a passada de expansão, e nenhuma aula
-// saiu do estado "curta" — quase o dobro do custo da etapa, sem efeito.
+//   total da chamada  min 929 · p10 1.039 · MEDIANA 1.192 · p90 1.419
+//   prosa (o que a verificação mede)  min 601 · p10 730 · MEDIANA 892 · p90 1.091
+//   artefatos  mediana 296, ou ~148 por artefato
 //
-// Confirmação independente: até 08/12 esta constante era o teto da AULA inteira
-// (6.000), repartido entre ~5 seções, ou ~1.200 por seção. Mesma ordem de
-// grandeza, por outro caminho.
+// Duas lições, as duas contraintuitivas:
 //
-// A medição é de curso básico/intermediário. Nível avançado (fator 1,15) e
-// outros modelos pedem medição própria — recalibrar com
-// scripts/calibrar-fator-tokens.js e com as palavras por seção de `projeto.json`.
-const PALAVRAS_MAX_POR_OBJETIVO = 1500;
-const PALAVRAS_ENTREGUES_POR_CHAMADA = 1234; // mediana da medição acima
+// 1. O TOTAL POR CHAMADA É ~1.200 PALAVRAS, qualquer que seja o teto pedido.
+//    Com teto de 2.250 saíram 1.018; com 4.500, 1.234; com 1.350, 1.192. Pedir
+//    mais não produz mais — produz seção reprovada e expansão gasta à toa.
+//
+// 2. O ARTEFATO NÃO É TEXTO EXTRA: ele sai de dentro desse total. A verificação
+//    mede só a prosa (`contarPalavrasSemExemplos`), então cada artefato pedido
+//    reduz a prosa disponível. Foi o que reprovou 88% das seções em 11/12: a
+//    meta de prosa era 1.350 e a prosa entregue, 892, porque ~300 palavras
+//    foram para os dois artefatos.
+//
+// Daí o teto ser a capacidade da chamada, e o desconto dos artefatos ser
+// explícito em `prosaEntreguePorChamada`.
+//
+// A medição é de curso básico/intermediário. Outro modelo pede medição própria:
+// as palavras por seção ficam em `estadoAulas`, no `projeto.json` do curso.
+const PALAVRAS_MAX_POR_OBJETIVO = 1200;
+const PALAVRAS_ENTREGUES_POR_CHAMADA = 1200; // mediana do TOTAL por chamada
+const PALAVRAS_POR_ARTEFATO_ENTREGUE = 150;  // mediana por artefato entregue
+
+/**
+ * Prosa que o modelo entrega numa chamada, descontados os artefatos de exemplo.
+ *
+ * É o terceiro limite da meta, ao lado do teto editorial (`.env`) e do que cabe
+ * no orçamento de tokens: um limite **medido**, não físico nem pedagógico.
+ * Existe porque o artefato não é texto extra — sai do mesmo total de ~1.200
+ * palavras que o modelo escreve por chamada. Sem este desconto, pedir 2
+ * exemplos reprovava a seção pela prosa que os exemplos consumiram.
+ * @param {number} [exemplos=0] - Artefatos que a seção se compromete a entregar.
+ * @returns {number} Palavras de prosa esperadas, nunca negativo.
+ * @example
+ * prosaEntreguePorChamada(0); // => 1200
+ * prosaEntreguePorChamada(2); // => 900
+ */
+function prosaEntreguePorChamada(exemplos = 0) {
+  const n = Math.max(0, Math.round(Number(exemplos) || 0));
+  return Math.max(0, PALAVRAS_ENTREGUES_POR_CHAMADA - n * PALAVRAS_POR_ARTEFATO_ENTREGUE);
+}
 const META_PALAVRAS_MIN = 800;
 
 // ── Exemplos como artefato ───────────────────────────────────────────────────
@@ -588,8 +621,8 @@ function cabeNoTeto(metaPalavras, teto = TETO_SAIDA_PADRAO, { fator = TOKENS_POR
 }
 
 /**
- * Meta de palavras de cada seção, aplicando o peso do tipo sobre a meta de um
- * objetivo: seção de conteúdo pesa 1; síntese e quadro sinótico pesam metade,
+ * Meta de palavras de cada seção: a seção de conteúdo recebe a meta do
+ * objetivo; síntese e quadro sinótico recebem `PESO_*` da base de consolidação,
  * porque consolidam em vez de ensinar conteúdo novo.
  *
  * **Não reparte um total** — é o oposto do modelo anterior
@@ -598,17 +631,31 @@ function cabeNoTeto(metaPalavras, teto = TETO_SAIDA_PADRAO, { fator = TOKENS_POR
  * cada ponto; aqui o total da aula é consequência de quantos objetivos ela tem.
  * @param {number} metaObjetivo - Meta de um objetivo, de {@link metaPorObjetivo}.
  * @param {Array<{titulo: string, tipo: (string|undefined)}>} secoes - Seções do roteiro.
+ * @param {Object} [opcoes]
+ * @param {?number} [opcoes.baseConsolidacao=null] - Capacidade de prosa de uma
+ *   chamada **sem** reserva de artefato, à qual o peso da consolidação se
+ *   aplica. Omitida, o peso cai sobre `metaObjetivo` — o que encurtava o
+ *   sinótico e a síntese por causa de exemplos que elas não carregam.
  * @returns {number[]} Meta de cada seção, na mesma ordem.
  * @example
- * metasPorSecao(6000, [{ titulo: 'A' }, { titulo: 'B' }, { titulo: 'Síntese' }]);
- * // => [6000, 6000, 3000]  (total da aula: 15.000)
+ * // 2 exemplos por objetivo: a meta do objetivo já vem descontada (900),
+ * // a consolidação parte da capacidade cheia (1200).
+ * metasPorSecao(900, [{ titulo: 'A' }, { titulo: 'Síntese' }], { baseConsolidacao: 1200 });
+ * // => [900, 900]
  */
-function metasPorSecao(metaObjetivo, secoes) {
-  const peso = (s) => {
+function metasPorSecao(metaObjetivo, secoes, { baseConsolidacao = null } = {}) {
+  // A consolidação não carrega artefato de exemplo, então o desconto que a meta
+  // do objetivo sofre por causa deles não deve alcançá-la: a base dela é a
+  // capacidade da chamada sem reserva de artefato. Sem isso, pedir 2 exemplos
+  // encurtava o sinótico e a síntese, que não têm exemplo nenhum.
+  const base = Number(baseConsolidacao) > 0 ? Number(baseConsolidacao) : metaObjetivo;
+  const meta = (s) => {
     const tipo = tipoDaSecao(s);
-    return tipo === 'sintese' ? PESO_SINTESE : tipo === 'sinótico' ? PESO_SINOTICO : 1;
+    if (tipo === 'sintese') return base * PESO_SINTESE;
+    if (tipo === 'sinótico') return base * PESO_SINOTICO;
+    return metaObjetivo;
   };
-  return (secoes || []).map(s => Math.round(metaObjetivo * peso(s)));
+  return (secoes || []).map(s => Math.round(meta(s)));
 }
 
 /**
@@ -799,7 +846,8 @@ module.exports = {
   verificarCompletude, caudaAberta, blocoDeCodigoAberto, ehSintese, ehMesmoTitulo,
   tipoDaSecao, limparFechamentosForaDeEscopo, FATOR_MINIMO, faixaDaMeta, criarAvisoDeMetaDesalinhada, FRACAO_CURTAS_PARA_ALERTA,
   orcamentoDeSaida, palavrasQueCabem, cabeNoTeto,
-  PALAVRAS_MAX_POR_OBJETIVO, PALAVRAS_ENTREGUES_POR_CHAMADA, META_PALAVRAS_MIN, FATORES_NIVEL,
+  PALAVRAS_MAX_POR_OBJETIVO, PALAVRAS_ENTREGUES_POR_CHAMADA, PALAVRAS_POR_ARTEFATO_ENTREGUE,
+  prosaEntreguePorChamada, META_PALAVRAS_MIN, FATORES_NIVEL,
   MAX_OBJETIVOS_PADRAO, MAX_SECOES_ABSOLUTO,
   contarPalavrasSemExemplos, contarExemplos, semBlocosDeExemplo,
   normalizarExemplos, exemplosPorSecao,
