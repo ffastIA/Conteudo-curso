@@ -68,12 +68,18 @@ describe('aviso de sessão sem projeto', () => {
     expect(HTML).toContain('role="alert"');
   });
 
-  test('a verificação consulta o servidor e só acusa se a TELA mostra um projeto', () => {
+  // A perda deixou de acender a faixa direto: quem decide é `avisarSessaoPerdida`,
+  // que restaura sozinha quando o navegador sabe a pasta (change
+  // `sessao-perdida-se-restaura-sozinha`). O que não mudou é o gatilho — só é
+  // perda se a TELA mostra um projeto.
+  test('a verificação consulta o servidor e só reage se a TELA mostra um projeto', () => {
     const fonte = APP.slice(APP.indexOf('async function verificarSessao'));
     const corpo = fonte.slice(0, fonte.indexOf('\n}'));
     expect(corpo).toContain("fetch('/api/sessao')");
     expect(corpo).toContain('telaComProjeto');
-    expect(corpo).toContain('mostrarAvisoSessao(!data.configurado && telaComProjeto)');
+    expect(corpo).toContain('if (data.configurado || !telaComProjeto)');
+    expect(corpo).toContain('mostrarAvisoSessao(false)');
+    expect(corpo).toContain('return await avisarSessaoPerdida();');
   });
 
   test('a verificação roda quando a aba volta ao foco', () => {
@@ -81,8 +87,8 @@ describe('aviso de sessão sem projeto', () => {
     expect(APP).toContain("document.addEventListener('visibilitychange'");
   });
 
-  test('erro de SSE marcado com semProjeto acende o aviso', () => {
-    expect(APP).toContain('if (msg.semProjeto) mostrarAvisoSessao(true);');
+  test('erro de SSE marcado com semProjeto dispara a recuperação', () => {
+    expect(APP).toContain('if (msg.semProjeto) avisarSessaoPerdida();');
   });
 
   test('carregar um projeto reavalia a sessão (o aviso se apaga sozinho)', () => {
@@ -287,10 +293,13 @@ describe('o modal da prévia separa as três causas de lista vazia', () => {
     return APP.slice(i, APP.indexOf('\n}', i));
   };
 
-  test('sessão sem projeto: acende o banner e NÃO manda refazer a Etapa 4', () => {
+  // A sessão perdida tenta se restaurar antes de qualquer alerta; o alerta
+  // ficou para quando a restauração não foi possível. Quem acende a faixa é
+  // `avisarSessaoPerdida`, não mais este ramo.
+  test('sessão sem projeto: tenta restaurar e NÃO manda refazer a Etapa 4', () => {
     const fonte = fonteDoModal();
-    const ramo = fonte.slice(fonte.indexOf('if (semProjeto)'), fonte.indexOf('} else if'));
-    expect(ramo).toContain('mostrarAvisoSessao(true)');
+    expect(fonte).toContain('if (semProjeto && await avisarSessaoPerdida())');
+    const ramo = fonte.slice(fonte.indexOf('if (semProjeto) {'), fonte.indexOf('} else if'));
     expect(ramo).toMatch(/reiniciou|expirou/i);
     expect(ramo).not.toMatch(/Etapa 4/);
   });
@@ -322,7 +331,10 @@ describe('o aviso acende durante o uso, não só ao voltar o foco', () => {
   test('buscarEstadoAulas reage ao semProjeto da resposta', () => {
     const i = APP.indexOf('async function buscarEstadoAulas(');
     const fonte = APP.slice(i, APP.indexOf('\n}', i));
-    expect(fonte).toContain('if (data?.semProjeto) mostrarAvisoSessao(true);');
+    expect(fonte).toContain('await avisarSessaoPerdida();');
+    // O `estadoAulas` dessa resposta é o de uma sessão vazia: usá-lo apagaria o
+    // que a restauração acabou de trazer do disco.
+    expect(fonte).toMatch(/await avisarSessaoPerdida\(\);[\s\S]*return state\.estadoAulas \|\| \{\};\s*\n\s*\}/);
   });
 
   // Polling é proibido pelo PROJECT.md §8: a UI reage ao que a resposta traz.

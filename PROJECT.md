@@ -497,9 +497,15 @@ passa a ser um ciclo supervisionado pelo revisor humano:
 - **Nenhuma etapa geradora roda com a sessão vazia**: `barrarSemProjeto` (SSE) e
   `barrarSemProjetoJson` recusam antes de chamar o modelo, com `semProjeto: true`
   no evento/corpo. A interface consulta `GET /api/sessao` ao voltar ao foco e
-  acende a faixa `bannerSessaoPerdida` — a página continua preenchida depois de
-  um restart, e sem isso o modelo gerava um curso inventado (nome e duração que
-  o usuário nunca digitou)
+  reage também ao `semProjeto` das respostas, sem precisar do foco — a página
+  continua preenchida depois de um restart, e sem isso o modelo gerava um curso
+  inventado (nome e duração que o usuário nunca digitou)
+- **Sessão perdida se restaura sozinha**: detectada a falta, a página recarrega
+  o projeto a partir do disco usando a pasta que o navegador guardou
+  (`localStorage`, nunca o servidor), preservando os campos editados e sem
+  nenhuma chamada paga. A faixa `bannerSessaoPerdida` ficou para a exceção —
+  sem pasta guardada, ou depois de uma restauração que falhou, caso em que a
+  tentativa automática não se repete e só o botão da faixa destrava
 
 ### Sistema de arquivos
 

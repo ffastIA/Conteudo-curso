@@ -528,9 +528,11 @@ function streamSSE(url, { logPanel, resultEl, onSite, onDone, onError, onDiverge
       errLog(logPanel, msg.message);
       es.close();
       refreshTokenCounter();
-      // O servidor recusou por não haver projeto na sessão: acende a faixa de
-      // aviso, senão a recusa some no log e o usuário tenta de novo em vão.
-      if (msg.semProjeto) mostrarAvisoSessao(true);
+      // O servidor recusou por não haver projeto na sessão: reconstrói a sessão
+      // a partir do disco — e, não dando, acende a faixa de aviso, senão a
+      // recusa some no log e o usuário tenta de novo em vão. A etapa já falhou
+      // quando este evento chega: não há stream vivo para a recarga atrapalhar.
+      if (msg.semProjeto) avisarSessaoPerdida();
       if (onError) onError(msg.message, msg);
       if (decisaoPendente) {
         const decidir = decisaoPendente;
@@ -790,6 +792,9 @@ async function salvarConfigEGerarMetodologia(triggerBtn) {
     // A configuração foi aceita: daqui em diante o navegador sabe voltar a este
     // projeto se o servidor reiniciar.
     lembrarPastaProjeto(config.pastaProjeto);
+    // Estes campos acabaram de ir para o disco; os das Etapas 2–4 não foram, e
+    // por isso continuam protegidos de uma restauração automática.
+    esquecerCamposEditados(CAMPOS_CONFIG_RESTAURAVEIS);
 
     const rMet = await fetch('/api/metodologia');
     if (!rMet.ok) {
@@ -1614,11 +1619,16 @@ async function buscarEstadoAulas() {
   try {
     const r = await fetch('/api/aulas');
     const data = await r.json();
-    // A rota passou a denunciar a sessão sem projeto. Acender o banner AQUI é o
-    // que faz o aviso aparecer durante o uso: `verificarSessao` só roda quando a
+    // A rota passou a denunciar a sessão sem projeto. Reagir AQUI é o que faz a
+    // recuperação acontecer durante o uso: `verificarSessao` só roda quando a
     // janela ganha foco, e um reinício no meio do trabalho não tira o foco de
     // ninguém — foi assim que o reinício de 09/12/2026 passou despercebido.
-    if (data?.semProjeto) mostrarAvisoSessao(true);
+    if (data?.semProjeto) {
+      await avisarSessaoPerdida();
+      // A resposta veio de uma sessão vazia: aproveitar o `estadoAulas` dela
+      // apagaria o que a restauração acabou de trazer do disco.
+      return state.estadoAulas || {};
+    }
     if (data?.estadoAulas && Object.keys(data.estadoAulas).length) state.estadoAulas = data.estadoAulas;
   } catch { /* servidor fora do ar: segue com o que o cliente já sabe */ }
   return state.estadoAulas || {};
@@ -1965,12 +1975,23 @@ async function abrirModalSelecionarAula(onSelect) {
     semProjeto = !!data.semProjeto;
   } catch { falhaDeComunicacao = true; }
 
+  // Sessão perdida: a página reconstrói o projeto sozinha. Dando certo, a lista
+  // existe e a escolha da aula segue sem o usuário ter de fazer nada.
+  if (semProjeto && await avisarSessaoPerdida()) {
+    try {
+      const r = await fetch('/api/aulas');
+      if (!r.ok) falhaDeComunicacao = true;
+      const data = await r.json();
+      aulas = data.aulas || [];
+      semProjeto = !!data.semProjeto;
+    } catch { falhaDeComunicacao = true; }
+  }
+
   // Lista vazia é falha, não "uma aula": seguir com o índice 0 geraria a aula 1 sem
   // o usuário ter escolhido nada e sem nenhum aviso na tela.
   if (!aulas.length) {
     if (semProjeto) {
-      mostrarAvisoSessao(true);
-      alert('O servidor reiniciou ou a sessão expirou, e por isso ele não tem mais o projeto aberto. '
+      alert('O servidor reiniciou ou a sessão expirou, e não foi possível recarregar o projeto sozinho. '
         + 'Nada se perdeu: o projeto continua em disco. Carregue o projeto de novo — o aviso no topo da página faz isso — '
         + 'e siga de onde parou, sem refazer nenhuma etapa.');
     } else if (falhaDeComunicacao) {
@@ -2348,10 +2369,21 @@ document.getElementById('btnProcurarPastaProjeto').addEventListener('click', asy
 
 /**
  * Carrega um projeto existente (`POST /api/carregar-projeto`) e restaura o estado da tela.
+ *
+ * As duas opções servem à restauração automática da sessão perdida. A carga
+ * manual — que é troca de projeto, não recuperação — usa os padrões e continua
+ * repondo tudo e alertando quando falha.
  * @param {string} pasta - Pasta do projeto.
- * @returns {Promise<void>}
+ * @param {Object} [opcoes]
+ * @param {boolean} [opcoes.silencioso=false] - Falha sem `alert`, apenas devolvendo `false`.
+ * @param {boolean} [opcoes.preservarCamposEditados=false] - Não sobrescreve os campos editados desde a última sincronia com o disco.
+ * @returns {Promise<boolean>} `true` se o projeto foi carregado.
+ * @example
+ * await carregarProjetoPorPasta(pasta);
+ * @example
+ * await carregarProjetoPorPasta(pasta, { silencioso: true, preservarCamposEditados: true });
  */
-async function carregarProjetoPorPasta(pasta) {
+async function carregarProjetoPorPasta(pasta, { silencioso = false, preservarCamposEditados = false } = {}) {
   try {
     const r = await fetch('/api/carregar-projeto', {
       method: 'POST',
@@ -2359,7 +2391,10 @@ async function carregarProjetoPorPasta(pasta) {
       body: JSON.stringify({ pasta })
     });
     const data = await r.json();
-    if (!r.ok) { alert(data.error || 'Erro ao carregar projeto'); return; }
+    if (!r.ok) {
+      if (!silencioso) alert(data.error || 'Erro ao carregar projeto');
+      return false;
+    }
     lembrarPastaProjeto(pasta);
     // A sessão voltou a ter projeto: o aviso perdeu o objeto.
     mostrarAvisoSessao(false);
@@ -2389,7 +2424,8 @@ async function carregarProjetoPorPasta(pasta) {
     // Repopula campos do formulário da Etapa 1
     if (data.config) {
       const c = data.config;
-      ['nome','publico','carga','duracao','objetivos','modalidade','distribuicaoHibrida','cargaSincronaPorAula','proporcaoTeoricoPratico','preRequisitos','orientacoes','pastaProjeto'].forEach(id => {
+      CAMPOS_CONFIG_RESTAURAVEIS.forEach(id => {
+        if (!deveReporCampo(id, preservarCamposEditados)) return;
         const el = document.getElementById(id);
         if (el && c[id] != null) el.value = c[id];
       });
@@ -2414,10 +2450,12 @@ async function carregarProjetoPorPasta(pasta) {
     // Repopula campos de texto livre das Etapas 2–4
     if (data.inputs) {
       const inp = data.inputs;
-      if (inp.topicos != null) document.getElementById('topicos').value = inp.topicos;
-      if (inp.limite != null) document.getElementById('limite').value = inp.limite;
-      if (inp.ajustesEnsino != null) document.getElementById('ajustesEnsino').value = inp.ajustesEnsino;
-      if (inp.observacoesAula != null) document.getElementById('observacoesAula').value = inp.observacoesAula;
+      CAMPOS_INPUT_RESTAURAVEIS.forEach(id => {
+        if (inp[id] == null) return;
+        if (!deveReporCampo(id, preservarCamposEditados)) return;
+        const el = document.getElementById(id);
+        if (el) el.value = inp[id];
+      });
     }
 
     const banner = document.getElementById('bannerProjetoCarregado');
@@ -2459,8 +2497,14 @@ async function carregarProjetoPorPasta(pasta) {
     atualizarBannerRetomar();
 
     if (maxStep > 0) setTimeout(() => goStep(maxStep), 800);
+
+    // Tela e disco voltaram a concordar — menos nos campos que esta carga
+    // deliberadamente não tocou, que seguem divergindo e seguem protegidos.
+    if (!preservarCamposEditados) esquecerCamposEditados();
+    return true;
   } catch (err) {
-    alert('Erro ao carregar projeto: ' + err.message);
+    if (!silencioso) alert('Erro ao carregar projeto: ' + err.message);
+    return false;
   }
 }
 
@@ -2687,6 +2731,70 @@ function pastaProjetoLembrada() {
 }
 
 /**
+ * Ids dos campos da Etapa 1 que `carregarProjetoPorPasta` repõe a partir de
+ * `data.config`.
+ * @type {string[]}
+ */
+const CAMPOS_CONFIG_RESTAURAVEIS = [
+  'nome', 'publico', 'carga', 'duracao', 'objetivos', 'modalidade',
+  'distribuicaoHibrida', 'cargaSincronaPorAula', 'proporcaoTeoricoPratico',
+  'preRequisitos', 'orientacoes', 'pastaProjeto'
+];
+
+/**
+ * Ids dos campos de texto livre das Etapas 2–4 que `carregarProjetoPorPasta`
+ * repõe a partir de `data.inputs`.
+ * @type {string[]}
+ */
+const CAMPOS_INPUT_RESTAURAVEIS = ['topicos', 'limite', 'ajustesEnsino', 'observacoesAula'];
+
+/**
+ * Campos editados desde a última vez em que a tela e o disco concordaram.
+ *
+ * A restauração automática da sessão repõe os campos com o que está em disco.
+ * Sem este registro ela apagaria, em silêncio, o texto que o usuário acabou de
+ * digitar — e é exatamente por isso que a recuperação exigia um clique.
+ * @type {Set<string>}
+ */
+const camposEditados = new Set();
+
+// Um listener só, delegado: os campos já existem no HTML, mas um listener por
+// campo precisaria ser religado se algum passar a ser criado dinamicamente.
+document.addEventListener('input', e => {
+  const id = e.target?.id;
+  if (!id) return;
+  if (CAMPOS_CONFIG_RESTAURAVEIS.includes(id) || CAMPOS_INPUT_RESTAURAVEIS.includes(id)) camposEditados.add(id);
+});
+
+/**
+ * Esquece edições pendentes: estes campos voltaram a valer o que está em disco.
+ * @param {string[]} [ids] - Campos a esquecer. Sem argumento, esquece todos.
+ * @returns {void}
+ * @example
+ * esquecerCamposEditados(CAMPOS_CONFIG_RESTAURAVEIS); // a Etapa 1 acabou de ser salva
+ */
+function esquecerCamposEditados(ids) {
+  if (!ids) { camposEditados.clear(); return; }
+  ids.forEach(id => camposEditados.delete(id));
+}
+
+/**
+ * Um campo deve receber o valor do disco nesta carga?
+ *
+ * Só a restauração automática preserva: a carga manual é troca de projeto, e
+ * manter nela o que foi digitado para o projeto anterior seria pior do que
+ * sobrescrever.
+ * @param {string} id - Id do campo.
+ * @param {boolean} preservarCamposEditados - Se a carga preserva o que o usuário digitou.
+ * @returns {boolean} `true` se o valor do disco deve ser escrito no campo.
+ * @example
+ * if (deveReporCampo('topicos', true)) el.value = inp.topicos;
+ */
+function deveReporCampo(id, preservarCamposEditados) {
+  return !(preservarCamposEditados && camposEditados.has(id));
+}
+
+/**
  * Mostra ou esconde o aviso de sessão sem projeto, com a ação de recarregar
  * quando o navegador sabe de que pasta se trata.
  *
@@ -2701,6 +2809,62 @@ function mostrarAvisoSessao(visivel) {
   if (acao) acao.style.display = visivel && pastaProjetoLembrada() ? '' : 'none';
 }
 
+// Restauração em curso, para que dois detectores simultâneos não carreguem o
+// projeto duas vezes.
+let restauracaoEmCurso = null;
+// Uma falha não se destrava sozinha. `verificarSessao` roda a cada foco e a
+// cada mudança de visibilidade: sem esta trava, uma pasta renomeada viraria uma
+// requisição por alternância de janela, para sempre. O botão do aviso é que
+// destrava — ele é o pedido explícito de nova tentativa.
+let restauracaoFalhou = false;
+
+/**
+ * Diz na tela que a sessão voltou sozinha.
+ *
+ * Restaurar em silêncio seria pior que o clique que isso substitui: o usuário
+ * veria a tela mudar sem motivo aparente e poderia concluir que perdeu
+ * trabalho.
+ * @returns {void}
+ */
+function anunciarSessaoRestaurada() {
+  const banner = document.getElementById('bannerProjetoCarregado');
+  if (!banner) return;
+  banner.style.display = 'block';
+  banner.textContent = '🔄 O servidor havia reiniciado e estava sem o projeto. Ele foi recarregado do disco — '
+    + 'nada foi regerado, nenhuma etapa precisa ser refeita e o que você digitou continua na tela.';
+}
+
+/**
+ * Reage à perda de sessão: reconstrói o projeto sozinho quando dá, e só acende
+ * o aviso quando não dá.
+ *
+ * O aviso vermelho pedia um clique para fazer o que a página já sabia fazer: a
+ * pasta está guardada no navegador, o projeto inteiro está em disco e recarregar
+ * não custa nenhuma chamada paga. O clique só existia porque a recarga
+ * sobrescreve os campos da tela — por isso a restauração automática preserva o
+ * que o usuário digitou.
+ * @returns {Promise<boolean>} `true` se a sessão foi reconstruída.
+ * @example
+ * if (data?.semProjeto) await avisarSessaoPerdida();
+ */
+async function avisarSessaoPerdida() {
+  const pasta = pastaProjetoLembrada();
+  if (!pasta || restauracaoFalhou) { mostrarAvisoSessao(true); return false; }
+  if (restauracaoEmCurso) return restauracaoEmCurso;
+
+  restauracaoEmCurso = (async () => {
+    const ok = await carregarProjetoPorPasta(pasta, { silencioso: true, preservarCamposEditados: true });
+    if (ok) anunciarSessaoRestaurada();
+    else { restauracaoFalhou = true; mostrarAvisoSessao(true); }
+    return ok;
+  })();
+  try {
+    return await restauracaoEmCurso;
+  } finally {
+    restauracaoEmCurso = null;
+  }
+}
+
 /**
  * Reconstrói a sessão a partir da pasta que o navegador guardou, sem refazer
  * nenhuma etapa paga: o projeto inteiro já está em disco.
@@ -2709,6 +2873,9 @@ function mostrarAvisoSessao(visivel) {
 async function recarregarProjetoLembrado() {
   const pasta = pastaProjetoLembrada();
   if (!pasta) return;
+  // O clique é o pedido explícito de nova tentativa: solta a trava que uma
+  // falha anterior deixou.
+  restauracaoFalhou = false;
   await carregarProjetoPorPasta(pasta);
 }
 
@@ -2717,9 +2884,13 @@ async function recarregarProjetoLembrado() {
  * na tela quando não tem.
  *
  * A sessão do servidor vive só em memória: reiniciá-lo a esvazia, mas o cookie
- * sobrevive e a página continua exibindo o formulário preenchido. Sem este aviso,
- * clicar em qualquer etapa gerava um curso inventado pelo modelo — com nome e
- * duração que o usuário nunca digitou — numa pasta genérica da aplicação.
+ * sobrevive e a página continua exibindo o formulário preenchido. Sem esta
+ * verificação, clicar em qualquer etapa gerava um curso inventado pelo modelo —
+ * com nome e duração que o usuário nunca digitou — numa pasta genérica da
+ * aplicação.
+ *
+ * Havendo pasta guardada, a sessão é reconstruída aqui mesmo: o valor devolvido
+ * é a verdade DEPOIS da tentativa, não antes dela.
  * @returns {Promise<boolean>} `true` se há projeto na sessão.
  * @example
  * if (!(await verificarSessao())) return; // o aviso já está na tela
@@ -2731,8 +2902,11 @@ async function verificarSessao() {
     // Só é perda de sessão se a TELA mostra um projeto: numa aba recém-aberta,
     // sem nada preenchido, "não configurado" é o estado normal da Etapa 1.
     const telaComProjeto = !!(document.getElementById('nome')?.value || '').trim();
-    mostrarAvisoSessao(!data.configurado && telaComProjeto);
-    return !!data.configurado;
+    if (data.configurado || !telaComProjeto) {
+      mostrarAvisoSessao(false);
+      return !!data.configurado;
+    }
+    return await avisarSessaoPerdida();
   } catch {
     return true; // falha de rede não é diagnóstico de sessão
   }
