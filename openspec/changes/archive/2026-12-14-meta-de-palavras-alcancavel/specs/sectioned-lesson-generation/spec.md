@@ -62,6 +62,8 @@ pela prosa que os artefatos consumiram.
   artefatos consomem
 - **AND** o sistema avisa uma vez que limitou o teto configurado na medição
 
+## ADDED Requirements
+
 ### Requirement: Peso da consolidação não paga pelos artefatos
 A meta da síntese e do quadro sinótico SHALL ser derivada da capacidade de prosa de uma chamada **sem** reserva de artefato, e não da meta já descontada da seção de objetivo. Essas seções não carregam artefato de exemplo: fazer o desconto alcançá-las encurta texto que o modelo escreveria.
 
@@ -74,8 +76,6 @@ Medido em 11/12/2026: com o peso aplicado sobre a meta do objetivo, as duas seç
 #### Scenario: A consolidação continua pedindo menos que o objetivo
 - **WHEN** as metas de uma aula são calculadas sobre a mesma base
 - **THEN** a meta da síntese e do quadro sinótico é menor que a da seção de objetivo
-
-## ADDED Requirements
 
 ### Requirement: Meta inalcançável é denunciada, não perseguida em silêncio
 O sistema SHALL avisar, na tela e no log, quando a maioria das seções de uma aula voltar curta, indicando que a meta configurada está acima do que o modelo entrega e nomeando o parâmetro que a controla. O aviso SHALL sair uma vez por geração, não uma vez por aula.

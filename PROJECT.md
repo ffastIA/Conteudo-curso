@@ -107,17 +107,22 @@ lista de rotas do README divergirem do código.
 
 ### 2.2 Changes OpenSpec ativas
 
-As propostas antigas estão arquivadas em `openspec/changes/archive/`. As
-changes do plano de correção de 2026-10 já implementadas, ainda não
-arquivadas, são: `verificacao-pesquisa-e-prazos`, `pesquisa-web-real`,
-`observabilidade-langfuse`, `conteudo-completo-por-secoes`,
-`conteudo-fundamentado-em-pesquisa`, `avaliacao-conteudo-integral`,
-`geracao-retomavel`, `endurecer-fronteira-local`, `custo-e-logs`,
-`docx-markdown-completo` e `docs-sincronizadas`; `base-de-testes-realista`
-é a última pendente do plano. O estado atual do sistema está descrito pelas
+**Nenhuma.** Em 14/12/2026 as oito changes que ainda estavam ativas foram
+sincronizadas e arquivadas; todas as propostas vivem em
+`openspec/changes/archive/`. O estado atual do sistema está descrito pelas
 capabilities em `openspec/specs/` (validadas via `openspec validate --all`),
 que são a fonte de verdade — prefira consultá-las a este arquivo para o
 detalhe de um requisito específico.
+
+Oito tarefas de **verificação em tela** foram arquivadas em aberto, porque
+dependem de gerar curso de verdade e nenhuma delas bloqueia código: a
+reconexão do SSE sob queda de rede, a restauração da sessão após reiniciar o
+servidor, as mensagens da Etapa 2.5 sem catálogo, as estimativas das Etapas 2
+e 2.5 contra o gasto real, o catálogo regerado sob a nova hierarquia de
+objetivos, a prévia de aula com os fechamentos no lugar, a taxa de expansão da
+Etapa 5 após a recalibração da meta e o anúncio das aulas refeitas por mudança
+de dimensionamento. Cada uma segue marcada no `tasks.md` da sua change
+arquivada; quem rodar o próximo curso pode fechá-las na origem.
 
 ---
 

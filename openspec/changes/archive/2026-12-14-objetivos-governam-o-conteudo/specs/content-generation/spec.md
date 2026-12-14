@@ -1,6 +1,6 @@
 # Spec Delta
 
-## MODIFIED Requirements
+## ADDED Requirements
 
 ### Requirement: Nível do curso como fator de peso alto
 As skills geradoras SHALL declarar no `system` que o nível configurado do curso
