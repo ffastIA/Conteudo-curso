@@ -39,6 +39,12 @@ improve/
 *.docx
 scripts/revisao_anotada_teste.docx
 
+# Exceção: a documentação de operação é escrita à mão, não gerada. A regra
+# `*.docx` acima existe para o que o sistema PRODUZ (ementa, planos, aulas, que
+# são dado de curso e não entram num repositório público); um .docx que
+# descreve o próprio sistema é documentação, e fica versionado.
+!Manual Operação/*.docx
+
 # OS
 .DS_Store
 Thumbs.db
