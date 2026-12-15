@@ -41,9 +41,19 @@ se nenhum tema estiver selecionado — o humano decide o escopo antes que qualqu
 plano seja gerado. Como as quatro rotas SSE da curadoria e da Etapa 3, essa
 recusa chega como evento `error` em resposta 200 (contrato `sse-error-contract`:
 `EventSource` não lê corpo de resposta não-200, e um 4xx vira "erro de conexão"
-na tela); a do tema duplicado leva `status: 409` no evento. Ver as capabilities
-`curadoria-temas`, `curadoria-extracao`, `curadoria-ui` e
-`curadoria-pesquisa-objetivos`.
+na tela); a do tema duplicado leva `status: 409` no evento, e a tela realça a
+linha do tema que já está no catálogo. Ver as capabilities `curadoria-temas`,
+`curadoria-ui` e `curadoria-pesquisa-objetivos` (a antiga `curadoria-extracao`
+foi aposentada em 15/12/2026: os três requisitos dela duplicavam
+`curadoria-temas`).
+
+O gate tem um segundo tempo, na saída: gerado o plano de ensino, a Etapa 3 confere
+mecanicamente se cada tema aprovado foi nomeado no texto, pelo nome ou por um
+sinônimo. Faltando tema, refaz o plano **uma** vez com os ausentes nomeados no
+prompt; faltando ainda, entrega com aviso na tela e no log nomeando quem ficou de
+fora. Marcar o tema na curadoria e vê-lo sumir do curso em silêncio era possível
+até 15/12/2026 — e o plano de ensino é a referência das Etapas 4 e 5, então o tema
+sumia do plano de aula e do conteúdo junto.
 
 **O que se ensina vem dos objetivos; a metodologia governa a forma.** Essa
 hierarquia atravessa as Etapas 2 e 2.5:
