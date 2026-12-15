@@ -108,21 +108,32 @@ lista de rotas do README divergirem do código.
 ### 2.2 Changes OpenSpec ativas
 
 **Nenhuma.** Em 14/12/2026 as oito changes que ainda estavam ativas foram
-sincronizadas e arquivadas; todas as propostas vivem em
-`openspec/changes/archive/`. O estado atual do sistema está descrito pelas
-capabilities em `openspec/specs/` (validadas via `openspec validate --all`),
-que são a fonte de verdade — prefira consultá-las a este arquivo para o
-detalhe de um requisito específico.
+sincronizadas e arquivadas; em 15/12/2026, mais seis fecharam as contradições
+entre capabilities. Todas as propostas vivem em `openspec/changes/archive/`. O
+estado atual do sistema está descrito pelas capabilities em `openspec/specs/`
+(validadas via `openspec validate --all`), que são a fonte de verdade — prefira
+consultá-las a este arquivo para o detalhe de um requisito específico.
 
-Oito tarefas de **verificação em tela** foram arquivadas em aberto, porque
+As seis de 15/12 saíram de uma auditoria das 17 contradições listadas no manual
+de regras de negócio. Todas as 17 eram reais; nenhuma era falso positivo. Quatro
+mexeram em código — a curadoria aposentou a capability `curadoria-extracao`
+(60 → 59 capabilities), o tema duplicado passou a ser realçado na tabela, o plano
+de ensino passou a conferir a cobertura dos temas aprovados e o último corte por
+caracteres saiu da avaliação. Duas foram só de spec: `alinhar-specs-ao-codigo`
+corrigiu dez capabilities que descreviam parâmetros, mensagens e fluxos
+inexistentes, e `pasta-de-projeto-validada-nas-specs` descreveu por inteiro a
+validação da pasta de projeto.
+
+Nove tarefas de **verificação em tela** foram arquivadas em aberto, porque
 dependem de gerar curso de verdade e nenhuma delas bloqueia código: a
 reconexão do SSE sob queda de rede, a restauração da sessão após reiniciar o
 servidor, as mensagens da Etapa 2.5 sem catálogo, as estimativas das Etapas 2
 e 2.5 contra o gasto real, o catálogo regerado sob a nova hierarquia de
 objetivos, a prévia de aula com os fechamentos no lugar, a taxa de expansão da
-Etapa 5 após a recalibração da meta e o anúncio das aulas refeitas por mudança
-de dimensionamento. Cada uma segue marcada no `tasks.md` da sua change
-arquivada; quem rodar o próximo curso pode fechá-las na origem.
+Etapa 5 após a recalibração da meta, o anúncio das aulas refeitas por mudança
+de dimensionamento e a segunda tentativa do plano de ensino por tema não
+coberto. Cada uma segue marcada no `tasks.md` da sua change arquivada; quem
+rodar o próximo curso pode fechá-las na origem.
 
 ---
 
