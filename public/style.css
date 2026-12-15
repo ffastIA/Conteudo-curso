@@ -148,6 +148,21 @@ textarea { resize: vertical; min-height: 80px; }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* ── Realce da linha de um tema já existente no catálogo ──
+   Pedir um tema duplicado recusa a busca e aponta a linha que já o tem: sem o
+   realce, "já existe" deixava o usuário procurando numa tabela de dezenas de
+   linhas o tema que ele acabou de pedir. A duração mora aqui, e não no JS, para
+   que a aparência fique fora do script — a CSP do projeto já barra estilo e
+   handler inline. */
+.tema-realcado {
+  animation: realce-tema 2.4s ease-out;
+}
+@keyframes realce-tema {
+  0%   { background: #ffe9a8; }
+  70%  { background: #fff6d8; }
+  100% { background: transparent; }
+}
+
 /* ── Sites list ── */
 .sites-list {
   display: flex;

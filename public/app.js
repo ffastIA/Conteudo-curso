@@ -1280,6 +1280,39 @@ function avisarSePlanoDeEnsinoEnvelheceu(agora) {
     'vai ignorar a mudança.';
 }
 
+/** Quanto tempo a linha de um tema fica realçada (casa com `.tema-realcado`). */
+const REALCE_TEMA_MS = 2400;
+
+/**
+ * Rola até a linha de um tema do catálogo e a realça por alguns segundos.
+ *
+ * Existe para a recusa por tema duplicado: o servidor devolve o tema inteiro no
+ * evento `error` com `status: 409`, mas a tela só dizia "já existe" — e achar,
+ * numa tabela de dezenas de linhas, o tema que se acabou de pedir ficava com o
+ * usuário. O `id` para achá-la sempre chegou no evento; faltava usá-lo.
+ *
+ * A linha pode não existir (tela desatualizada em relação ao catálogo em disco):
+ * nesse caso não faz nada, porque perder o realce é melhor que trocar a mensagem
+ * útil por um erro de script.
+ * @param {?string} id - `id` do tema no catálogo, como vem em `msg.tema.id`.
+ * @returns {boolean} `true` se a linha foi encontrada e realçada.
+ * @example
+ * realcarTema('t07'); // rola até a linha do tema t07 e a destaca
+ */
+function realcarTema(id) {
+  if (!id) return false;
+  const tr = document.querySelector(`#tbodyCatalogo tr[data-id="${CSS.escape(id)}"]`);
+  if (!tr) return false;
+  tr.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  tr.classList.remove('tema-realcado');
+  // Reinicia a animação: sem o reflow, pedir dois duplicados seguidos não a
+  // dispara de novo na mesma linha.
+  void tr.offsetWidth;
+  tr.classList.add('tema-realcado');
+  setTimeout(() => tr.classList.remove('tema-realcado'), REALCE_TEMA_MS);
+  return true;
+}
+
 /**
  * task 10.8 — adicionar tema complementar via pesquisa SSE
  * @returns {Promise<void>}
@@ -1339,6 +1372,7 @@ async function adicionarTemaComplementar() {
       if (msg.status === 409) {
         statusEl.textContent = '⚠️ Tema já existe no catálogo.';
         finishLog(logPanel, 'Tema duplicado — já consta no catálogo.');
+        realcarTema(msg.tema?.id);
       } else {
         errLog(logPanel, msg.message);
       }
