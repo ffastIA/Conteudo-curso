@@ -860,19 +860,6 @@ const planLessonsSkill = ({ nome, carga, duracao, nivel, publico, planoEnsino, n
 });
 
 
-// Trunca o conteúdo da aula usado como fonte — mesmo limite de 1.500 chars já
-// usado em truncate() (server.js) para as demais skills que citam texto extenso.
-/**
- * Encurta um texto para exibição em prompt de contexto auxiliar.
- * @param {string} texto
- * @param {number} [max=1500] - Máximo de caracteres.
- * @returns {string}
- */
-function truncateAula(texto, max = 1500) {
-  if (!texto) return '';
-  return texto.length > max ? texto.slice(0, max) + '...' : texto;
-}
-
 /**
  * Etapa 4 — plano detalhado de uma aula: sequência didática e tempos.
  * @param {Object} dados - Dados do curso, `aula` (`LessonMeta`), `index`, `total`, `ementa`,

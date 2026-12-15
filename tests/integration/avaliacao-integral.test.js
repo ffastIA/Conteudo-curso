@@ -136,6 +136,18 @@ describe('regra geral: sem truncamento em avaliação (teste estático)', () => 
   test('a função de corte por caracteres não existe mais no servidor', () => {
     expect(fonte).not.toMatch(/function truncate\s*\(/);
   });
+
+  // A varredura acima lia só o server.js, e as rotas de avaliação vivem lá. Mas
+  // o PROMPT é montado nas skills, e foi exatamente lá que `truncateAula`
+  // sobreviveu por meses ao requisito revogado que a justificava — morta, com o
+  // limite de 1.500 já embutido, pronta para quem precisasse cortar texto.
+  test('nenhuma função de corte de aula por caracteres existe no server.js nem no skills.js', () => {
+    const skills = fs.readFileSync(path.join(__dirname, '..', '..', 'skills.js'), 'utf-8');
+    for (const [nome, src] of [['server.js', fonte], ['skills.js', skills]]) {
+      expect([nome, /function truncate\w*\s*\(/.test(src)]).toEqual([nome, false]);
+      expect([nome, /const truncate\w*\s*=/.test(src)]).toEqual([nome, false]);
+    }
+  });
 });
 
 describe('revisão de qualidade lê a aula inteira', () => {
