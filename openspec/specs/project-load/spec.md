@@ -5,7 +5,14 @@ inteira a partir do `projeto.json` e dos arquivos `.txt` em disco, sem
 nenhuma chamada à OpenAI.
 ## Requirements
 ### Requirement: Carregar projeto existente na sessão
-O sistema SHALL reconstruir a sessão completa a partir do `projeto.json` e dos arquivos `.txt` encontrados na pasta informada pelo cliente, sem realizar nenhuma chamada à OpenAI. O sistema SHALL receber o caminho absoluto da pasta do projeto diretamente na requisição (não um `slug` resolvido indiretamente), SHALL definir `sess.config.pastaProjeto` como esse caminho incondicionalmente (mesmo que o `projeto.json` da pasta contenha um valor diferente ou vazio), e SHALL retornar, além dos campos já existentes, a lista de arquivos reais encontrados na pasta (escaneados diretamente do disco).
+O sistema SHALL reconstruir a sessão completa a partir do `projeto.json` e dos
+arquivos `.txt` encontrados na pasta informada pelo cliente, sem realizar nenhuma
+chamada à OpenAI.
+
+A pasta SHALL passar pela validação de `local-network-boundary` antes de qualquer
+leitura. O carregamento **só pelos `.txt`**, sem `projeto.json`, SHALL ser
+entendido como o caminho dos projetos que moram em `saídas/`: fora de `saídas/`,
+uma pasta com conteúdo e sem `projeto.json` é recusada antes de chegar lá. O sistema SHALL receber o caminho absoluto da pasta do projeto diretamente na requisição (não um `slug` resolvido indiretamente), SHALL definir `sess.config.pastaProjeto` como esse caminho incondicionalmente (mesmo que o `projeto.json` da pasta contenha um valor diferente ou vazio), e SHALL retornar, além dos campos já existentes, a lista de arquivos reais encontrados na pasta (escaneados diretamente do disco).
 
 #### Scenario: Projeto válido com projeto.json completo
 - **WHEN** o cliente faz `POST /api/carregar-projeto` com `{ pasta: "C:/MeusCursos/Python" }` e essa pasta contém `scr/projeto.json`
@@ -13,9 +20,14 @@ O sistema SHALL reconstruir a sessão completa a partir do `projeto.json` e dos 
 - **THEN** `sess.config.pastaProjeto` é definido como `"C:/MeusCursos/Python"`, independentemente do que estava gravado em `projeto.json.config.pastaProjeto`
 - **THEN** a resposta inclui `{ ok: true, etapasCarregadas: string[], camposFaltantes: string[], arquivos: [...] }`, onde `arquivos` reflete o escaneamento real da pasta (não o campo `stages` do `projeto.json`)
 
-#### Scenario: Projeto sem projeto.json (legado)
-- **WHEN** o cliente faz `POST /api/carregar-projeto` com `{ pasta }` apontando para uma pasta existente mas sem `scr/projeto.json`
+#### Scenario: Projeto sem projeto.json (legado, dentro de saídas/)
+- **WHEN** o cliente faz `POST /api/carregar-projeto` com `{ pasta }` apontando para uma pasta **dentro de `saídas/`** que tem `.txt` mas não tem `scr/projeto.json`
 - **THEN** o sistema carrega apenas os campos textuais disponíveis nos `.txt` encontrados, retorna `camposFaltantes: ["bncc", "metodologia", "aulas"]`, define `sess.config.pastaProjeto = pasta`, e o frontend alerta o usuário para reinserir os campos faltantes
+
+#### Scenario: Pasta com .txt e sem projeto.json fora de saídas/
+- **WHEN** a pasta tem conteúdo, não tem `scr/projeto.json` nem `.bak` de corrompido, e está fora de `saídas/`
+- **THEN** a requisição é recusada com 400 pela validação de pasta, sem carregar nada
+- **THEN** o fluxo legado não é alcançado: ele existe para os projetos que moram em `saídas/`
 
 #### Scenario: Pasta inexistente
 - **WHEN** o cliente faz `POST /api/carregar-projeto` com `{ pasta }` que não existe no disco
@@ -24,8 +36,6 @@ O sistema SHALL reconstruir a sessão completa a partir do `projeto.json` e dos 
 #### Scenario: Pasta não informada
 - **WHEN** o cliente faz `POST /api/carregar-projeto` sem o campo `pasta` (ou vazio)
 - **THEN** o sistema retorna status 400 com uma mensagem de erro indicando que a pasta é obrigatória
-
----
 
 ### Requirement: Salvar projeto automaticamente a cada etapa
 O sistema SHALL gravar `{courseRootDir}/scr/projeto.json` ao final de cada etapa concluída, serializando os campos estruturados da sessão: `config`, `bncc`, `metodologia`, `aulas`, e um mapa `stages` com metadados de origem de cada artefato.
@@ -84,4 +94,3 @@ O sistema SHALL gravar `scr/projeto.json` de forma atômica: o conteúdo SHALL s
 #### Scenario: Falha na gravação
 - **WHEN** a escrita ou o `rename` falha
 - **THEN** o `projeto.json` anterior permanece intacto, o temporário é removido e o erro é registrado no log
-

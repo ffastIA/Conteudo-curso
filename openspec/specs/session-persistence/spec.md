@@ -71,8 +71,8 @@ Na carga, o sistema SHALL executar `migrarSeNecessario(slug)` que detecta estrut
 - **WHEN** `POST /api/carregar-projeto` é chamado para um projeto com arquivos na raiz plana (sem `/scr`)
 - **THEN** o sistema move `.txt` e `projeto.json` para `saídas/{slug}/scr/` e carrega normalmente sem perda de dados
 
-#### Scenario: Etapas concluídas sem projeto.json (muito legado)
-- **WHEN** o usuário tenta carregar um projeto cujo diretório tem `.txt` mas não tem `projeto.json`
+#### Scenario: Etapas concluídas sem projeto.json (muito legado, em saídas/)
+- **WHEN** o usuário tenta carregar um projeto **dentro de `saídas/`** cujo diretório tem `.txt` mas não tem `projeto.json`
 - **THEN** o sistema carrega os campos textuais disponíveis, sinaliza `camposFaltantes: ["bncc", "metodologia", "aulas"]` e o usuário pode reinserir esses campos nas etapas correspondentes sem precisar regenerar os textos
 
 #### Scenario: projeto.json corrompido
@@ -94,8 +94,6 @@ Na carga, o sistema SHALL executar `migrarSeNecessario(slug)` que detecta estrut
 - **THEN** o erro de parse é capturado em `try/catch`
 - **THEN** `sess.catalogoTemas` é definido como `null`
 - **THEN** o carregamento do projeto prossegue com os demais campos
-
----
 
 ### Requirement: Campos editáveis restaurados no frontend ao carregar projeto
 Ao carregar um projeto existente, o frontend SHALL preencher automaticamente todos os campos editáveis de cada etapa com os valores presentes em `data.config` e `data.inputs` retornados pelo servidor.
@@ -152,7 +150,24 @@ Respostas JSON que dependem de um projeto na sessão SHALL sinalizar `semProjeto
 
 O aviso SHALL permanecer visível enquanto estiver aceso, qualquer que seja a rolagem da página: acender fora da área visível não é avisar. Em 09/12/2026 o aviso acendeu, com a ação de recuperação pronta, a uma página inteira de distância de onde o usuário lia o erro.
 
-Havendo pasta de projeto conhecida pelo navegador, a interface SHALL oferecer recarregar o projeto em uma ação, reconstruindo a sessão a partir do disco sem refazer nenhuma etapa paga. A pasta SHALL ser guardada apenas no navegador do usuário; o servidor SHALL NOT gravar um ponteiro para o último projeto aberto.
+Havendo pasta de projeto conhecida pelo navegador, a interface SHALL oferecer
+recarregar o projeto em uma ação, reconstruindo a sessão a partir do disco sem
+refazer nenhuma etapa paga.
+
+A pasta usada para **reabrir** um projeto SHALL ser guardada apenas no navegador
+do usuário (`localStorage`), e o servidor SHALL NOT gravar nenhum ponteiro que
+sirva para reabrir projeto. A razão é de privacidade e de controle: caminho
+pessoal em arquivo de servidor, e sessões reatadas que o usuário talvez não
+quisesse reatar. Guardado no navegador, o caminho fica na máquina de quem o
+digitou e some com a limpeza dele.
+
+Isso SHALL NOT ser lido como proibição de o servidor gravar qualquer caminho. O
+seletor nativo grava `.ultima-pasta.json` com a última pasta escolhida no diálogo,
+para abrir ali da próxima vez (ver `native-folder-picker`). Esse arquivo é conforto
+de interface: não reata sessão, não é consultado para carregar projeto, e está no
+`.gitignore`. A distinção SHALL ser pelo **uso** — reabrir projeto contra abrir
+diálogo —, não pela negação de que o servidor grave caminho algum, que seria falsa:
+o caminho em `.ultima-pasta.json` geralmente é o da pasta do projeto.
 
 #### Scenario: Lista de aulas pedida em sessão sem projeto
 - WHEN o cliente pede a lista de aulas
@@ -185,10 +200,15 @@ Havendo pasta de projeto conhecida pelo navegador, a interface SHALL oferecer re
 - AND NÃO oferece a ação de um clique
 - AND nenhuma reconstrução é tentada
 
-#### Scenario: A pasta do projeto não é gravada pelo servidor
+#### Scenario: O servidor não guarda por onde reabrir um projeto
 - WHEN um projeto é configurado ou carregado
-- THEN a pasta fica guardada no navegador do usuário
-- AND o servidor NÃO grava nenhum arquivo apontando para o último projeto aberto
+- THEN a pasta de onde reabri-lo fica guardada no navegador do usuário
+- AND o servidor não grava nenhum arquivo que seja consultado para reabrir projeto
+
+#### Scenario: A pasta inicial do diálogo é outra coisa
+- WHEN o usuário escolhe uma pasta no seletor nativo
+- THEN o servidor grava essa pasta em `.ultima-pasta.json` para abrir o diálogo ali na próxima vez
+- AND esse arquivo não é consultado na recuperação de sessão nem no carregamento de projeto
 
 #### Scenario: Sessão perdida com pasta guardada volta sozinha
 - WHEN a perda de sessão é detectada

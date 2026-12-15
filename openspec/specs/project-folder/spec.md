@@ -17,6 +17,10 @@ courseScrDir(sess)  = courseRootDir(sess) + /scr/
 
 O fallback para `saídas/{slug}/` permanece implementado em `courseRootDir` por compatibilidade com sessões de projetos legados (carregados sem `pastaProjeto` definida, ex.: pelo fluxo "legado" de `POST /api/carregar-projeto`), mas SHALL NOT ser alcançável para qualquer projeto criado/configurado a partir da introdução dessa obrigatoriedade, já que `POST /api/config` passa a rejeitar `pastaProjeto` vazia.
 
+O fluxo "legado" citado acima SHALL ser entendido como o dos projetos que moram
+em `saídas/` — a validação de pasta de `local-network-boundary` aceita pasta com
+conteúdo e sem `projeto.json` apenas ali.
+
 Ambos os diretórios são criados automaticamente via `mkdirSync` na primeira gravação.
 
 #### Scenario: Projeto com pastaProjeto configurado — docx vai para a raiz
@@ -37,11 +41,9 @@ Ambos os diretórios são criados automaticamente via `mkdirSync` na primeira gr
 - **THEN** nenhuma alteração é feita em `sess.config`
 
 #### Scenario: Projeto legado carregado sem pastaProjeto ainda funciona
-- **WHEN** um projeto legado (criado antes da obrigatoriedade, sem `pastaProjeto` gravada) é carregado via `POST /api/carregar-projeto` no fluxo "legado" (sem `scr/projeto.json`)
+- **WHEN** um projeto legado (criado antes da obrigatoriedade, sem `pastaProjeto` gravada) é carregado via `POST /api/carregar-projeto` no fluxo "legado" — pasta dentro de `saídas/`, sem `scr/projeto.json`
 - **THEN** o sistema continua funcionando com o fallback `saídas/{slug}/`, sem quebrar o carregamento
 - **THEN** a pasta que o usuário selecionou para carregar esse projeto passa a ser usada como `pastaProjeto` dali em diante (ver capability `project-load`), corrigindo o projeto para o padrão obrigatório assim que reaberto
-
----
 
 ### Requirement: Persistência imediata de pastaProjeto em POST /api/config
 `POST /api/config` SHALL persistir imediatamente `projeto.json` (via `saveProject`) sempre que o valor de `pastaProjeto` recebido na requisição for diferente do valor previamente salvo em `sess.config`, independentemente de outros campos pedagógicos terem mudado ou de a ementa ser regenerada nesta mesma requisição.
