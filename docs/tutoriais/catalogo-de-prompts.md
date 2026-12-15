@@ -386,7 +386,7 @@ Tópicos por consulta:
 
 ### Prompt `planoEnsinoSkill`
 
-**Aplica-se a:** Etapa 3 — plano de ensino com módulos, metodologia, avaliação e bibliografia, usando a pesquisa web e os temas aprovados na curadoria.
+**Aplica-se a:** Etapa 3 — plano de ensino com módulos, metodologia, avaliação e bibliografia, usando a pesquisa web e os temas aprovados na curadoria. `temasFaltantes` existe para a segunda e última tentativa: quando a conferência mecânica de cobertura não encontra um tema aprovado no plano gerado, repetir o mesmo pedido tenderia a repetir a mesma omissão. Nomear o que faltou dá ao modelo a informação que ele não tinha.
 
 **Usado em:** `GET /api/plano-ensino`
 
@@ -425,6 +425,12 @@ Os seguintes temas foram validados pela curadoria e DEVEM aparecer em ao menos u
 - {{temas_selecionados[0].tema}} (tb.: {{temas_selecionados[0].sinonimos}}) [{{temas_selecionados[0].nivel}}]
 
 Cada tema aprovado deve aparecer em ao menos um módulo do plano de ensino. Tema aprovado que a ementa não nomeie entra no plano do mesmo modo: o conteúdo do curso vem dos objetivos e dos temas aprovados, e a coerência com a ementa nunca é motivo para excluir um deles.
+
+## Temas que a tentativa anterior não cobriu
+A versão anterior deste plano não nomeou os temas abaixo em módulo nenhum. Cada um DEVE aparecer explicitamente, pelo nome, no conteúdo programático:
+- {{temasFaltantes[0].tema}}
+
+Não remova nenhum tema que já estava coberto para abrir espaço: o plano precisa cobrir todos, não trocar uns pelos outros.
 
 {{pesquisaBloco}}
 

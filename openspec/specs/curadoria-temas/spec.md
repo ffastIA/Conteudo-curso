@@ -141,9 +141,10 @@ O sistema SHALL apresentar a UI de curadoria (step25) após a consolidação, pa
 
 #### Scenario: Plano cobre todos os temas aprovados
 - **WHEN** o plano de ensino é gerado a partir do catálogo
-- **THEN** cada módulo lista os `ids` dos temas que cobre
-- **THEN** todo tema com `selecionado: true` aparece em ao menos um módulo
-- **THEN** tema aprovado sem módulo dispara nova tentativa com o erro no prompt
+- **THEN** todo tema com `selecionado: true` é nomeado no plano, pelo nome ou por um sinônimo
+- **THEN** a conferência é mecânica, sobre o texto do plano, e não depende de `id` por módulo
+- **THEN** tema aprovado que falte dispara **uma** nova tentativa com esse tema nomeado no prompt (ver `plano-ensino-estruturado`)
+- **THEN** faltando ainda, o plano é entregue com aviso nomeando os temas
 
 #### Scenario: Rastreabilidade tema → módulo → aula
 - **WHEN** o plano e o conteúdo são gerados

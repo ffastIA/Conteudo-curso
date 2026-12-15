@@ -3821,10 +3821,66 @@ app.get('/api/plano-ensino', async (req, res) => {
     }
     if (client.disconnected) return;
 
-    sess.planoEnsino = fullText;
-    await persistStage(sess, 'plano_de_ensino', 'Plano de Ensino', fullText);
+    // Cobertura dos temas aprovados: uma conferência mecânica e, no máximo, uma
+    // nova tentativa. Duas specs discordavam aqui — uma mandava refazer, a outra
+    // só avisar — e o código não fazia nenhum dos dois. Tema aprovado é decisão
+    // do usuário: só sai do curso se ele tirar.
+    //
+    // A nova tentativa NÃO é streaming de propósito: o cliente já recebeu o texto
+    // da primeira passada token a token, e o evento `done` é quem fixa o texto
+    // final. Streamar a segunda emendaria um plano no outro na tela.
+    let planoFinal = fullText;
+    const faltantes = temasNaoCobertos(planoFinal, temas_selecionados);
+    if (faltantes.length) {
+      const nomes = nomesDosTemas(faltantes);
+      logger.warn(`[plano-ensino] ${faltantes.length} tema(s) aprovado(s) fora do plano: ${nomes} — refazendo uma vez`);
+      send(res, { type: 'warning', text:
+        `O plano não cobriu ${faltantes.length} tema(s) aprovado(s) na curadoria: ${nomes}. ` +
+        `Refazendo uma vez, nomeando o que faltou.` });
+
+      const skillRecobrir = skills.planoEnsinoSkill({
+        nome, publico, carga, duracao, nivel, objetivos, modalidade, ementa, pesquisa, ajustes,
+        preRequisitos: sess.config.preRequisitos, pesquisaBloco: blocoPesquisaGeral(sess),
+        metodologia: getMetodologia(sess), bnccContext: buildPedagogicalContext(sess),
+        proporcaoTeoricoPratico: sess.config.proporcaoTeoricoPratico,
+        numAulas: numAulasEnsino,
+        temas_selecionados,
+        temasFaltantes: faltantes
+      });
+      const recobrir = await chamarOpenAI('chat', {
+        model: skillRecobrir.model,
+        messages: [
+          { role: 'system', content: skillRecobrir.system },
+          { role: 'user', content: skillRecobrir.user }
+        ]
+      }, { signal: client.signal }, { nome: 'plano-ensino.recobrir' });
+      addUsage(recobrir.usage, sess);
+      if (client.disconnected) return;
+
+      const textoRecobrir = (recobrir.choices[0]?.message?.content || '').trim();
+      // A segunda versão só entra se cobrir pelo menos tanto quanto a primeira:
+      // um plano que cobre menos temas não é melhor por ser mais novo.
+      if (textoRecobrir && temasNaoCobertos(textoRecobrir, temas_selecionados).length <= faltantes.length) {
+        planoFinal = textoRecobrir;
+      }
+
+      const aindaFaltam = temasNaoCobertos(planoFinal, temas_selecionados);
+      if (aindaFaltam.length) {
+        const nomesAinda = nomesDosTemas(aindaFaltam);
+        logger.warn(`[plano-ensino] após a nova tentativa, seguem fora do plano: ${nomesAinda}`);
+        send(res, { type: 'warning', text:
+          `Mesmo na segunda tentativa o plano não cobriu: ${nomesAinda}. ` +
+          `O plano foi entregue assim — reveja esses temas na Curadoria (Etapa 2.5) ou ` +
+          `peça o ajuste no campo de ajustes antes de seguir para a Etapa 4.` });
+      } else {
+        send(res, { type: 'progress', message: 'Todos os temas aprovados estão no plano.' });
+      }
+    }
+
+    sess.planoEnsino = planoFinal;
+    await persistStage(sess, 'plano_de_ensino', 'Plano de Ensino', planoFinal);
     send(res, { type: 'progress', message: 'Concluído' });
-    send(res, { type: 'done', fullText });
+    send(res, { type: 'done', fullText: planoFinal });
   } catch (err) {
     if (client.disconnected) {
       logger.warn('[sse] cliente desconectou durante a geração do plano de ensino — interrompendo /api/plano-ensino');
@@ -3836,6 +3892,74 @@ app.get('/api/plano-ensino', async (req, res) => {
     res.end();
   }
 });
+
+/**
+ * Texto normalizado para a conferência de cobertura: sem acento, minúsculas.
+ * @param {*} v - Valor qualquer; não-string vira string vazia.
+ * @returns {string}
+ */
+function semAcentoMinusculo(v) {
+  return String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+/**
+ * Um termo aparece no texto como palavra, não como pedaço de outra palavra.
+ *
+ * O casamento é delimitado de propósito: sem a borda, o tema "JS" se daria por
+ * coberto dentro de "JSON" e "IA" dentro de "DIAGRAMA". A borda é qualquer
+ * caractere não alfanumérico, então o hífen separa — "CSS-in-JS" conta como
+ * menção a "CSS", e deve contar mesmo: quem escreveu aquilo nomeou o tema.
+ * Termo de uma letra só é ignorado: não há como distingui-lo de ruído no texto
+ * corrido de um plano.
+ * @param {string} textoNorm - Texto já passado por {@link semAcentoMinusculo}.
+ * @param {string} termo - Nome ou sinônimo do tema, ainda sem normalizar.
+ * @returns {boolean}
+ */
+function termoAparece(textoNorm, termo) {
+  const t = semAcentoMinusculo(termo).trim();
+  if (t.length < 2) return false;
+  const esc = t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+  return new RegExp(`(^|[^a-z0-9])${esc}([^a-z0-9]|$)`).test(textoNorm);
+}
+
+/**
+ * Temas aprovados na curadoria que o plano de ensino gerado não nomeia.
+ *
+ * A conferência é por **nome e sinônimos**, não por id: o plano de ensino é texto
+ * corrido e o prompt passa os temas pelo nome — não existe mapa módulo→tema para
+ * conferir. A spec chegou a prometer que "cada módulo lista os `ids` dos temas que
+ * cobre", o que nunca foi implementado; conferir o que existe é o que dá para
+ * fazer sem mudar o formato do documento entregue.
+ *
+ * Limite declarado: isto prova que o nome do tema aparece no plano, não que o
+ * plano o ensine. É a mesma garantia que a verificação de completude dá para uma
+ * seção de aula — mecânica, barata e capaz de pegar a omissão inteira.
+ * @param {string} textoPlano - Plano de ensino gerado.
+ * @param {Array<Object>} temas - Temas com `selecionado: true` do catálogo.
+ * @returns {Array<Object>} Os temas não encontrados, na ordem do catálogo.
+ * @example
+ * temasNaoCobertos('## Módulo 1\nFlexbox e Grid', [{ tema: 'Flexbox' }, { tema: 'Sass' }]);
+ * // [{ tema: 'Sass' }]
+ */
+function temasNaoCobertos(textoPlano, temas) {
+  const textoNorm = semAcentoMinusculo(textoPlano);
+  if (!textoNorm) return Array.isArray(temas) ? [...temas] : [];
+  return (temas || []).filter(t => {
+    const termos = [t?.tema, ...(t?.sinonimos || [])].filter(Boolean);
+    return !termos.some(termo => termoAparece(textoNorm, termo));
+  });
+}
+
+/**
+ * Nomes dos temas, em lista legível para mensagem de tela e de log.
+ * @param {Array<Object>} temas - Temas do catálogo; de cada um é usado `tema`.
+ * @returns {string} Nomes separados por vírgula, ou string vazia sem temas.
+ * @example
+ * nomesDosTemas([{ tema: 'Flexbox' }, { tema: 'Grid' }]); // 'Flexbox, Grid'
+ */
+function nomesDosTemas(temas) {
+  return (temas || []).map(t => t?.tema || String(t)).join(', ');
+}
 
 // ── GET /api/plano-aula (SSE) ───────────────────────────────────────────────
 // Retomável (change geracao-retomavel): grava plano_aulaNN.txt assim que cada
@@ -7870,6 +7994,7 @@ module.exports.hostDeBind = hostDeBind;
 module.exports.buildDocx = buildDocx;
 module.exports.limparSessoesInativas = limparSessoesInativas;
 module.exports.validarPastaProjeto = validarPastaProjeto;
+module.exports.temasNaoCobertos = temasNaoCobertos;
 module.exports.registrarFalhaFatal = registrarFalhaFatal;
 module.exports.registrarSubida = registrarSubida;
 module.exports.barrarEtapaEmCurso = barrarEtapaEmCurso;

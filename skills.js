@@ -690,11 +690,28 @@ const ementaSkill = ({ nome, publico, carga, duracao, nivel, objetivos, proporca
 /**
  * Etapa 3 — plano de ensino com módulos, metodologia, avaliação e bibliografia, usando
  * a pesquisa web e os temas aprovados na curadoria.
+ *
+ * `temasFaltantes` existe para a segunda e última tentativa: quando a conferência
+ * mecânica de cobertura não encontra um tema aprovado no plano gerado, repetir o
+ * mesmo pedido tenderia a repetir a mesma omissão. Nomear o que faltou dá ao
+ * modelo a informação que ele não tinha.
  * @param {Object} dados - `CourseConfig`, `ementa`, `pesquisa`, `pesquisaBloco`, `ajustes` (pedido do
- *   usuário), `numAulas`, `temas_selecionados` (curadoria), `metodologia` e `bnccContext`.
+ *   usuário), `numAulas`, `temas_selecionados` (curadoria), `temasFaltantes` (temas
+ *   que a tentativa anterior não cobriu), `metodologia` e `bnccContext`.
  * @returns {Skill}
+ * @example
+ * planoEnsinoSkill({ nome: 'C', carga: 20, duracao: 60, temas_selecionados: temas,
+ *   temasFaltantes: [{ tema: 'Flexbox' }] }).user.includes('não cobriu'); // true
  */
-const planoEnsinoSkill = ({ nome, publico, carga, duracao, nivel, objetivos, ementa, pesquisa, ajustes, metodologia, bnccContext, proporcaoTeoricoPratico, modalidade, preRequisitos, numAulas, pesquisaBloco = '', temas_selecionados = [] }) => {
+const planoEnsinoSkill = ({ nome, publico, carga, duracao, nivel, objetivos, ementa, pesquisa, ajustes, metodologia, bnccContext, proporcaoTeoricoPratico, modalidade, preRequisitos, numAulas, pesquisaBloco = '', temas_selecionados = [], temasFaltantes = [] }) => {
+  const faltantesBloco = temasFaltantes.length > 0
+    ? `\n\n## Temas que a tentativa anterior não cobriu\n` +
+      `A versão anterior deste plano não nomeou os temas abaixo em módulo nenhum. ` +
+      `Cada um DEVE aparecer explicitamente, pelo nome, no conteúdo programático:\n` +
+      temasFaltantes.map(t => `- ${t.tema || t}`).join('\n') +
+      `\n\nNão remova nenhum tema que já estava coberto para abrir espaço: o plano ` +
+      `precisa cobrir todos, não trocar uns pelos outros.`
+    : '';
   const temasBloco = temas_selecionados.length > 0
     ? `\n\n## Temas aprovados para o plano\n` +
       `Os seguintes temas foram validados pela curadoria e DEVEM aparecer em ao menos um módulo:\n` +
@@ -733,6 +750,7 @@ const planoEnsinoSkill = ({ nome, publico, carga, duracao, nivel, objetivos, eme
       `próximas etapas — não introduza, nesta etapa, tema que não venha dos objetivos, dos temas aprovados na curadoria ou da ementa.` +
       nivelBlock(nivel) +
       temasBloco +
+      faltantesBloco +
       pesquisaBloco +
       pedagCtxBlock(metodologia, bnccContext)
   };

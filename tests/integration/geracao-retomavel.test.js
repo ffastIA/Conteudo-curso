@@ -400,7 +400,11 @@ describe('429 nas rotas: espera visível e a etapa continua', () => {
   test('429 com retry-after-ms: avisa no progresso, espera e conclui sem erro (cliente OpenAI com maxRetries 0)', async () => {
     const ag = await sessao();
     OpenAI.__setErrors([new OpenAI.RateLimitError('limite', { 'retry-after-ms': '30' })]);
-    OpenAI.__setResponse('plano de ensino gerado');
+    // O texto nomeia "Tema Principal" de propósito: o único tema aprovado do
+    // catálogo deste arquivo. Sem isso, a conferência de cobertura da Etapa 3
+    // (change cobertura-de-temas-no-plano-de-ensino) dispararia uma terceira
+    // chamada e quebraria a contagem que ESTE teste existe para fazer.
+    OpenAI.__setResponse('plano de ensino gerado cobrindo Tema Principal');
 
     const eventos = await sse(ag, '/api/plano-ensino');
 
