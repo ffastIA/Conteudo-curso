@@ -18,10 +18,6 @@ O teto SHALL continuar sendo o único valor a dimensionar o orçamento de saída
 - **WHEN** o JSON do roteiro não é válido após 1 retentativa
 - **THEN** a aula é gerada em passada única e submetida à verificação de completude
 
-#### Scenario: Meta declarada como limite, não como alvo aproximado
-- **WHEN** o prompt de uma seção é montado
-- **THEN** a meta aparece como limite superior ("no máximo N palavras"), não como aproximação
-
 #### Scenario: Teto da chamada deriva da meta da seção
 - **WHEN** duas seções da mesma aula têm metas diferentes
 - **THEN** cada chamada recebe um teto de saída proporcional ao teto da sua própria faixa

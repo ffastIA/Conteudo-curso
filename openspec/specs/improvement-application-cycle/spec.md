@@ -146,45 +146,6 @@ Quando o usuário indicar que o conteúdo está concluído, o sistema SHALL gera
 
 ---
 
-### Requirement: Resiliência a rate limit durante aplicação de melhorias
-O sistema SHALL completar o ciclo de aplicação de melhorias sem interrupção por rate limit (HTTP 429) mesmo em cursos com grande número de aulas. O cliente OpenAI SHALL ser configurado com `maxRetries: 6` para que o SDK leia automaticamente o header `retry-after` da API e aguarde o tempo indicado antes de tentar novamente. O handler de confirmação SHALL inserir uma pausa mínima de 4 segundos entre o processamento de aulas consecutivas para distribuir o consumo de tokens ao longo da janela TPM.
-
-#### Scenario: Ciclo com muitas aulas sem interrupção por rate limit
-- **WHEN** o usuário confirma a aplicação de melhorias em um curso com muitas aulas (ex: 27)
-- **THEN** o sistema insere uma pausa de 4 segundos antes de cada aula (exceto a primeira)
-- **THEN** o ciclo completo é processado sem interrupção por rate limit
-
-#### Scenario: API retorna 429 durante processamento de uma aula
-- **WHEN** a API retorna HTTP 429 (Too Many Requests) durante o processamento de qualquer aula
-- **THEN** o SDK aguarda automaticamente o tempo indicado pelo header `retry-after`
-- **THEN** a requisição é refeita de forma transparente, sem interromper o SSE nem perder o progresso já emitido
-- **THEN** após no máximo 6 tentativas, se ainda houver falha, o erro é propagado normalmente
-
----
-
-### Requirement: Limite de tokens na geração via web search
-O sistema SHALL passar `max_tokens: 16000` no call `openai.chat.completions.create` sempre que `skill.web_search_options` estiver definido, garantindo que respostas longas (aulas com muito conteúdo) não sejam truncadas pelo limite padrão da API.
-
-O sistema SHALL verificar `completion.choices[0]?.finish_reason` após cada call não-streaming de web search. Se `finish_reason === 'length'`, o sistema SHALL:
-1. Registrar `console.warn` com o tamanho da resposta recebida.
-2. Emitir evento SSE `{ type: 'warning', text: 'Resposta truncada pelo limite de tokens. O conteúdo pode estar incompleto.' }` ao cliente antes de encerrar o SSE com `done`.
-
-O frontend SHALL exibir eventos `{ type: 'warning' }` como um banner de aviso âmbar visível abaixo do painel de progresso, sem interromper a exibição do conteúdo gerado.
-
-#### Scenario: Aula longa sem truncamento
-- **WHEN** a resposta do modelo tem `finish_reason === 'stop'`
-- **THEN** nenhum aviso é emitido
-- **THEN** o conteúdo é salvo normalmente no `.docx`
-
-#### Scenario: Aula longa com truncamento detectado
-- **WHEN** a resposta do modelo tem `finish_reason === 'length'`
-- **THEN** o servidor registra `console.warn` com o tamanho do texto recebido
-- **THEN** o servidor emite evento SSE `{ type: 'warning', text: '...' }` antes do `done`
-- **THEN** o frontend exibe banner âmbar informando que o conteúdo pode estar incompleto
-- **THEN** o conteúdo parcial é salvo no `.docx` normalmente (não é descartado)
-
----
-
 ### Requirement: Realinhamento do plano de aula após aplicação de melhorias
 Ao final do ciclo de aplicação de melhorias, o sistema SHALL atualizar automaticamente, no plano de aula, a seção de cada aula cujo conteúdo foi efetivamente alterado (similaridade Jaccard ≤ 0.90 com a versão anterior), usando a `realinharPlanoAulaSkill` para refletir as novas atividades, recursos e sequência didática — mantendo objetivos, título e escopo da aula. Elegibilidade para o realinhamento SHALL depender exclusivamente dessa mudança real de conteúdo — ter melhorias pendentes na lista, por si só, NÃO SHALL tornar uma aula elegível quando seu conteúdo não mudou (aula truncada, rejeitada pelo gate de score, ou com merge rejeitado pela rede de segurança de duplicação). A `realinharPlanoAulaSkill` SHALL receber também a lista de melhorias pedidas pelo revisor para aquela aula (`melhorias`, o mesmo dado já usado por `aplicarMelhoriasSkill`) e SHALL corrigir diretamente, na seção do plano, qualquer melhoria da lista que descreva uma atividade, dinâmica ou recurso presente no plano — não apenas sincronizar a seção ao conteúdo revisado. A atualização SHALL ser seccional (`replaceLessonBlock`), preservando intactas as seções das demais aulas, e persistida uma única vez em `plano_de_aula.txt` ao final da fase.
 
@@ -482,18 +443,31 @@ Ao processar o upload de um documento de revisão anotado (`POST /api/aplicar-me
 ---
 
 ### Requirement: Seção de scores no relatório de melhorias
-O relatório `melhorias_aplicadas_<timestamp>.docx` SHALL incluir uma seção `## Scores do Ciclo` listando, para cada aula avaliada pelo gate, o score antes, o score depois e se o candidato foi aceito ou rejeitado. Para uma aula aceita por força do marcador `[user]` (sem julgamento pareado realizado), a linha correspondente SHALL indicar explicitamente "aceita (forçada por [user])" no lugar dos valores numéricos de score, distinguindo-a de uma aceitação normal por score e de uma aula não avaliada por falha técnica.
+O relatório `melhorias_aplicadas_<timestamp>.docx` SHALL incluir uma seção `## Scores do Ciclo` listando, para cada aula avaliada pelo gate, o score antes, o score depois e se o candidato foi aceito ou rejeitado. Para uma aula aceita sem julgamento pareado, a linha correspondente SHALL indicar
+explicitamente **"aceita (modo estruturado — gate de score desativado)"** no lugar
+dos valores numéricos, distinguindo-a de uma aceitação normal por score e de uma
+aula não avaliada por falha técnica.
+
+A redação anterior, "aceita (forçada por [user])", descrevia um mundo que não é
+mais o atual: hoje o gate de score está desativado em modo estruturado, então toda
+aula desse modo é aceita sem julgamento pareado — não só a que traz o marcador. O
+marcador `[user]` SHALL continuar sendo reconhecido no parser e removido do texto
+da melhoria, mas SHALL NOT ser descrito como a causa da aceitação, porque hoje não
+é ele que a determina.
 
 #### Scenario: Ciclo com aulas aceitas e rejeitadas
 - **WHEN** o ciclo processa 3 aulas, 2 aceitas e 1 rejeitada pelo gate
 - **THEN** a seção `## Scores do Ciclo` lista as 3 aulas com seus scores antes/depois e o resultado (aceita/rejeitada) de cada uma
 
-#### Scenario: Aula aceita por força do marcador [user] é distinguida no relatório
-- **WHEN** o ciclo processa uma aula com item forçado por `[user]` cujo candidato foi persistido sem julgamento pareado
-- **THEN** a linha dessa aula na seção `## Scores do Ciclo` mostra "aceita (forçada por [user])" em vez de valores de score
+#### Scenario: Aula aceita sem julgamento pareado é distinguida no relatório
+- **WHEN** o ciclo processa em modo estruturado uma aula cujo candidato foi persistido sem julgamento pareado
+- **THEN** a linha dessa aula na seção `## Scores do Ciclo` mostra "aceita (modo estruturado — gate de score desativado)" em vez de valores de score
 - **THEN** essa aula não entra no cálculo de `ganhoMedio` do histórico de scores (mesma regra já aplicada a aulas não avaliadas por falha técnica)
 
----
+#### Scenario: O marcador [user] segue reconhecido
+- **WHEN** uma melhoria do documento anotado traz o marcador `[user]`
+- **THEN** o parser o reconhece e o remove do texto da melhoria antes de montar o prompt
+- **THEN** o marcador não é apresentado como a causa da aceitação da aula
 
 ### Requirement: Foco do patch no critério-alvo indicado na melhoria
 Quando um item de melhoria contiver o prefixo orientativo `[Critério]` (gerado pela revisão de qualidade a partir da rubrica), `aplicarMelhoriasSkill` SHALL instruir o modelo a concentrar as mudanças nas seções do conteúdo relacionadas àquele critério, evitando tocar seções que já atendem critérios de nota alta. A tag SHALL viajar dentro do próprio texto do item (sem campo novo nem mudança no parser da seção estruturada), e sua ausência NÃO SHALL alterar o comportamento de aplicação — melhoria sem tag é tratada exatamente como hoje.
@@ -543,3 +517,28 @@ O sistema SHALL determinar, antes de montar o prompt de `aplicarMelhoriasSkill`,
 #### Scenario: A decisão é tomada antes da chamada, não depois
 - **WHEN** o sistema decide qual forma de prompt usar
 - **THEN** a decisão é determinística, baseada em contagem de palavras e no orçamento, e ocorre antes de qualquer token ser gasto
+
+### Requirement: Aviso de etapa chega ao usuário como linha âmbar no log
+O sistema SHALL renderizar todo evento SSE `{ type: 'warning', text }` como uma
+linha de aviso âmbar no log da etapa em curso, prefixada por `⚠`, sem interromper
+o stream nem esconder o conteúdo já exibido.
+
+Esta regra vivia dentro do requisito "Limite de tokens na geração via web search",
+que sai nesta change por descrever parâmetros que não existem mais. Era o **único**
+lugar em todas as capabilities a descrever o destino de um evento `warning`, e há
+vinte emissores no servidor — meta de palavras desalinhada, dimensionamento mudado,
+tema aprovado fora do plano de ensino, melhorias não aplicadas por truncamento.
+Removê-la junto deixaria código vivo sem spec nenhuma.
+
+O texto SHALL ser descrito como ele é: uma linha dentro do painel de log, não um
+banner abaixo dele. A redação antiga dizia "banner de aviso âmbar visível abaixo
+do painel de progresso", e nunca foi assim.
+
+#### Scenario: Aviso durante uma etapa em curso
+- **WHEN** o servidor emite `{ type: 'warning', text: '...' }` durante qualquer etapa
+- **THEN** o log da etapa ganha uma linha âmbar com `⚠` e o texto do aviso
+- **THEN** o stream continua e o conteúdo já exibido permanece visível
+
+#### Scenario: Vários avisos na mesma etapa
+- **WHEN** mais de um `warning` chega na mesma etapa
+- **THEN** cada um vira uma linha própria, na ordem em que chegaram

@@ -78,13 +78,6 @@ reconciliável. Persistindo a divergência, o sistema SHALL NOT gerar nenhum pla
 - **WHEN** uma chamada a `planLessonsSkill` retorna zero aula
 - **THEN** o sistema trata o caso como falha de geração, não como divergência de quantidade
 
-### Requirement: Pausa entre chamadas sequenciais na geração de conteúdo por aula
-O endpoint `GET /api/conteudo` SHALL aguardar um intervalo mínimo de 4 segundos entre o início da geração de uma aula e o início da geração da aula seguinte, a partir da segunda aula, para reduzir a probabilidade de disparar rate-limit da OpenAI em cursos com muitas aulas.
-
-#### Scenario: Geração de curso com múltiplas aulas
-- **WHEN** o endpoint `GET /api/conteudo` processa a aula de índice N (N > 0) no loop de geração
-- **THEN** o sistema aguarda ao menos 4 segundos após o término do processamento da aula anterior antes de iniciar a chamada à OpenAI para a aula N
-
 ### Requirement: Timeout de inatividade em chamadas de streaming à OpenAI
 A função `streamSkillToClient` SHALL abortar uma chamada de streaming à OpenAI se nenhum dado (`delta`) for recebido por um intervalo configurado de inatividade, evitando que o loop de geração fique preso indefinidamente aguardando uma chamada travada, sem impor um limite à duração total de uma geração legítima que continua recebendo dados normalmente.
 
@@ -97,16 +90,6 @@ A função `streamSkillToClient` SHALL abortar uma chamada de streaming à OpenA
 #### Scenario: Geração longa porém ativa não é interrompida
 - **WHEN** uma chamada de streaming continua recebendo deltas normalmente, mesmo que a geração completa da aula leve vários minutos
 - **THEN** a chamada NÃO é abortada por timeout, desde que o intervalo entre deltas consecutivos permaneça abaixo do limite de inatividade configurado
-
-### Requirement: Timeout em chamadas não-streaming de conteúdo com busca web
-A função `streamSkillToClient` SHALL aplicar um timeout fixo às chamadas não-streaming (`web_search_options`) à OpenAI usadas na geração de conteúdo, análogo ao já aplicado em `tentarPesquisaWeb`, mas dimensionado para respostas mais longas.
-
-#### Scenario: Chamada não-streaming trava
-- **WHEN** uma chamada não-streaming à OpenAI com `web_search_options` não retorna dentro do timeout configurado
-- **THEN** a chamada é abortada
-- **THEN** o sistema emite um evento SSE `error` ao cliente
-
----
 
 ### Requirement: Renderização client-side responsiva durante streaming SSE
 O cliente SHALL exibir o texto recebido via SSE (`streamSSE` em `public/app.js`, usado por plano de aula, conteúdo e demais etapas que consomem streaming) sem bloquear o thread principal do navegador de forma contínua e sem re-render completo por evento `token` recebido. O sistema SHALL agrupar (coalescer) múltiplos eventos `token` recebidos entre frames de renderização em uma única atualização de DOM, de modo que o custo total de renderização não cresça de forma quadrática com o volume de texto acumulado ao longo de uma sessão de streaming. Ao término do streaming (evento `done`), o sistema SHALL exibir o texto final completo, idêntico ao produzido por `renderMarkdown` sobre o texto consolidado enviado pelo servidor.
@@ -224,16 +207,6 @@ As skills de geração que recebem o parâmetro `nivel` (`metodologiaSkill`, `em
 #### Scenario: Nível ausente ou não reconhecido (projeto legado)
 - **WHEN** qualquer skill é chamada com `nivel` vazio, nulo ou fora do enum
 - **THEN** o bloco de diretrizes é omitido e o prompt permanece como antes desta change, sem erro
-
-#### Scenario: Mesmo curso, níveis diferentes, saídas diferentes
-- **WHEN** o mesmo curso é gerado uma vez como `Básico` e outra como `Avançado`
-- **THEN** ementa, plano de ensino, plano de aula e conteúdo apresentam diferenças observáveis de profundidade, vocabulário e complexidade de atividades
-
-#### Scenario: Nível com peso alto declarado no system prompt
-- **WHEN** `ementaSkill`, `planoEnsinoSkill`, `planoAulaSkill` ou `conteudoSkill` é chamada com nível reconhecido
-- **THEN** o prompt `system` da skill declara explicitamente que o nível configurado é um fator de PESO ALTO na definição de profundidade, vocabulário e complexidade do conteúdo, subordinado apenas à Metodologia Pedagógica definida
-
----
 
 ### Requirement: Cabeçalho de identificação com o nível nos documentos gerados
 Os documentos gerados de ementa, plano de ensino e plano de aula SHALL exibir no cabeçalho de identificação o **Nível** configurado (Básico, Intermediário ou Avançado), ao lado dos demais dados do curso. Os prompts das skills correspondentes SHALL instruir explicitamente o modelo a produzir essa linha (hoje o nível é apenas dado de entrada do prompt, sem garantia de aparecer no documento).

@@ -9,7 +9,9 @@ melhorias.
 ## Requirements
 
 ### Requirement: Geração do relatório de revisão de qualidade
-O sistema SHALL gerar um relatório de revisão de qualidade para o conteúdo da Etapa 5, analisando cada aula individualmente contra os artefatos do curso (ementa, plano de ensino, plano de aula) e, quando BNCC ativo, contra as competências/habilidades selecionadas. O sistema SHALL restaurar automaticamente `sess.conteudoPorAula` a partir do disco antes de validar a pré-condição, caso a sessão em memória esteja vazia. O relatório SHALL incluir para cada aula uma seção "Adequação à Faixa Etária e Perfil de Público" que avalia se linguagem, complexidade, exemplos e abordagem didática são adequados ao `config.publico` informado, com justificativa pedagógica explícita e sugestões de ajuste quando inadequações forem identificadas. O relatório SHALL ser entregue via SSE streaming e persistido em disco.
+O sistema SHALL gerar um relatório de revisão de qualidade para o conteúdo da Etapa 5, analisando cada aula individualmente contra os artefatos do curso (ementa, plano de ensino, plano de aula) e, quando BNCC ativo, contra as competências/habilidades selecionadas. O sistema SHALL restaurar automaticamente `sess.conteudoPorAula` a partir do disco antes de validar a pré-condição, caso a sessão em memória esteja vazia. O relatório SHALL incluir para cada aula uma seção "Adequação à Faixa Etária e Perfil de Público" que avalia se linguagem, complexidade, exemplos e abordagem didática são adequados ao `config.publico` informado, com justificativa pedagógica explícita e sugestões de ajuste quando inadequações forem identificadas. O relatório SHALL ser entregue via SSE streaming e persistido em disco. A recusa
+por pré-condição não satisfeita SHALL chegar como evento `error` em resposta 200,
+e SHALL NOT ser status 4xx (ver `sse-error-contract`).
 
 #### Scenario: Geração com sessão populada normalmente
 - **WHEN** o usuário aciona `GET /api/revisao-qualidade` com `sess.conteudoPorAula` já preenchido
@@ -24,7 +26,7 @@ O sistema SHALL gerar um relatório de revisão de qualidade para o conteúdo da
 
 #### Scenario: Pré-condição não satisfeita mesmo após tentativa de restauração
 - **WHEN** `restoreConteudoPorAula(sess)` não encontra dados em disco (projeto não existe ou não foi gerado até a Etapa 5)
-- **THEN** o sistema retorna HTTP 400 com `{ error: "Conclua a Etapa 5 antes de gerar a revisão de qualidade." }`
+- **THEN** a resposta é 200 com um evento `error` e a mensagem "Conclua a Etapa 5 antes de gerar a revisão de qualidade."
 
 #### Scenario: Geração com BNCC inativo
 - **WHEN** o usuário aciona `GET /api/revisao-qualidade` com sessão que tem `bncc.ativo === false`
@@ -49,8 +51,6 @@ O sistema SHALL gerar um relatório de revisão de qualidade para o conteúdo da
 - **WHEN** `config.publico` está vazio ou não foi preenchido
 - **THEN** a seção "Adequação à Faixa Etária e Perfil de Público" indica que não foi possível avaliar por ausência de informação sobre o público-alvo
 - **THEN** recomenda que o campo seja preenchido na Etapa 1 para que a análise seja realizada
-
----
 
 ### Requirement: Detecção de sobreposição Jaccard no relatório
 O sistema SHALL calcular a similaridade Jaccard entre o conteúdo de cada aula e o conteúdo das demais aulas. Para pares com similaridade ≥ 55%, o relatório SHALL indicar explicitamente quais aulas se sobrepõem e o trecho aproximado de sobreposição. A detecção SHALL ser apenas informativa — nenhuma regeneração automática ocorre.

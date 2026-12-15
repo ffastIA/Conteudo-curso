@@ -5,11 +5,20 @@ cobertura, mock da OpenAI compatível com os contratos reais das skills, e
 cobertura de integração dos caminhos críticos.
 ## Requirements
 ### Requirement: Gate de cobertura executável e verde
-O comando `npm run test:coverage` SHALL sair com código 0, com threshold global de linhas mantido em 40% no `jest.config.js`.
+O comando `npm run test:coverage` SHALL sair com código 0, com threshold global
+de linhas de **70%** no `jest.config.js` — o valor em vigor, alcançado ao fim do
+plano de 2026-10. Os degraus intermediários daquele plano (40%, depois 60%) não
+valem mais e SHALL NOT aparecer como exigência: duas capabilities declarando
+limiares diferentes deixam quem lê sem saber qual vale, e o único verificável é o
+que está no `jest.config.js`.
 
 #### Scenario: Gate passa no estado atual do repositório
 - **WHEN** `npm run test:coverage` é executado na raiz do repositório
-- **THEN** o processo termina com exit 0 e reporta cobertura global de linhas ≥ 40%
+- **THEN** o processo termina com exit 0 e reporta cobertura global de linhas ≥ 70%
+
+#### Scenario: O limiar da spec é o do arquivo de configuração
+- **WHEN** o `jest.config.js` declara o threshold global de linhas
+- **THEN** é esse o valor que esta capability exige, sem segundo limiar em outro requisito
 
 ### Requirement: Mock da OpenAI suporta os contratos reais das skills
 O mock em `tests/__mocks__/openai.js` SHALL suportar: fila de respostas sequenciais (`__setResponses`), `images.generate` retornando `{data:[{b64_json}]}`, a classe de erro `OpenAI.APIUserAbortError` e a captura das options da última chamada (`__lastOptions`) — mantendo a API existente (`__setResponse`, `__setError`, `__reset`, `__getMock`) intacta.
@@ -80,13 +89,6 @@ O mock SHALL permitir respostas com `finish_reason: 'length'` para testar contin
 #### Scenario: Resposta cortada
 - **WHEN** o teste configura `finish_reason: 'length'`
 - **THEN** a chamada retorna esse `finish_reason`
-
-### Requirement: Cobertura acompanha o nível real
-O gate de cobertura de linhas SHALL subir para 60% após a change `pesquisa-web-real` e para 70% ao fim do plano, e o trecho de `/api/search` SHALL estar coberto por testes.
-
-#### Scenario: Gate em 60%
-- **WHEN** `npm run test:coverage` é executado após a pesquisa-web-real
-- **THEN** o gate exige no mínimo 60% de linhas
 
 ### Requirement: Verificação real fora da suíte
 O repositório SHALL manter `scripts/smoke-pesquisa.js` para verificação com a chave real, executado manualmente antes de releases que toquem a Etapa 2, sem fazer parte da suíte nem da CI.

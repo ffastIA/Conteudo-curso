@@ -8,7 +8,16 @@ Permitir ao usuário visualizar e aprovar um exemplo de aula gerado com os parâ
 ### Requirement: Preview de aula como escolha, não como porta
 O sistema SHALL oferecer a pré-visualização de uma aula via SSE em um comando próprio, e SHALL NOT exigi-la para gerar o conteúdo: "Gerar conteúdo de todas as aulas" SHALL iniciar a geração de todas as aulas em sequência, a partir da primeira, com as orientações atuais da Etapa 5.
 
-Exigi-la fechava um ciclo sem saída: com qualquer interrupção no meio (um disparo do disjuntor, por exemplo) nenhuma aula ficava pronta, e o botão de gerar devolvia ao modal de escolha da aula-modelo, indefinidamente. Quando a prévia aprovada não representa mais o que será gerado — nunca houve aprovação, ou as orientações mudaram desde ela — o sistema SHALL avisar no log da etapa, sem bloquear.
+Exigi-la fechava um ciclo sem saída: com qualquer interrupção no meio (um disparo do disjuntor, por exemplo) nenhuma aula ficava pronta, e o botão de gerar devolvia ao modal de escolha da aula-modelo, indefinidamente. Quando a prévia aprovada não representa mais o que será gerado — nunca houve aprovação, ou os ajustes da Etapa 5 mudaram desde ela — o sistema SHALL avisar no log da etapa, sem bloquear.
+
+A comparação SHALL cobrir todos os ajustes da Etapa 5 que mudam o material: as
+orientações ao instrutor, o **escopo dos exemplos** e a **quantidade de
+exemplos**. Mudar de um para três artefatos muda o material tanto quanto mudar o
+tom, e a prévia aprovada deixa de representar o que será gerado.
+
+Nenhum cenário desta capability SHALL descrever a prévia como pré-condição da
+geração — nem a aprovação guardada como algo que a "dispensa". A aprovação guardada
+decide apenas **se a geração avisa**; ela nunca decide se a geração começa.
 
 #### Scenario: Gerar todas as aulas não pede aula-modelo
 - **WHEN** o usuário aciona "Gerar conteúdo de todas as aulas" sem nenhuma aula gerada e sem prévia aprovada
@@ -28,12 +37,6 @@ Exigi-la fechava um ciclo sem saída: com qualquer interrupção no meio (um dis
 - THEN os prompts das skills de conteúdo incluem o bloco `## Orientações do Instrutor`
 - AND o conteúdo gerado reflete as orientações fornecidas
 
-#### Scenario: UI exige aprovação antes da geração completa
-- WHEN o usuário clica em "Gerar Conteúdo" sem nenhuma aula gerada no projeto
-- THEN a UI executa o preview (GET /api/conteudo?preview=1) em vez da geração completa
-- AND exibe botões "Aprovar e Gerar Todas as Aulas", "Gerar Novo Exemplo", "Pular Prévia"
-- AND a geração completa só é iniciada após o usuário clicar em um dos botões de aprovação
-
 #### Scenario: Aprovação com aulas existentes força regeneração completa
 - WHEN o usuário clica em "Aprovar e Gerar Todas as Aulas"
 - AND `state.estadoAulas` contém pelo menos uma aula com estado `completa` ou `curta`
@@ -52,15 +55,6 @@ Exigi-la fechava um ciclo sem saída: com qualquer interrupção no meio (um dis
 - THEN um novo preview é gerado chamando novamente `GET /api/conteudo?preview=1`
 - AND o preview anterior é descartado
 
-#### Scenario: Bypass do preview para projetos com conteúdo existente
-- WHEN o usuário clica em "Gerar Conteúdo" e `estadoAulas` tem pelo menos uma aula completa
-- THEN a UI inicia diretamente `GET /api/conteudo` sem preview
-- AND nenhum painel de preview é exibido
-
-#### Scenario: Pular prévia explicitamente
-- WHEN o usuário clica em "Pular Prévia"
-- THEN a geração completa inicia imediatamente sem esperar aprovação do preview
-
 #### Scenario: Aprovação persiste em arquivo
 - WHEN o usuário aprova o preview
 - THEN o servidor recebe POST /api/conteudo/preview/aprovar com o textoPreview
@@ -70,13 +64,23 @@ Exigi-la fechava um ciclo sem saída: com qualquer interrupção no meio (um dis
 #### Scenario: Aprovação é recuperada ao recarregar o projeto
 - WHEN o cliente chama POST /api/carregar-projeto em um projeto que teve preview aprovado
 - THEN `previewAprovado` é restaurado na sessão e retornado no response
-- AND a UI não exige preview novamente para a mesma configuração de orientações
+- AND com os mesmos ajustes da Etapa 5, a geração começa sem nenhum aviso de prévia
 
-#### Scenario: Mudança de orientações invalida aprovação anterior
-- WHEN o usuário modifica o campo orientações após ter aprovado um preview
-- AND clica em "Gerar Conteúdo" sem nenhuma aula gerada
-- THEN a UI detecta que `orientacoes` atual ≠ `previewAprovado.orientacoes`
-- AND exibe nova prévia antes de permitir a geração completa
+#### Scenario: Ajuste mudado depois da aprovação vira aviso, não bloqueio
+- WHEN o usuário muda as orientações, o escopo dos exemplos ou a quantidade de exemplos depois de ter aprovado uma prévia
+- AND clica em "Gerar conteúdo de todas as aulas" sem nenhuma aula gerada
+- THEN a UI detecta a diferença em relação a `previewAprovado`
+- AND o log da etapa registra que o conteúdo seguirá os ajustes atuais
+- AND a geração começa mesmo assim
+
+#### Scenario: Sem prévia aprovada, o aviso aponta o caminho
+- WHEN o usuário gera sem nunca ter aprovado uma prévia
+- THEN o log registra que está gerando sem prévia aprovada e nomeia o comando de pré-visualização
+- AND a geração começa mesmo assim
+
+#### Scenario: Projeto com aulas prontas não compara nada
+- WHEN já existe ao menos uma aula no projeto
+- THEN a prévia aprovada não é consultada e nenhum aviso é emitido
 
 #### Scenario: Campo orientações fica na Etapa 5, não na Etapa 1
 - WHEN o usuário acessa a Etapa 5 (Conteúdo)
@@ -177,4 +181,3 @@ O sistema SHALL permitir ao usuário escolher qual aula deseja usar como exemplo
 - AND GET /api/aulas responde 200, com lista vazia e SEM `semProjeto`
 - THEN a UI instrui o usuário a concluir a Etapa 4
 - AND NÃO acende o banner de sessão perdida
-
